@@ -37,6 +37,11 @@ export interface Principal {
   role: Role;
   /** Tables a scribe writes. Empty for facilitators (who write every table) and participants. */
   tableIds: string[];
+  /**
+   * The table this person sits at: a participant's chosen table (they can change it), or a guest scribe's
+   * table. Null for facilitators, for staff scribes, and for a participant who has not picked a table yet.
+   */
+  tableId: string | null;
 }
 
 export interface RejectedChange {
@@ -116,6 +121,8 @@ export interface PresenceEntry {
   role: Role;
   /** The table they are at, when known. */
   tableId: string | null;
+  /** What they have open (an awareness view such as "log", "room", or "spotlight"), when known. */
+  view: string | null;
 }
 
 /**
@@ -213,9 +220,26 @@ export interface CompanionStore {
   /** Send a question or parking lot item to a table (participants; the server writes it). */
   submitSuggestion(tableId: string, kind: SuggestionKind, text: string): Promise<void>;
 
-  // ---------------------------------------------------------------- presence
-  /** Who is connected now. Empty when unknown. */
+  // ---------------------------------------------------------------- presence and Spotlight driving
+  /** Who is connected now, one entry per person however many devices they use. Empty when unknown. */
   presence(): PresenceEntry[];
+  /**
+   * Tell the room what this device has open: an awareness view (AWARENESS_VIEW_RE in @gt/model, for example
+   * "log", "room", or "spotlight"), or null. Others see it in presence(). Invalid values count as null.
+   */
+  setPresenceView(view: string | null): void;
+  /**
+   * The table whose Spotlight this device shows and runs (its timers), or null. Every device showing the same
+   * table agrees on one of them to write the transitions that come due on their own, so each is written once.
+   */
+  showSpotlight(tableId: string | null): void;
+  /**
+   * Whether this device writes a table's Spotlight transitions that come due on their own (spotlightTick).
+   * True when it can write that table's Spotlight, shows it (showSpotlight), and no other connected device that
+   * also can and does takes precedence. A device that cannot see others (offline, or the in-memory store)
+   * decides on the first two alone.
+   */
+  drivesSpotlight(tableId: string): boolean;
 
   // ---------------------------------------------------------------- workshops
   /** The viewer's workshops for the switcher, this one included. */

@@ -42,7 +42,7 @@ describe("backups", () => {
     const again = new LocalStore({
       workshopId: "ws_again",
       grant: { workshopId: "ws_again", role: "facilitator", tableIds: [], archived: false },
-      principal: { id: "p_again", name: "", role: "facilitator", tableIds: [] },
+      principal: { id: "p_again", name: "", role: "facilitator", tableIds: [], tableId: null },
       states: seedDocs("ws_again", { ...back, id: "ws_again" }),
     });
     expect(core(toOfflineBackup(again.workshop, GAME_ID, h.clock.t).workshop)).toEqual(core(backup.workshop));

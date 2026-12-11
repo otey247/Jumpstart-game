@@ -112,7 +112,8 @@ export interface AwarenessState {
 }
 
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-const VIEW_RE = /^[a-z0-9-]{1,32}$/;
+/** The shape of an awareness `view`: a short view name such as "log", "room", or "spotlight". */
+export const AWARENESS_VIEW_RE = /^[a-z0-9-]{1,32}$/;
 
 /**
  * An awareness state as other devices may see it: the server's `user`, whatever the device claimed, plus the
@@ -130,7 +131,7 @@ export function sanitizeAwarenessState(state: unknown, user: AwarenessUser): Awa
   const color = own(state, "color");
   if (typeof color === "string" && COLOR_RE.test(color)) out.color = color;
   const view = own(state, "view");
-  if (typeof view === "string" && VIEW_RE.test(view)) out.view = view;
+  if (typeof view === "string" && AWARENESS_VIEW_RE.test(view)) out.view = view;
   const editing = own(state, "editing");
   if (editing === null || isId(editing)) out.editing = editing;
   const typing = own(state, "typing");

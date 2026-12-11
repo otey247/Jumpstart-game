@@ -45,7 +45,10 @@ export interface Harness {
   /** Hrefs the companion asked the host to open. */
   navigations: string[];
   /** Open a device store for a role (scribes write the first table). */
-  device(role: Role, opts?: { tableIds?: string[]; id?: string; workshopId?: string }): LocalStore;
+  device(
+    role: Role,
+    opts?: { tableIds?: string[]; tableId?: string | null; id?: string; workshopId?: string },
+  ): LocalStore;
   /** Mount the companion for a store, at a view. */
   mount(store: LocalStore, view?: ViewId | null): CompanionHandle;
   /** Deliver coalesced "change" events, as the next animation frame would. */
@@ -80,6 +83,7 @@ export function harness(seed: SeedKind = "sample"): Harness {
         name: role === "facilitator" ? "Facilitator" : role === "scribe" ? "Scribe" : "Participant",
         role,
         tableIds,
+        tableId: opts.tableId !== undefined ? opts.tableId : role === "facilitator" ? null : (tableIds[0] ?? T1),
       };
       return workspace.open(opts.workshopId ?? WID, grant, principal);
     },

@@ -23,7 +23,7 @@ const offline = fromOfflineBackup(backupText);
 const store = new LocalStore({
   workshopId: offline.id,
   grant: { workshopId: offline.id, role: "facilitator", tableIds: [], archived: false },
-  principal: { id: "p_facilitator", name: "Facilitator", role: "facilitator", tableIds: [] },
+  principal: { id: "p_facilitator", name: "Facilitator", role: "facilitator", tableIds: [], tableId: null },
   states: seedDocs(offline.id, offline),
 });
 afterAll(() => store.destroy());

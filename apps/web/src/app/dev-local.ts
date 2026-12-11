@@ -74,7 +74,14 @@ function grantFor(r: Role, firstTable: string | null): Omit<Grant, "workshopId">
 
 function principalFor(r: Role, firstTable: string | null): Principal {
   const names: Record<Role, string> = { facilitator: "Facilitator", scribe: "Scribe", participant: "Participant" };
-  return { id: `dev_${r}`, name: names[r], role: r, tableIds: r === "scribe" && firstTable ? [firstTable] : [] };
+  return {
+    id: `dev_${r}`,
+    name: names[r],
+    role: r,
+    tableIds: r === "scribe" && firstTable ? [firstTable] : [],
+    // A guest scribe sits at their table, and a participant at the first table they picked.
+    tableId: r === "facilitator" ? null : firstTable,
+  };
 }
 
 function devPage({ root, match, router }: PageContext): Page {

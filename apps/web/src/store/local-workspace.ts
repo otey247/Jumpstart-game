@@ -22,6 +22,7 @@ const SERVER_PRINCIPAL: Principal = Object.freeze({
   name: "",
   role: "facilitator",
   tableIds: [],
+  tableId: null,
 }) as Principal;
 
 export class LocalWorkspace implements LocalWorkspaceHooks {

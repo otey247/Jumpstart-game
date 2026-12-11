@@ -15,6 +15,7 @@
 import type * as Y from "yjs";
 import {
   LIMITS,
+  AWARENESS_VIEW_RE,
   LOCAL_ORIGIN,
   absorbRemote,
   canRead,
@@ -654,6 +655,25 @@ export abstract class StoreCore implements CompanionStore {
 
   presence(): PresenceEntry[] {
     return [];
+  }
+
+  /** What this device has open, for presence. RemoteStore shares it through the live document's awareness. */
+  protected presenceView: string | null = null;
+  /** The table whose Spotlight this device shows and runs. */
+  protected shownSpotlight: string | null = null;
+
+  setPresenceView(view: string | null): void {
+    this.presenceView = view !== null && AWARENESS_VIEW_RE.test(view) ? view : null;
+  }
+
+  showSpotlight(tableId: string | null): void {
+    this.shownSpotlight = tableId;
+  }
+
+  /** On its own, a device drives every Spotlight it shows and may write. RemoteStore narrows it to one device. */
+  drivesSpotlight(tableId: string): boolean {
+    if (this.shownSpotlight !== tableId) return false;
+    return canWrite(docAccessSafe(this.grant, { kind: "spotlight", workshopId: this.workshopId, tableId }));
   }
 
   // ---------------------------------------------------------------- workshops

@@ -98,12 +98,12 @@ describe("the tables registry", () => {
     const a = ws.open(
       WID,
       { role: "facilitator", tableIds: [], archived: false },
-      { id: "p_a", name: "A", role: "facilitator", tableIds: [] },
+      { id: "p_a", name: "A", role: "facilitator", tableIds: [], tableId: null },
     );
     const b = ws.open(
       WID,
       { role: "facilitator", tableIds: [], archived: false },
-      { id: "p_b", name: "B", role: "facilitator", tableIds: [] },
+      { id: "p_b", name: "B", role: "facilitator", tableIds: [], tableId: null },
     );
     const registry: string[] = [];
     a.on("registry", ({ tableId }) => registry.push(tableId));
@@ -131,7 +131,7 @@ describe("the tables registry", () => {
     const a = ws.open(
       WID,
       { role: "facilitator", tableIds: [], archived: false },
-      { id: "p_a", name: "A", role: "facilitator", tableIds: [] },
+      { id: "p_a", name: "A", role: "facilitator", tableIds: [], tableId: null },
     );
     const done = ["B", "Bi", "Bil", "Billing desk"].map((n) => a.renameTable(T2, n));
     expect(a.workshop.tables.find((t) => t.id === T2)?.name).toBe("Billing desk");
@@ -274,7 +274,7 @@ describe("the live document, suggestions, and workshops", () => {
     const store = new LocalStore({
       workshopId: WID,
       grant: { workshopId: WID, role: "facilitator", tableIds: [], archived: false },
-      principal: { id: "p_solo", name: "Solo", role: "facilitator", tableIds: [] },
+      principal: { id: "p_solo", name: "Solo", role: "facilitator", tableIds: [], tableId: null },
       states: seedStates(WID, "sample", { tableIds: [T1, T2, T3] }),
       frames: new ManualFrames(),
     });
