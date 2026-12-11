@@ -13,6 +13,7 @@ import * as Y from "yjs";
 import { docName, hasEntry, keptEntryCopy, MAP, removeEntry, type DocRef, type EntryHome } from "@gt/model";
 import type { Db } from "../db/pool.ts";
 import { listTables } from "../workshops/queries.ts";
+import { CostTracker, DOC_COST_BUDGET } from "./cost.ts";
 
 export interface DedupeSettings {
   /** Wait after a change before looking for copies. */
@@ -250,6 +251,9 @@ export class DuplicateCleaner {
     if (row) {
       const doc = new Y.Doc();
       try {
+        // A document over the cost budget is not read (nor loaded anywhere): its notes are treated as absent, which
+        // keeps every copy elsewhere.
+        if (CostTracker.fromState(row.state).cost > DOC_COST_BUDGET) return ids;
         Y.applyUpdate(doc, row.state);
         for (const id of doc.getMap(MAP.entries).keys()) if (hasEntry(doc, id)) ids.add(id);
       } finally {

@@ -3,12 +3,16 @@
 
 import { parseDocName, type DocRef } from "@gt/model";
 
-/** Hocuspocus message types a client may send (MessageType in @hocuspocus/server). */
+/**
+ * Hocuspocus message types a client may send (MessageType in @hocuspocus/server). QueryAwareness (3) is not one:
+ * the provider never sends it, since the server sends every awareness state when a document connection opens, and
+ * each one would make the server encode every awareness state of the document again, for a message that costs
+ * nothing to send.
+ */
 export const CLIENT_MESSAGE_TYPES: ReadonlySet<number> = new Set([
   0, // Sync
   1, // Awareness
   2, // Auth
-  3, // QueryAwareness
   4, // SyncReply
   5, // Stateless
   7, // CLOSE

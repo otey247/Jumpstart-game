@@ -61,20 +61,55 @@ import { storedDoc, type DocumentService } from "./documents.ts";
 import { KeyedLocks, type Release } from "./lock.ts";
 import { isSyncMessageType, readEnvelope } from "./protocol.ts";
 import { clientAddress, refuseUpgrade, TokenBucket } from "./sockets.ts";
-import { DocumentStore, SEED_ORIGIN } from "./store.ts";
-import { checkUpdate, MAX_UPDATE_BYTES, type UpdateProblem } from "./validate.ts";
+import { COST_WEIGHTS, CostTracker, DOC_COST_BUDGET, DocumentCost, UPDATE_COST_BUDGET } from "./cost.ts";
+import { DocumentStore, MERGE_ORIGIN, SEED_ORIGIN, type PersistResult } from "./store.ts";
+import { inspectUpdate, MAX_STEP2_BYTES, MAX_UPDATE_BYTES, type UpdateProblem } from "./validate.ts";
 
 /** The WebSocket endpoint. */
 export const COLLAB_PATH = "/collab";
 
-/** Largest WebSocket message accepted; ws closes the socket with 1009 above it. */
-export const MAX_MESSAGE_BYTES = 1024 * 1024;
+/**
+ * Largest WebSocket message accepted; ws closes the socket with 1009 above it. A sync step 2 of MAX_STEP2_BYTES fits,
+ * with room for the message's document name and header.
+ */
+export const MAX_MESSAGE_BYTES = MAX_STEP2_BYTES + 4 * 1024;
+
+/**
+ * Largest message other than a sync message: an awareness update, a token, a stateless or a close message. A
+ * provider's are well under 2 KiB, and each costs the server about the same, except that an awareness update's JSON
+ * is parsed: about 9 ms for 1 MiB, against the 60 units its session pays for any message.
+ */
+const MAX_OTHER_MESSAGE_BYTES = 16 * 1024;
 
 /** Awareness client ids one document connection may speak for (a device has one per tab, rarely more). */
 const MAX_AWARENESS_CLIENTS = 4;
 
 /** Connections one socket may hold to one document: a provider opens each document once. */
 const MAX_CONNECTIONS_PER_DOCUMENT = 4;
+
+/**
+ * Updates of one document that Hocuspocus may hold for one broadcast, and their bytes. It merges what it holds with
+ * Y.mergeUpdates, whose time grows with the number of updates times the structs they hold: 6,000 small updates in
+ * one event loop turn took 0.6 s to merge. Past either bound, the broadcast goes out at once. Each broadcast sends to
+ * every connection of the document, so a smaller batch would cost more where hundreds of devices read it.
+ */
+const MAX_BATCHED_UPDATES = 256;
+const MAX_BATCHED_BYTES = 64 * 1024;
+
+/**
+ * How long a document stays loaded after it loads, per unit of its cost T, however soon its last device leaves.
+ * Loading it costs T again, and a device could otherwise make the server load it over and over by closing and
+ * opening its only connection. 50 times the load's own time at the measured rate keeps that under about 2% of a
+ * core per document: about 40 seconds for a document at its cost budget, and a second or two for a busy day's.
+ */
+const KEEP_LOADED_MS_PER_UNIT = 0.015;
+
+/** The longest setTimeout delay; a later session expiry is checked again when it comes. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+/** How soon a session expiry the database could not confirm is checked again. */
+const EXPIRY_RETRY_MS = 30_000;
+/** How often a refusal to load the same over-budget document is logged. */
+const REFUSED_LOAD_LOG_MS = 60_000;
 
 /** Closes for a malformed message and for shutdown. Neither needs anything from the person, so the model omits them. */
 const INVALID_MESSAGE = { code: 1008, reason: "invalid-message" } as const;
@@ -99,6 +134,29 @@ export interface RealtimeSettings {
   maxDebounceMs: number;
   /** Sync messages (updates) one document connection may send. */
   syncMessages: Rate;
+  /**
+   * Sync step 1 messages one document connection may send. Each one makes the server encode what the device lacks
+   * of the document; a provider sends one when it connects and when it resyncs.
+   */
+  step1Messages: Rate;
+  /**
+   * Estimated cost (cost.ts units) of the updates one session sends, over all its sockets, refused ones included,
+   * and of every message it sends: a few percent of one core sustained (120,000 units a second is about 40 ms of
+   * work), and a burst of two of the largest updates, room for the sync step 2s of a device back from time away.
+   * Past it the socket closes.
+   */
+  sessionCost: Rate;
+  /**
+   * Estimated cost (cost.ts units) of the work one session's devices ask of the server without changing anything,
+   * over all its sockets: answering their sync step 1s, and comparing a read-only device's sync step 2 with the
+   * document. A device opening a workshop asks for every document at once; past the burst, answers wait their
+   * turn, and a socket whose answers would wait longer than maxAnswerWaitMs closes.
+   */
+  answerCost: Rate;
+  maxAnswerWaitMs: number;
+  /** An applied update that took longer than this is logged; past maxUpdateMs its socket closes. */
+  slowUpdateMs: number;
+  maxUpdateMs: number;
   /** Messages of any kind, and bytes, one socket may send. */
   socketMessages: Rate;
   socketBytes: Rate;
@@ -129,6 +187,12 @@ export const DEFAULT_REALTIME_SETTINGS: RealtimeSettings = {
   debounceMs: 2_000,
   maxDebounceMs: 10_000,
   syncMessages: { rate: 60, burst: 300 },
+  step1Messages: { rate: 2, burst: 10 },
+  sessionCost: { rate: 120_000, burst: 2 * UPDATE_COST_BUDGET },
+  answerCost: { rate: 120_000, burst: 2 * UPDATE_COST_BUDGET },
+  maxAnswerWaitMs: 10_000,
+  slowUpdateMs: 100,
+  maxUpdateMs: 500,
   socketMessages: { rate: 500, burst: 3_000 },
   socketBytes: { rate: 4 * 1024 * 1024, burst: 32 * 1024 * 1024 },
   maxSocketsPerAddress: 300,
@@ -162,6 +226,29 @@ interface SocketEntry {
   /** More was waiting to be sent than a socket may hold: nothing more is sent, and the socket closes. */
   overflowed: boolean;
   kill: NodeJS.Timeout | null;
+  /** The sessions with a document connection on this socket. */
+  readonly sessions: Set<string>;
+}
+
+/** A session with document connections: its cost budgets, and the timer that closes them when it expires. */
+interface SessionEntry {
+  readonly handle: string;
+  readonly sockets: Set<SocketEntry>;
+  /** What its updates cost, refused ones included. */
+  readonly cost: TokenBucket;
+  /** What the sync answers it asks for cost, and the document connections it opens. */
+  readonly answers: TokenBucket;
+  /** When it was last told to open a document later, logged at most once a minute: it may ask again and again. */
+  refusedOpenAt: number;
+  expiresAt: number;
+  timer: NodeJS.Timeout | null;
+}
+
+/** What an accepted update was, for the log line when applying it turns out slow. Never its content. */
+interface AcceptedUpdate {
+  bytes: number;
+  structs: number;
+  estimate: number;
 }
 
 /** Hocuspocus context: the socket from the start, the viewer once the document connection is authorized. */
@@ -174,6 +261,9 @@ interface RealtimeContext {
 
 interface ConnectionState {
   budget: TokenBucket;
+  step1: TokenBucket;
+  /** The update accepted last, until it is applied. */
+  accepted: AcceptedUpdate | null;
   /** Whether the device has sent its sync step 2: what it changed while away has arrived. */
   synced: boolean;
   /** The document lock held while one of its messages is applied. */
@@ -226,6 +316,15 @@ export class RealtimeServer {
   private readonly sockets = new Set<SocketEntry>();
   private readonly perAddress = new Map<string, number>();
   private readonly states = new WeakMap<Connection, ConnectionState>();
+  /** Per loaded document: the bound on integrating it, kept as it changes (cost.ts). */
+  private readonly costs = new WeakMap<Y.Doc, DocumentCost>();
+  private readonly sessions = new Map<string, SessionEntry>();
+  /** Per document name: when a refusal to load it was last logged. */
+  private readonly refusedLoads = new Map<string, number>();
+  /** Per loaded document: when it loaded, for KEEP_LOADED_MS_PER_UNIT. */
+  private readonly loadedAt = new WeakMap<Y.Doc, number>();
+  /** Per loaded document: the timer that unloads it, kept loaded after its last device left. */
+  private readonly unloadTimers = new Map<Y.Doc, NodeJS.Timeout>();
   /** Per document: a client update is checked and applied, or the server writes, one at a time. */
   private readonly docLocks = new KeyedLocks<string>();
   /** Per workshop: tables registry rewrites, in order. */
@@ -274,6 +373,8 @@ export class RealtimeServer {
       maxPendingDocuments: 200,
       maxUnauthenticatedQueueMessages: 2_000,
       maxUnauthenticatedQueueSize: 4 * 1024 * 1024,
+      // Updates of one event loop turn go out together, merged; see MAX_BATCHED_UPDATES for the count.
+      flushMaxBytes: MAX_BATCHED_BYTES,
       extensions: [this.extension()],
     });
     this.wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
@@ -288,6 +389,7 @@ export class RealtimeServer {
     every(this.settings.retryStoresMs, () => {
       this.hocuspocus.retryFailedStores();
       this.pruneAuthTimes();
+      this.pruneSessions();
     });
   }
 
@@ -326,6 +428,7 @@ export class RealtimeServer {
       closing: false,
       overflowed: false,
       kill: null,
+      sessions: new Set(),
     };
     this.sockets.add(entry);
     // Hooks see the path and the checked origin; nothing else of the upgrade request is needed.
@@ -351,6 +454,7 @@ export class RealtimeServer {
     ws.once("close", (code, reason) => {
       this.sockets.delete(entry);
       if (entry.kill) clearTimeout(entry.kill);
+      this.leaveSessions(entry);
       try {
         client.handleClose({ code, reason: reason.toString() });
       } catch (err) {
@@ -368,7 +472,8 @@ export class RealtimeServer {
       return;
     }
     const message = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-    if (!isBinary || !readEnvelope(message)) {
+    const envelope = isBinary ? readEnvelope(message) : null;
+    if (!envelope || (!isSyncMessageType(envelope.type) && message.byteLength > MAX_OTHER_MESSAGE_BYTES)) {
       this.closeSocket(entry, INVALID_MESSAGE);
       return;
     }
@@ -457,20 +562,26 @@ export class RealtimeServer {
     token,
     documentName,
     connectionConfig,
+    context,
   }: onAuthenticatePayload<RealtimeContext>): Promise<Partial<RealtimeContext>> {
     const ref = parseDocName(documentName);
     if (!ref) throw authFailure("no-access");
-    this.lastAuthAt.set(ref.workshopId, Date.now());
+    let authenticated: { viewer: Viewer; seq: number };
     try {
-      const { viewer, seq } = await this.auth.authenticate(token, ref);
-      connectionConfig.readOnly = viewer.access === "read";
-      this.lastAuthAt.set(ref.workshopId, Date.now());
-      return { viewer, authSeq: seq };
+      authenticated = await this.auth.authenticate(token, ref);
     } catch (err) {
       if (isAuthFailure(err)) throw err;
       this.deps.log.error({ err, doc: documentName }, "Could not authorize a realtime connection");
       throw authFailure("unavailable");
     }
+    // The settle window starts only for a device that authenticated, so a refused token cannot hold back duplicate
+    // cleanup or grow this map; the device sends nothing before this point, so the window still precedes its sync.
+    this.lastAuthAt.set(ref.workshopId, Date.now());
+    const { viewer, seq } = authenticated;
+    await this.payForOpen(context.socket, viewer, documentName);
+    connectionConfig.readOnly = viewer.access === "read";
+    this.lastAuthAt.set(ref.workshopId, Date.now());
+    return { viewer, authSeq: seq };
   }
 
   /** A document connection is set up: register it, and end it if its access changed while it was set up. */
@@ -485,6 +596,7 @@ export class RealtimeServer {
         this.releaseLock(connection);
       });
       this.stateOf(connection);
+      this.joinSession(socket, viewer);
       if (this.overConnectionLimit(socket, connection.document.name)) {
         this.closeSocket(socket, REALTIME_CLOSE.tooManyMessages);
         return;
@@ -521,9 +633,22 @@ export class RealtimeServer {
     try {
       const stored = await this.store.load(ref, documentName);
       if (!stored) throw GONE();
+      let tracker = new CostTracker();
+      if (stored.state) {
+        // What loading the row costs is counted before Yjs integrates it; a row over budget stays unloaded.
+        const counted = CostTracker.fromState(stored.state);
+        if (!counted.tracker) {
+          if (counted.cost === Infinity) throw new Error("The stored state does not decode");
+          this.refusedLoad(documentName, stored.state.byteLength, counted.cost);
+          throw authFailure("unavailable");
+        }
+        tracker = counted.tracker;
+        Y.applyUpdate(document, stored.state, SEED_ORIGIN);
+      }
+      this.store.track(document, stored.version);
+      this.trackCost(document, tracker, stored.state?.byteLength ?? 0);
       let changed = false;
       if (stored.state) {
-        Y.applyUpdate(document, stored.state, SEED_ORIGIN);
         if (ref.kind === "tables") {
           // The registry follows the database; a change made while the server was away arrives now.
           const tables = await listTables(this.deps.db, ref.workshopId);
@@ -533,7 +658,7 @@ export class RealtimeServer {
         await this.store.seed(ref, document, stored.workshop);
         changed = true;
       }
-      if (changed && (await this.store.persist(ref, documentName, document)) === "gone") throw GONE();
+      if (changed && (await this.persist(ref, documentName, document)) === "gone") throw GONE();
     } catch (err) {
       if (isAuthFailure(err)) throw err;
       this.deps.log.error({ err, doc: documentName }, "Could not load a realtime document");
@@ -543,6 +668,80 @@ export class RealtimeServer {
     if (ref.tableId !== undefined) gone.push(`t:${ref.workshopId}:${ref.tableId}`);
     if (this.auth.revocations.since(seq, gone)) throw GONE();
     this.watch(ref, document);
+    this.capBroadcasts(document);
+    this.loadedAt.set(document, Date.now());
+  }
+
+  /**
+   * Sends a document's batched broadcast once it holds MAX_BATCHED_UPDATES updates. Hocuspocus queues each update
+   * before this listener hears it; a count that also includes updates it already sent only sends a batch early.
+   */
+  private capBroadcasts(document: Document): void {
+    let batched = 0;
+    document.on("update", () => {
+      batched += 1;
+      if (batched < MAX_BATCHED_UPDATES) return;
+      batched = 0;
+      try {
+        document.flush();
+      } catch (err) {
+        this.deps.log.error({ err, doc: document.name }, "Could not send a realtime broadcast");
+      }
+    });
+  }
+
+  /** Logs that a stored document is over its cost budget, once a minute per document: clients retry the load. */
+  private refusedLoad(doc: string, bytes: number, cost: number): void {
+    const now = Date.now();
+    const last = this.refusedLoads.get(doc);
+    if (last !== undefined && now - last < REFUSED_LOAD_LOG_MS) return;
+    this.refusedLoads.set(doc, now);
+    this.deps.log.error(
+      { doc, bytes, cost: Math.round(cost), budget: DOC_COST_BUDGET },
+      "Refused to load a realtime document over its cost budget",
+    );
+  }
+
+  /**
+   * Starts tracking a loaded document's cost, and timing the client updates applied to it. `bytes`: the size of
+   * the document's encoded state now.
+   */
+  private trackCost(document: Document, tracker: CostTracker, bytes: number): DocumentCost {
+    const cost = new DocumentCost(
+      document,
+      tracker,
+      {
+        applied: ({ connection, ms }) => this.applied(document.name, connection as Connection, ms),
+        failed: (err) => this.deps.log.warn({ err, doc: document.name }, "Could not track a realtime document's cost"),
+      },
+      bytes,
+    );
+    this.costs.set(document, cost);
+    return cost;
+  }
+
+  private costOf(document: Document): DocumentCost {
+    const cost = this.costs.get(document);
+    if (cost) return cost;
+    const state = Y.encodeStateAsUpdate(document);
+    const { tracker } = CostTracker.fromState(state, Infinity);
+    return this.trackCost(document, tracker ?? new CostTracker(), state.byteLength);
+  }
+
+  /**
+   * An accepted client update was applied. One that took long is logged without its content; one that took far too
+   * long closes its socket, as over budget.
+   */
+  private applied(doc: string, connection: Connection, ms: number): void {
+    const state = this.states.get(connection);
+    const accepted = state?.accepted ?? null;
+    if (state) state.accepted = null;
+    if (ms <= this.settings.slowUpdateMs) return;
+    this.deps.log.warn({ doc, ...accepted, ms: Math.round(ms) }, "Applied a slow realtime update");
+    if (ms <= this.settings.maxUpdateMs) return;
+    const socket = (connection.context as RealtimeContext).socket;
+    // Not from inside the Yjs transaction: closing the socket may unload the document.
+    setImmediate(() => this.closeSocket(socket, REALTIME_CLOSE.tooManyMessages));
   }
 
   /** Watches a table or private document for entries that may now have a copy elsewhere. */
@@ -567,7 +766,7 @@ export class RealtimeServer {
     if (!ref) return;
     try {
       // "gone": the workshop or table was deleted; there is nothing to keep.
-      await this.store.persist(ref, documentName, document);
+      await this.persist(ref, documentName, document);
     } catch (err) {
       this.deps.log.error({ err, doc: documentName }, "Could not store a realtime document");
       throw STORE_FAILED;
@@ -575,22 +774,76 @@ export class RealtimeServer {
   }
 
   /**
-   * Keeps a document loaded while its last store failed, so the retry still has what nobody stored. Hocuspocus
-   * unloads a document when its last connection closes or a server write ends, whether or not its store failed.
+   * Stores a loaded document. What another process stored since this one last read or wrote the row is applied to
+   * the document first, and counted like any other change; a merge that takes the document over its cost budget is
+   * logged, because the document would then be refused at its next load.
    */
-  private async beforeUnloadDocument({ documentName }: beforeUnloadDocumentPayload): Promise<void> {
-    if (this.hocuspocus.failedStores.has(documentName)) throw KEEP_LOADED;
+  private persist(ref: DocRef, name: string, document: Document): Promise<PersistResult> {
+    return this.store.persist(
+      ref,
+      name,
+      document,
+      (stored) => {
+        Y.applyUpdate(document, stored, MERGE_ORIGIN);
+        const cost = this.costOf(document);
+        if (cost.total <= DOC_COST_BUDGET) return;
+        cost.rebase();
+        if (cost.total > DOC_COST_BUDGET) {
+          this.deps.log.warn(
+            { doc: name, cost: Math.round(cost.total), budget: DOC_COST_BUDGET },
+            "Merged a realtime document over its cost budget",
+          );
+        }
+      },
+      // What answering a sync step 1 costs follows the size of the document's state.
+      (bytes) => this.costs.get(document)?.encoded(bytes),
+    );
   }
 
   /**
-   * Takes the document's lock for a sync message from a connection that may write, so the update is checked and
-   * applied while nothing else changes the document. afterHandleMessage releases it, however the message ends.
+   * Keeps a document loaded while its last store failed, so the retry still has what nobody stored. Hocuspocus
+   * unloads a document when its last connection closes or a server write ends, whether or not its store failed.
+   * A document that loaded only a moment ago stays loaded too, for KEEP_LOADED_MS_PER_UNIT of its cost, and is
+   * unloaded then unless a device opened it meanwhile; that device's leaving unloads it.
+   */
+  private async beforeUnloadDocument({ documentName, document }: beforeUnloadDocumentPayload): Promise<void> {
+    if (this.hocuspocus.failedStores.has(documentName)) throw KEEP_LOADED;
+    const loadedAt = this.loadedAt.get(document);
+    const cost = this.costs.get(document);
+    if (this.closing || loadedAt === undefined || !cost) return;
+    const wait = loadedAt + cost.total * KEEP_LOADED_MS_PER_UNIT - Date.now();
+    if (wait <= 0) return;
+    if (!this.unloadTimers.has(document)) {
+      const timer = setTimeout(() => {
+        this.unloadTimers.delete(document);
+        void this.hocuspocus.unloadDocument(document);
+      }, Math.ceil(wait));
+      timer.unref();
+      this.unloadTimers.set(document, timer);
+    }
+    throw KEEP_LOADED;
+  }
+
+  /**
+   * Has the session pay for each message of its document connections, whatever the message holds, from its cost
+   * budget over all its sockets: the per-socket message budgets alone would let one session multiply them by
+   * opening sockets. Then takes the document's lock for a sync message from a connection that may write, so the
+   * update is checked and applied while nothing else changes the document. afterHandleMessage releases it, however
+   * the message ends.
    */
   private async beforeHandleMessage({
     connection,
     update,
     documentName,
+    context,
   }: beforeHandleMessagePayload<RealtimeContext>): Promise<void> {
+    // A message that waited while its socket closed, which closed its connections: Hocuspocus still hands it over.
+    // Nothing of it is needed: the device sends what the server lacks again when it reconnects.
+    if (context.socket.closing || !this.sockets.has(context.socket)) throw { ...REALTIME_CLOSE.tooManyMessages };
+    const viewer = context.viewer;
+    if (viewer && !this.joinSession(context.socket, viewer).cost.take(COST_WEIGHTS.message)) {
+      throw this.overSessionBudget(context.socket, documentName, COST_WEIGHTS.message);
+    }
     if (connection.readOnly) return;
     const envelope = readEnvelope(update);
     if (!envelope || !isSyncMessageType(envelope.type)) return;
@@ -611,41 +864,239 @@ export class RealtimeServer {
   private stateOf(connection: Connection): ConnectionState {
     let state = this.states.get(connection);
     if (!state) {
-      const { rate, burst } = this.settings.syncMessages;
-      state = { budget: new TokenBucket(rate, burst), synced: false, release: null };
+      const { syncMessages, step1Messages } = this.settings;
+      state = {
+        budget: new TokenBucket(syncMessages.rate, syncMessages.burst),
+        step1: new TokenBucket(step1Messages.rate, step1Messages.burst),
+        accepted: null,
+        synced: false,
+        release: null,
+      };
       this.states.set(connection, state);
     }
     return state;
   }
 
   /**
-   * Checks each update before Hocuspocus applies it. A refused update closes that document connection and leaves
-   * the document as it was. A device that sends updates too fast loses its socket.
+   * Checks each update before Hocuspocus applies it, and what integrating it will cost. A refused update closes
+   * that document connection and leaves the document as it was. A device that sends updates too fast, or more
+   * costly updates than its session may, loses its socket. The session pays for refused updates too: what checking
+   * them cost, and for one refused as too costly, counting up to the update budget. It pays for the sync answers
+   * it asks for from a budget of their own.
    */
   private async beforeSync({ connection, document, type, payload, context }: beforeSyncPayload<RealtimeContext>) {
     const viewer = context.viewer;
     if (!viewer) throw { ...REALTIME_CLOSE.updateRefused };
+    // A message that waited while its socket closed, which closed its connections: Hocuspocus still hands it over.
+    // Nothing of it is needed: the device sends what the server lacks again when it reconnects.
+    if (context.socket.closing || !this.sockets.has(context.socket)) throw { ...REALTIME_CLOSE.tooManyMessages };
     const state = this.stateOf(connection);
-    if (!state.budget.take()) {
+    // A sync step 1 (type 0) makes the server encode what the device lacks of the whole document.
+    if (!state.budget.take() || (type === 0 && !state.step1.take())) {
       this.closeSocket(context.socket, REALTIME_CLOSE.tooManyMessages);
       throw { ...REALTIME_CLOSE.tooManyMessages };
     }
-    if (type !== 1 && type !== 2) return;
-    let problem: UpdateProblem | null = payload.byteLength > MAX_UPDATE_BYTES ? "too-large" : null;
-    if (!problem && connection.readOnly) return; // Hocuspocus drops it.
-    problem ??= checkUpdate(payload, viewer.ref.kind, document);
-    if (!problem) {
-      if (type === 1) state.synced = true;
+    if (type === 0) {
+      // A state vector holds a clock for each client the device knows of: far less than the largest update.
+      if (payload.byteLength > MAX_UPDATE_BYTES) {
+        this.deps.log.warn({ doc: document.name, bytes: payload.byteLength }, "Refused a realtime sync step 1");
+        throw { ...REALTIME_CLOSE.updateRefused };
+      }
+      await this.payForAnswer(connection, viewer, context.socket, this.costOf(document).answerCost(payload));
       return;
     }
+    if (type !== 1 && type !== 2) return;
+    // A read-only device's messages are never applied: Hocuspocus drops its updates, and compares its sync step 2
+    // with the document. That step 2 holds what the device has that the server lacks, which it may not write, and
+    // its delete set, far smaller than the largest update; comparing one sorts its deletion ranges.
+    const maxBytes = type === 1 && !connection.readOnly ? MAX_STEP2_BYTES : MAX_UPDATE_BYTES;
+    if (payload.byteLength <= maxBytes && connection.readOnly) {
+      if (type === 2) return;
+      await this.payForAnswer(connection, viewer, context.socket, this.costOf(document).readOnlyCost(payload));
+      return;
+    }
+    const session = this.joinSession(context.socket, viewer);
+    const inspected = inspectUpdate(payload, viewer.ref.kind, document, maxBytes);
+    let problem: UpdateProblem | null = inspected.problem;
+    let charge = inspected.work;
+    if (inspected.problem === null) {
+      const cost = this.costOf(document);
+      const pending = cost.account(inspected.input, DOC_COST_BUDGET, UPDATE_COST_BUDGET);
+      if (pending) {
+        // What applying it costs the server besides Yjs' work, when it changes the document: one that changes
+        // nothing, such as the sync step 2 of a device that missed nothing, only gets its acknowledgement.
+        const changes = inspected.input.structs.length > 0 || inspected.input.deleted > 0;
+        const charged = pending.estimate + (changes ? COST_WEIGHTS.applied : 0);
+        if (!session.cost.take(charged)) {
+          pending.rollback();
+          throw this.overSessionBudget(context.socket, document.name, charged);
+        }
+        pending.commit();
+        cost.expect(connection);
+        state.accepted = {
+          bytes: payload.byteLength,
+          structs: inspected.input.structs.length,
+          estimate: Math.round(pending.estimate),
+        };
+        if (type === 1) state.synced = true;
+        return;
+      }
+      problem = "cost";
+      charge += UPDATE_COST_BUDGET;
+    }
+    if (!session.cost.take(charge)) throw this.overSessionBudget(context.socket, document.name, charge);
     if (problem === "unresolved" && type === 2 && !state.synced) {
       // The provider can send an update it queued while away before its sync step 2, which brings what the update
       // depends on. Dropping it loses nothing: step 2 carries the same change.
       payload.fill(0);
       return;
     }
-    this.deps.log.warn({ doc: document.name, problem }, "Refused a realtime update");
+    this.deps.log.warn({ doc: document.name, problem, bytes: payload.byteLength }, "Refused a realtime update");
     throw { ...REALTIME_CLOSE.updateRefused };
+  }
+
+  /** Closes the socket of a session over its cost budget; returns the close to throw to Hocuspocus. */
+  private overSessionBudget(socket: SocketEntry, doc: string, estimate: number): RealtimeClose {
+    this.deps.log.warn(
+      { doc, estimate: Math.round(estimate) },
+      "Closed a realtime socket over its session's update cost budget",
+    );
+    this.closeSocket(socket, REALTIME_CLOSE.tooManyMessages);
+    return { ...REALTIME_CLOSE.tooManyMessages };
+  }
+
+  /**
+   * Has the session pay for work done for a device that changes nothing: answering its sync step 1, or comparing a
+   * read-only device's sync step 2 with the document. Past the session's burst the work waits its turn, without
+   * the document lock, so the document's writers go on meanwhile. A socket whose answers would wait longer than
+   * maxAnswerWaitMs closes; so does the connection, when its socket or itself closed during the wait.
+   */
+  private async payForAnswer(connection: Connection, viewer: Viewer, socket: SocketEntry, cost: number): Promise<void> {
+    // Nothing is applied: the message needs no lock, and must not hold one while it waits.
+    this.releaseLock(connection);
+    const session = this.joinSession(socket, viewer);
+    const wait = session.answers.reserve(cost, this.settings.maxAnswerWaitMs);
+    if (wait === null) {
+      this.deps.log.warn(
+        { doc: connection.document.name, estimate: Math.round(cost) },
+        "Closed a realtime socket over its session's sync answer budget",
+      );
+      this.closeSocket(socket, REALTIME_CLOSE.tooManyMessages);
+      throw { ...REALTIME_CLOSE.tooManyMessages };
+    }
+    if (wait <= 0) return;
+    await delay(Math.ceil(wait), undefined, { ref: false });
+    if (socket.closing || !connection.document.hasConnection(connection)) throw { ...REALTIME_CLOSE.tooManyMessages };
+  }
+
+  /**
+   * Has the session pay for a document connection before it opens, from the same budget as its sync answers:
+   * opening one makes Hocuspocus send the device every awareness state of the document, and a device can close a
+   * connection and open it again, or open one on each of many sockets. Past the budget the device is told to try
+   * again later, which it does, backing off.
+   */
+  private async payForOpen(socket: SocketEntry, viewer: Viewer, documentName: string): Promise<void> {
+    const states = this.hocuspocus.documents.get(documentName)?.awareness.getStates().size ?? 0;
+    const cost = COST_WEIGHTS.open + states * COST_WEIGHTS.awarenessState;
+    const session = this.joinSession(socket, viewer);
+    const wait = session.answers.reserve(cost, this.settings.maxAnswerWaitMs);
+    if (wait === null) {
+      const now = Date.now();
+      if (now - session.refusedOpenAt >= 60_000) {
+        session.refusedOpenAt = now;
+        this.deps.log.warn(
+          { doc: documentName, estimate: cost },
+          "Refused a realtime document over its session's sync answer budget",
+        );
+      }
+      throw authFailure("unavailable");
+    }
+    if (wait > 0) await delay(Math.ceil(wait), undefined, { ref: false });
+    if (socket.closing || !this.sockets.has(socket)) throw authFailure("unavailable");
+  }
+
+  // ------------------------------------------------------------------ sessions
+
+  /**
+   * The session of a document connection: its cost budgets, over all its sockets, and one timer that closes them
+   * when the session expires.
+   */
+  private joinSession(socket: SocketEntry, viewer: Viewer): SessionEntry {
+    let session = this.sessions.get(viewer.sessionHandle);
+    if (!session) {
+      const { sessionCost, answerCost } = this.settings;
+      session = {
+        handle: viewer.sessionHandle,
+        sockets: new Set(),
+        cost: new TokenBucket(sessionCost.rate, sessionCost.burst),
+        answers: new TokenBucket(answerCost.rate, answerCost.burst),
+        refusedOpenAt: 0,
+        expiresAt: viewer.expiresAt,
+        timer: null,
+      };
+      this.sessions.set(viewer.sessionHandle, session);
+    }
+    // Never a socket that closed: nothing would take it out of the session again.
+    if (!session.sockets.has(socket) && !socket.closing && this.sockets.has(socket)) {
+      session.sockets.add(socket);
+      socket.sessions.add(session.handle);
+      if (!session.timer) this.scheduleExpiry(session);
+    }
+    return session;
+  }
+
+  /** A socket closed. A session left without sockets keeps its cost budgets until they have refilled. */
+  private leaveSessions(socket: SocketEntry): void {
+    for (const handle of socket.sessions) {
+      const session = this.sessions.get(handle);
+      if (!session) continue;
+      session.sockets.delete(socket);
+      if (!session.sockets.size && session.timer) {
+        clearTimeout(session.timer);
+        session.timer = null;
+      }
+    }
+    socket.sessions.clear();
+  }
+
+  private pruneSessions(): void {
+    for (const [handle, session] of this.sessions) {
+      if (!session.sockets.size && session.cost.full && session.answers.full) this.sessions.delete(handle);
+    }
+    const now = Date.now();
+    for (const [doc, at] of this.refusedLoads) {
+      if (now - at >= REFUSED_LOAD_LOG_MS) this.refusedLoads.delete(doc);
+    }
+  }
+
+  private scheduleExpiry(session: SessionEntry, delayMs = session.expiresAt - Date.now()): void {
+    if (session.timer) clearTimeout(session.timer);
+    session.timer = setTimeout(() => void this.expire(session), Math.min(Math.max(delayMs, 0), MAX_TIMER_MS));
+    session.timer.unref();
+  }
+
+  /**
+   * A session's expiry has come: its connections close with `session-ended`, unless it was extended meanwhile (a
+   * staff session is, while its person uses the app). The database decides.
+   */
+  private async expire(session: SessionEntry): Promise<void> {
+    session.timer = null;
+    if (this.closing || !session.sockets.size) return;
+    let expiresAt: number | null;
+    try {
+      expiresAt = await this.auth.sessionExpiry(session.handle);
+    } catch (err) {
+      this.deps.log.warn({ err: isAuthFailure(err) ? undefined : err }, "Could not check a realtime session's expiry");
+      if (session.sockets.size && !session.timer) this.scheduleExpiry(session, EXPIRY_RETRY_MS);
+      return;
+    }
+    if (this.closing || !session.sockets.size || session.timer) return;
+    if (expiresAt !== null && expiresAt > Date.now()) {
+      session.expiresAt = expiresAt;
+      this.scheduleExpiry(session);
+      return;
+    }
+    await this.bridge.onSessionsEnded([session.handle]);
   }
 
   /**
@@ -758,7 +1209,7 @@ export class RealtimeServer {
         release();
       }
       if (!changed) return true;
-      const result = await document.saveMutex.runExclusive(() => this.store.persist(ref, name, document));
+      const result = await document.saveMutex.runExclusive(() => this.persist(ref, name, document));
       return result === "stored";
     } finally {
       await connection.disconnect().catch((err: unknown) => {
@@ -936,6 +1387,9 @@ export class RealtimeServer {
   private async shutdown(): Promise<void> {
     this.closing = true;
     for (const timer of this.timers) clearInterval(timer);
+    for (const timer of this.unloadTimers.values()) clearTimeout(timer);
+    this.unloadTimers.clear();
+    for (const session of this.sessions.values()) if (session.timer) clearTimeout(session.timer);
     this.cleaner.stop();
     const connections = [...this.hocuspocus.documents.values()].flatMap((document) => document.getConnections());
     for (const entry of [...this.sockets]) this.closeSocket(entry, SERVER_RESTARTING);

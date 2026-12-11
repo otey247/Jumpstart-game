@@ -4,6 +4,7 @@ import {
   REALTIME_AUTH_FAILURE,
   REALTIME_CLOSE,
   REALTIME_CLOSE_MESSAGES,
+  REALTIME_LIMITS,
   entryCopyShownOver,
   isRealtimeAuthFailure,
   keptEntryCopy,
@@ -42,6 +43,13 @@ describe("realtime close events", () => {
     for (const reason of Object.values(REALTIME_AUTH_FAILURE)) expect(isRealtimeAuthFailure(reason)).toBe(true);
     expect(isRealtimeAuthFailure("permission-denied")).toBe(false);
     expect(isRealtimeAuthFailure(undefined)).toBe(false);
+  });
+
+  it("size limits let a sync step 2 carry more than an incremental update, and are frozen", () => {
+    expect(REALTIME_LIMITS.updateBytes).toBe(256 * 1024);
+    expect(REALTIME_LIMITS.syncStep2Bytes).toBe(1024 * 1024);
+    expect(REALTIME_LIMITS.syncStep2Bytes).toBeGreaterThan(REALTIME_LIMITS.updateBytes);
+    expect(Object.isFrozen(REALTIME_LIMITS)).toBe(true);
   });
 });
 

@@ -5,6 +5,7 @@ import {
   BackupError,
   docAccess,
   docName,
+  entryDocRef,
   fromOfflineBackup,
   importDocWrites,
   materialize,
@@ -237,15 +238,20 @@ export const backupRoutes: FastifyPluginAsync<RouteOptions> = async (app, { ctx 
           ...plan,
           tables: plan.tables.filter((t) => names.has(t.id)).map((t) => ({ ...t, name: names.get(t.id)! })),
         }).filter((write) => write.ref.kind !== "tables");
-        for (const write of writes) await documents.write(write.ref, (doc) => write.apply(doc));
+        const stored = new Set<string>();
+        for (const write of writes) {
+          if (await documents.write(write.ref, (doc) => write.apply(doc))) stored.add(write.name);
+        }
+        // A note counts once its document is stored: one whose table was deleted meanwhile was not added.
+        const entries = plan.entries.filter((e) => stored.has(docName(entryDocRef(workshopId, e)))).length;
 
         await writeAudit(db, {
           action: "workshop.imported",
           actor,
           workshopId,
-          detail: { merge: true, tables: added.length, entries: plan.entries.length, skipped: plan.skipped },
+          detail: { merge: true, tables: added.length, entries, skipped: plan.skipped },
         });
-        return { added: { tables: added.length, entries: plan.entries.length }, skipped: plan.skipped };
+        return { added: { tables: added.length, entries }, skipped: plan.skipped };
       });
     },
   );

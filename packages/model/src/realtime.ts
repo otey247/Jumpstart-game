@@ -30,11 +30,17 @@ export const REALTIME_CLOSE = Object.freeze({
   sessionEnded: Object.freeze({ code: 4001, reason: "session-ended" }),
   /** Access was recomputed (archived, reactivated, membership changed): reconnect with a fresh token. */
   accessChanged: Object.freeze({ code: 4002, reason: "access-changed" }),
-  /** The server refused an update from this device; the document on the server is unchanged. */
+  /**
+   * The server refused an update from this device: it broke a rule of its document, was larger than
+   * REALTIME_LIMITS allows, or would cost the server too much to apply. The document on the server is unchanged.
+   */
   updateRefused: Object.freeze({ code: 4003, reason: "update-refused" }),
   /** The document's table or workshop was deleted. */
   documentDeleted: Object.freeze({ code: 4004, reason: "document-deleted" }),
-  /** The device sent messages faster than the server takes them; it may reconnect after a pause. */
+  /**
+   * The device went over a budget: it sent messages, or updates costly to apply, faster than the server takes
+   * them, opened too many connections, or stopped reading what it asked for. It may reconnect after a pause.
+   */
   tooManyMessages: Object.freeze({ code: 4029, reason: "too-many-messages" }),
 } as const satisfies Record<string, RealtimeClose>);
 
@@ -61,6 +67,15 @@ export const REALTIME_CLOSE_MESSAGES: Readonly<Record<RealtimeCloseKind, string>
   "too-many-messages": "Too many changes at once. Reconnecting.",
 });
 
+/**
+ * The largest update the server applies, in bytes: an incremental update, and a sync step 2 (what a device changed
+ * while away). Anything larger is refused with `update-refused`; a client batches its writes under them.
+ */
+export const REALTIME_LIMITS = Object.freeze({
+  updateBytes: 256 * 1024,
+  syncStep2Bytes: 1024 * 1024,
+});
+
 // ---------------------------------------------------------------- refusing a connection
 
 /** Why the server refused to open a document (the provider's authenticationFailed reason). */
@@ -73,7 +88,10 @@ export const REALTIME_AUTH_FAILURE = Object.freeze({
   sessionEnded: "session-ended",
   /** The viewer cannot open this document, or it does not exist: stop opening it. */
   noAccess: "no-access",
-  /** The server could not open the document just now (its database did not answer): try again shortly. */
+  /**
+   * The server could not open the document just now: its database did not answer, or the stored document would
+   * cost more to load than the server allows, until an operator repairs it. Try again later, backing off.
+   */
   unavailable: "unavailable",
 } as const satisfies Record<string, RealtimeAuthFailure>);
 

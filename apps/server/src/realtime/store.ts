@@ -3,6 +3,7 @@
 import * as Y from "yjs";
 import { initMetaDoc, initTableDoc, readMeta, writeTablesRegistry, type DocRef, type MetaState } from "@gt/model";
 import { withTransaction, type Db, type Queryable } from "../db/pool.ts";
+import { CostTracker, DOC_COST_BUDGET } from "./cost.ts";
 import {
   getWorkshop,
   getWorkshopShared,
@@ -14,6 +15,8 @@ import {
 
 /** The transaction origin of content the server writes into a document it is setting up. */
 export const SEED_ORIGIN = "server";
+/** The transaction origin of what another process stored, brought into a loaded document before it is stored. */
+export const MERGE_ORIGIN = "stored";
 
 /** Dates the workshop row takes from a meta document; anything else keeps the row's date. */
 const SUPPORTED_DATE = /^20\d\d-\d\d-\d\d$/;
@@ -22,6 +25,8 @@ export interface StoredDocument {
   workshop: WorkshopRow;
   /** The stored state, or null when the document was never stored. */
   state: Uint8Array | null;
+  /** The row's version (migration 003), or null when there is no row. */
+  version: string | null;
 }
 
 /** Whether `persist` wrote the document, or found its workshop or table deleted and wrote nothing. */
@@ -36,11 +41,16 @@ async function tableExists(db: Queryable, workshopId: string, tableId: string, l
 }
 
 /**
- * Reads and writes document states. Every write merges with what is stored, inside a transaction that locks the row,
- * so a second process holding the same document never overwrites the first one's changes. Nothing is written for a
- * workshop or table that no longer exists: a store that races a deletion must not bring the document back.
+ * Reads and writes document states. Every write happens inside a transaction that locks the row, and a document is
+ * written as it is only while the row still holds what this process last read or wrote there (the row's version);
+ * otherwise what another process stored is brought into the document first, so a second process holding the same
+ * document never overwrites the first one's changes. Nothing is written for a workshop or table that no longer
+ * exists: a store that races a deletion must not bring the document back.
  */
 export class DocumentStore {
+  /** Per document: the version of its row this process last read or wrote, null when there was no row. */
+  private readonly versions = new WeakMap<Y.Doc, string | null>();
+
   constructor(
     private readonly db: Db,
     private readonly retentionDays: number,
@@ -51,8 +61,16 @@ export class DocumentStore {
     const workshop = await getWorkshop(this.db, ref.workshopId);
     if (!workshop) return null;
     if (ref.tableId !== undefined && !(await tableExists(this.db, ref.workshopId, ref.tableId))) return null;
-    const { rows } = await this.db.query<{ state: Buffer }>("SELECT state FROM documents WHERE name = $1", [name]);
-    return { workshop, state: rows[0]?.state ?? null };
+    const { rows } = await this.db.query<{ state: Buffer; version: string }>(
+      "SELECT state, version FROM documents WHERE name = $1",
+      [name],
+    );
+    return { workshop, state: rows[0]?.state ?? null, version: rows[0]?.version ?? null };
+  }
+
+  /** Notes that `doc` holds exactly the stored state of `version` (null: no row), as read by load(). */
+  track(doc: Y.Doc, version: string | null): void {
+    this.versions.set(doc, version);
   }
 
   /**
@@ -91,21 +109,74 @@ export class DocumentStore {
   }
 
   /**
-   * Stores a document: its state merged with the stored state, in one transaction that holds the workshop (and the
-   * table) against deletion and locks the document row. For a meta document, the workshop row takes its client,
-   * date, and session too.
+   * Stores a document, in one transaction that holds the workshop (and the table) against deletion and locks the
+   * document row. When the row's version is the one this process last read or wrote, the document is written as it
+   * is. Otherwise another process wrote the row since: its state is applied to the document first (with `merge`,
+   * which by default applies it with MERGE_ORIGIN; for a loaded document this reaches the connected devices), and
+   * the result is written. For a meta document, the workshop row takes its client, date, and session too.
+   * `encoded` hears the size of the state written.
    */
-  async persist(ref: DocRef, name: string, doc: Y.Doc): Promise<PersistResult> {
-    const update = Y.encodeStateAsUpdate(doc);
-    const meta = ref.kind === "meta" ? readMeta(doc) : null;
-    return withTransaction(this.db, async (tx) => {
+  async persist(
+    ref: DocRef,
+    name: string,
+    doc: Y.Doc,
+    merge: (stored: Uint8Array) => void = (stored) => Y.applyUpdate(doc, stored, MERGE_ORIGIN),
+    encoded?: (bytes: number) => void,
+  ): Promise<PersistResult> {
+    let written: string | null = null;
+    const result = await withTransaction(this.db, async (tx): Promise<PersistResult> => {
       const workshop = await getWorkshopShared(tx, ref.workshopId);
       if (!workshop) return "gone";
       if (ref.tableId !== undefined && !(await tableExists(tx, ref.workshopId, ref.tableId, true))) return "gone";
-      await writeMerged(tx, name, ref.workshopId, update);
-      if (meta) await this.mirrorMeta(tx, workshop, meta);
+      written = await this.writeRow(tx, ref, name, doc, merge, encoded);
+      if (ref.kind === "meta") await this.mirrorMeta(tx, workshop, readMeta(doc));
       return "stored";
     });
+    // Only a committed write counts: after a failed one the row keeps the version it had.
+    if (written !== null) this.versions.set(doc, written);
+    return result;
+  }
+
+  /** Writes the document's row, merging first when another process wrote it; returns the new version. */
+  private async writeRow(
+    tx: Queryable,
+    ref: DocRef,
+    name: string,
+    doc: Y.Doc,
+    merge: (stored: Uint8Array) => void,
+    encoded?: (bytes: number) => void,
+  ): Promise<string> {
+    const known = this.versions.get(doc);
+    const encode = () => {
+      const state = Y.encodeStateAsUpdate(doc);
+      encoded?.(state.byteLength);
+      return state;
+    };
+    // Twice at most: a row another process inserts between the lookup and the insert is merged on the second pass.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { rows } = await tx.query<{ version: string }>("SELECT version FROM documents WHERE name = $1 FOR UPDATE", [
+        name,
+      ]);
+      const row = rows[0];
+      if (row) {
+        if (row.version !== known) {
+          const stored = await tx.query<{ state: Buffer }>("SELECT state FROM documents WHERE name = $1", [name]);
+          merge(stored.rows[0]!.state);
+        }
+        const updated = await tx.query<{ version: string }>(
+          "UPDATE documents SET state = $2, updated_at = now() WHERE name = $1 RETURNING version",
+          [name, encode()],
+        );
+        return updated.rows[0]!.version;
+      }
+      const inserted = await tx.query<{ version: string }>(
+        `INSERT INTO documents (name, workshop_id, state) VALUES ($1, $2, $3)
+         ON CONFLICT (name) DO NOTHING RETURNING version`,
+        [name, ref.workshopId, encode()],
+      );
+      if (inserted.rows[0]) return inserted.rows[0].version;
+    }
+    throw new Error("A document row changed twice while it was being stored");
   }
 
   /**
@@ -118,8 +189,9 @@ export class DocumentStore {
     if (!stored) return false;
     const doc = new Y.Doc();
     try {
-      if (stored.state) Y.applyUpdate(doc, stored.state);
+      if (stored.state) Y.applyUpdate(doc, loadableState(stored.state, name));
       else await this.seed(ref, doc, stored.workshop);
+      this.track(doc, stored.version);
       fn(doc);
       return (await this.persist(ref, name, doc)) === "stored";
     } finally {
@@ -134,6 +206,7 @@ export class DocumentStore {
     const doc = new Y.Doc();
     try {
       await this.seed(ref, doc, stored.workshop);
+      this.track(doc, null);
       await this.persist(ref, name, doc);
     } finally {
       doc.destroy();
@@ -163,37 +236,23 @@ export class DocumentStore {
 }
 
 /**
- * Two document states merged as a document merges them, then garbage-collected: content either one deleted is
- * dropped. Y.mergeUpdates would keep it: it does not collect garbage, and which side's copy of a range it keeps
- * depends on how the two encode it, so deleted note text could stay in the database for good.
+ * A stored state that may be integrated from scratch: its cost bound (cost.ts) is within DOC_COST_BUDGET.
+ * Throws StateTooCostly otherwise, before Yjs reads any of it.
  */
-function mergeStates(stored: Uint8Array, update: Uint8Array): Uint8Array {
-  const doc = new Y.Doc();
-  try {
-    Y.applyUpdate(doc, stored);
-    Y.applyUpdate(doc, update);
-    return Y.encodeStateAsUpdate(doc);
-  } finally {
-    doc.destroy();
-  }
+export function loadableState(state: Uint8Array, name: string): Uint8Array {
+  const { cost } = CostTracker.fromState(state);
+  if (cost > DOC_COST_BUDGET) throw new StateTooCostly(name, state.byteLength, cost);
+  return state;
 }
 
-/** Writes `update` into a document row, merged with what is stored. */
-async function writeMerged(tx: Queryable, name: string, workshopId: string, update: Uint8Array): Promise<void> {
-  const inserted = await tx.query(
-    "INSERT INTO documents (name, workshop_id, state) VALUES ($1, $2, $3) ON CONFLICT (name) DO NOTHING",
-    [name, workshopId, update],
-  );
-  if (inserted.rowCount === 1) return;
-  const { rows } = await tx.query<{ state: Buffer }>("SELECT state FROM documents WHERE name = $1 FOR UPDATE", [name]);
-  const stored = rows[0];
-  if (!stored) {
-    // Deleted between the two statements (a table deletion's cleanup): nothing is left to merge with.
-    await tx.query("INSERT INTO documents (name, workshop_id, state) VALUES ($1, $2, $3)", [name, workshopId, update]);
-    return;
+/** A stored document over the cost budget: loading it from scratch could keep the process busy for seconds. */
+export class StateTooCostly extends Error {
+  constructor(
+    readonly doc: string,
+    readonly bytes: number,
+    readonly cost: number,
+  ) {
+    super("A stored document is over the cost budget");
+    this.name = "StateTooCostly";
   }
-  await tx.query("UPDATE documents SET state = $2, updated_at = now() WHERE name = $1", [
-    name,
-    mergeStates(stored.state, update),
-  ]);
 }

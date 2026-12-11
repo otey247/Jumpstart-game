@@ -299,6 +299,35 @@ describe("merging a backup into a workshop", () => {
     expect(errorCode(archived)).toBe("workshop_archived");
     expect(errorCode(await merge(facilitator, { nope: true }))).toBe("workshop_archived");
   });
+
+  it("counts only the notes it stored, when a table is deleted during the merge", async () => {
+    const file = backupFile(
+      [
+        { id: ops, name: "Ops" },
+        { id: finance, name: "Finance" },
+      ],
+      [testEntry(ops, "Kept on Ops"), testEntry(finance, "Lost with Finance"), testEntry(ops, "Also on Ops")],
+    );
+    const documents = server.realtime.documents;
+    const write = documents.write;
+    // The Finance table goes away between the plan and the write of its document.
+    documents.write = async (ref, fn, context) => {
+      if (ref.kind === "table" && ref.tableId === finance) {
+        await db.query("DELETE FROM workshop_tables WHERE workshop_id = $1 AND id = $2", [workshop.id, finance]);
+      }
+      return write(ref, fn, context);
+    };
+    try {
+      const res = await merge(facilitator, file);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ added: { tables: 0, entries: 2 }, skipped: 0 });
+    } finally {
+      documents.write = write;
+    }
+    const audit = (await auditRows(db, workshop.id)).filter((r) => r.action === "workshop.imported");
+    expect(audit.map((r) => r.detail)).toEqual([{ merge: true, tables: 0, entries: 2, skipped: 0 }]);
+    expect(texts((await exportOf(facilitator, workshop.id)).workshop.entries)).toEqual(["Also on Ops", "Kept on Ops"]);
+  });
 });
 
 describe("exporting a backup", () => {

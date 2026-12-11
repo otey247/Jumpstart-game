@@ -19,12 +19,35 @@ export class TokenBucket {
   }
 
   take(count = 1): boolean {
-    const now = this.now();
-    this.tokens = Math.min(this.burst, this.tokens + ((now - this.last) / 1000) * this.rate);
-    this.last = now;
+    this.refill();
     if (this.tokens < count) return false;
     this.tokens -= count;
     return true;
+  }
+
+  /**
+   * Takes `count` tokens now or later: returns how many milliseconds the caller waits for them, the bucket going
+   * into debt meanwhile, so that work reserved later waits longer, in order. Null, taking nothing, when the wait
+   * would be longer than `maxWaitMs`.
+   */
+  reserve(count: number, maxWaitMs: number): number | null {
+    this.refill();
+    const wait = this.tokens >= count ? 0 : ((count - this.tokens) / this.rate) * 1000;
+    if (wait > maxWaitMs) return null;
+    this.tokens -= count;
+    return wait;
+  }
+
+  /** Whether the bucket holds its whole burst again: a new bucket would be no different. */
+  get full(): boolean {
+    this.refill();
+    return this.tokens >= this.burst;
+  }
+
+  private refill(): void {
+    const now = this.now();
+    this.tokens = Math.min(this.burst, this.tokens + ((now - this.last) / 1000) * this.rate);
+    this.last = now;
   }
 }
 

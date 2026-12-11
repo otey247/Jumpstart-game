@@ -43,6 +43,8 @@ export interface Viewer {
   workshopId: string;
   ref: DocRef;
   access: "read" | "write";
+  /** When the session ends unless it is extended (epoch ms): the server closes its connections then. */
+  expiresAt: number;
 }
 
 /**
@@ -186,7 +188,18 @@ export class RealtimeAuth {
       workshopId: ref.workshopId,
       ref,
       access,
+      expiresAt: principal.expiresAt.getTime(),
     };
+  }
+
+  /**
+   * When a session ends, read again from the database (a staff session slides with use), or null when it has ended
+   * already. Throws an AuthFailure ("unavailable") when the database did not answer.
+   */
+  async sessionExpiry(handle: string): Promise<number | null> {
+    this.sessions.delete(handle);
+    const principal = await this.session(handle);
+    return principal ? principal.expiresAt.getTime() : null;
   }
 
   private async session(handle: string): Promise<Principal | null> {

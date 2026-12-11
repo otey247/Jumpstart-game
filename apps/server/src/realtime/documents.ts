@@ -1,6 +1,6 @@
 import * as Y from "yjs";
 import { docName, type DocRef } from "@gt/model";
-import type { DocumentStore } from "./store.ts";
+import { loadableState, type DocumentStore } from "./store.ts";
 
 /**
  * How the REST routes read and change realtime documents. With the realtime server running, reads see the live
@@ -30,7 +30,7 @@ export async function storedDoc(store: DocumentStore, ref: DocRef, name = docNam
   if (!stored) return null;
   const doc = new Y.Doc();
   try {
-    if (stored.state) Y.applyUpdate(doc, stored.state);
+    if (stored.state) Y.applyUpdate(doc, loadableState(stored.state, name));
     else await store.seed(ref, doc, stored.workshop);
   } catch (err) {
     doc.destroy();

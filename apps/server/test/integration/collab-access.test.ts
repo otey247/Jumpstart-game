@@ -19,6 +19,7 @@ import {
 } from "./helpers.ts";
 import {
   awarenessMessage,
+  FAST_REALTIME,
   inDays,
   LiveServer,
   OriginWebSocket,
@@ -198,6 +199,24 @@ describe("opening documents", () => {
     );
     const expired = server.deviceWithToken(token);
     await expect(expired.open(name("meta"))).rejects.toThrow(new Refused("token-invalid"));
+  });
+
+  it("holds back duplicate cleanup for a device that authenticates, never for a refused token", async () => {
+    // A long settle window, so one started by the refused attempt would still be open when checked.
+    const settle = await LiveServer.start(db, { overrides: { realtime: { ...FAST_REALTIME, authSettleMs: 60_000 } } });
+    const settling = (id: string) => (settle.realtime as unknown as { settling(id: string): boolean }).settling(id);
+    try {
+      const forged = settle.deviceWithToken("not.a.token");
+      await expect(forged.open(name("meta"))).rejects.toThrow(new Refused("token-invalid"));
+      expect(settling(workshop.id)).toBe(false);
+
+      const signedIn = settle.browser();
+      for (const [key, value] of facilitator.cookies) signedIn.cookies.set(key, value);
+      await settle.connect(signedIn, workshop.id, [name("meta")]);
+      expect(settling(workshop.id)).toBe(true);
+    } finally {
+      await settle.close();
+    }
   });
 
   it("closes the socket of a device that addresses something that is not a document", async () => {
@@ -528,7 +547,8 @@ describe("awareness", () => {
       const doc = new Y.Doc();
       const awareness = new Awareness(doc);
       try {
-        const ids = Array.from({ length: 5_000 }, (_, i) => 3_000_000 + i);
+        // About as many as fit in the 16 KiB an awareness update may take.
+        const ids = Array.from({ length: 600 }, (_, i) => 3_000_000 + i);
         for (const id of ids) {
           awareness.states.set(id, { view: "extra" });
           awareness.meta.set(id, { clock: 1, lastUpdated: 0 });

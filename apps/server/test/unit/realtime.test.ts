@@ -34,7 +34,7 @@ describe("message envelopes", () => {
       type: 0,
     });
     expect(readEnvelope(envelope(`${doc}\0abc-DEF_123`, 1))?.name).toBe(doc);
-    for (const type of [0, 1, 2, 3, 4, 5, 7]) expect(readEnvelope(envelope("ws:ws_1:meta", type))?.type).toBe(type);
+    for (const type of [0, 1, 2, 4, 5, 7]) expect(readEnvelope(envelope("ws:ws_1:meta", type))?.type).toBe(type);
   });
 
   it("refuses addresses that are not document names, and types clients never send", () => {
@@ -43,7 +43,8 @@ describe("message envelopes", () => {
     expect(readEnvelope(envelope(`${doc}\0bad session`, 0))).toBeNull();
     expect(readEnvelope(envelope(`${doc}\0`, 0))).toBeNull();
     expect(readEnvelope(envelope(Uint8Array.from([0xff, 0xfe, 0x41]), 0))).toBeNull();
-    for (const type of [6, 8, 9, 10, 99]) expect(readEnvelope(envelope("ws:ws_1:meta", type))).toBeNull();
+    // 3 asks the server to encode every awareness state of the document; the provider never sends it.
+    for (const type of [3, 6, 8, 9, 10, 99]) expect(readEnvelope(envelope("ws:ws_1:meta", type))).toBeNull();
     expect(readEnvelope(Uint8Array.from([]))).toBeNull();
     expect(readEnvelope(Uint8Array.from([0]))).toBeNull();
     expect(readEnvelope(Uint8Array.from([0x80]))).toBeNull();
@@ -68,6 +69,38 @@ describe("token buckets", () => {
     expect(bucket.take(5)).toBe(true);
     expect(bucket.take(1)).toBe(false);
     expect(new TokenBucket(1, 10, () => 0).take(11)).toBe(false);
+  });
+
+  it("know when they hold their whole burst again", () => {
+    let now = 0;
+    const bucket = new TokenBucket(10, 5, () => now);
+    expect(bucket.full).toBe(true);
+    expect(bucket.take(5)).toBe(true);
+    expect(bucket.full).toBe(false);
+    now = 250;
+    expect(bucket.full).toBe(false);
+    now = 500;
+    expect(bucket.full).toBe(true);
+  });
+
+  it("let work wait its turn, in order, up to the longest wait, more than their burst included", () => {
+    let now = 0;
+    const bucket = new TokenBucket(1_000, 2_000, () => now);
+    expect(bucket.reserve(1_500, 5_000)).toBe(0);
+    // 500 left: the next 1,500 wait a second, the 1,500 after them another one and a half.
+    expect(bucket.reserve(1_500, 5_000)).toBe(1_000);
+    expect(bucket.reserve(1_500, 5_000)).toBe(2_500);
+    expect(bucket.take()).toBe(false);
+    // Past the longest wait: nothing taken.
+    expect(bucket.reserve(3_000, 5_000)).toBeNull();
+    expect(bucket.reserve(2_500, 5_000)).toBe(5_000);
+    now = 5_000;
+    expect(bucket.full).toBe(false);
+    expect(bucket.reserve(1, 0)).toBeNull();
+    now = 7_000;
+    expect(bucket.full).toBe(true);
+    // One piece of work larger than the whole burst waits for the rest.
+    expect(bucket.reserve(2_500, 5_000)).toBe(500);
   });
 });
 
@@ -170,6 +203,7 @@ describe("revocations", () => {
     workshopId: "ws_1",
     ref: { kind: "table", workshopId: "ws_1", tableId: "t_1" },
     access: "write",
+    expiresAt: Date.now() + 60_000,
     ...fields,
   });
 

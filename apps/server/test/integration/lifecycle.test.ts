@@ -47,9 +47,16 @@ describe("migrations", () => {
     const other = testPool();
     try {
       const results = await Promise.all([runMigrations(db, MIGRATIONS_DIR), runMigrations(other, MIGRATIONS_DIR)]);
-      expect(results.map((applied) => applied.join(",")).sort()).toEqual(["", "001_init,002_workshop_session"]);
+      expect(results.map((applied) => applied.join(",")).sort()).toEqual([
+        "",
+        "001_init,002_workshop_session,003_document_version",
+      ]);
       const { rows } = await db.query<{ version: string }>("SELECT version FROM schema_migrations ORDER BY version");
-      expect(rows).toEqual([{ version: "001_init" }, { version: "002_workshop_session" }]);
+      expect(rows).toEqual([
+        { version: "001_init" },
+        { version: "002_workshop_session" },
+        { version: "003_document_version" },
+      ]);
     } finally {
       await other.end();
     }
