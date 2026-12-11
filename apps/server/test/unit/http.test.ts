@@ -94,16 +94,23 @@ describe("realtime bridge seam", () => {
     });
   });
 
-  it("counts connections by role and table", () => {
+  it("counts sessions by role and by each table they are attached to", () => {
     const snapshot = emptyPresence();
-    countConnection(snapshot, "scribe", "t_1");
-    countConnection(snapshot, "participant", "t_1");
-    countConnection(snapshot, "facilitator", null);
+    countConnection(snapshot, "scribe", ["t_1", "t_2", "t_1"]);
+    countConnection(snapshot, "participant", ["t_1"]);
+    countConnection(snapshot, "participant", ["__proto__"]);
+    countConnection(snapshot, "facilitator", []);
     expect(snapshot).toEqual({
-      total: 3,
-      byRole: { facilitator: 1, scribe: 1, participant: 1 },
-      byTable: { t_1: { facilitator: 0, scribe: 1, participant: 1 } },
+      total: 4,
+      byRole: { facilitator: 1, scribe: 1, participant: 2 },
+      byTable: {
+        t_1: { facilitator: 0, scribe: 1, participant: 1 },
+        t_2: { facilitator: 0, scribe: 1, participant: 0 },
+        ["__proto__"]: { facilitator: 0, scribe: 0, participant: 1 },
+      },
     });
+    expect(Object.getPrototypeOf(snapshot.byTable)).toBeNull();
+    expect(Object.keys(snapshot.byTable)).toEqual(["t_1", "t_2", "__proto__"]);
   });
 
   it("logs a failing hook instead of failing the request, and skips empty session lists", async () => {

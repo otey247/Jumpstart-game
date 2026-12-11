@@ -52,6 +52,38 @@ export const REDACT_PATHS = [
   "*.text",
 ];
 
+/**
+ * Error fields that can carry the values of a failing statement. Postgres puts the row's values in `detail` ("Key
+ * (name)=(…) already exists") and the failing context in `where`; some drivers attach the bound `parameters` or the
+ * internal query. Any of them could hold a display name or other client data, so they never reach the log.
+ */
+export const PRIVATE_ERROR_FIELDS = ["detail", "where", "parameters", "internalQuery"] as const;
+
+const PRIVATE_ERROR_FIELD_SET: ReadonlySet<string> = new Set(PRIVATE_ERROR_FIELDS);
+const ERROR_DEPTH = 4;
+
+/**
+ * pino's error serializer, minus the fields above: type, message, stack, and the error's other own properties, with
+ * causes and aggregated errors serialized the same way.
+ */
+export function serializeError(err: unknown, depth = 0): unknown {
+  if (!(err instanceof Error)) return err;
+  const out: Record<string, unknown> = {
+    type: err.constructor?.name ?? err.name,
+    message: err.message,
+    stack: err.stack,
+  };
+  for (const [key, value] of Object.entries(err)) {
+    if (key in out) continue;
+    out[key] = PRIVATE_ERROR_FIELD_SET.has(key) ? "[redacted]" : value;
+  }
+  if (depth < ERROR_DEPTH) {
+    if (err.cause !== undefined) out.cause = serializeError(err.cause, depth + 1);
+    if (err instanceof AggregateError) out.errors = err.errors.map((e: unknown) => serializeError(e, depth + 1));
+  }
+  return out;
+}
+
 /** Probes run every few seconds; logging each one would drown everything else. */
 const QUIET_PATHS = new Set(["/healthz", "/readyz"]);
 
@@ -62,6 +94,7 @@ export function loggerOptions(config: Config, stream?: LogStream): LoggerOptions
     serializers: {
       // The query string is left out: it can carry an authorization code or a return path.
       req: (request) => ({ method: request.method, url: pathOf(request.url), remoteAddress: request.ip }),
+      err: (err) => serializeError(err) as { type: string; message: string; stack: string },
     },
   };
   if (stream) options.stream = stream;

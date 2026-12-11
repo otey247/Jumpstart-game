@@ -50,8 +50,20 @@ describe("grantFor", () => {
       grant: { workshopId: "ws_1", role: "facilitator", tableIds: [], archived: false },
       viaAdmin: true,
     });
-    // A membership wins over the admin path, so a member admin is not audited as an outsider.
-    expect(grantFor(staff({ isAdmin: true }), active, { role: "scribe", tableIds: ["t_1"] })?.viaAdmin).toBe(false);
+  });
+
+  it("makes administrators facilitators even where they hold a scribe membership, without the outsider audit", () => {
+    expect(grantFor(staff({ isAdmin: true }), active, { role: "scribe", tableIds: ["t_1"] })).toEqual({
+      grant: { workshopId: "ws_1", role: "facilitator", tableIds: [], archived: false },
+      viaAdmin: false,
+    });
+    expect(grantFor(staff({ isAdmin: true }), active, { role: "facilitator", tableIds: [] })?.viaAdmin).toBe(false);
+    expect(grantFor(staff({ isAdmin: true }), archived, { role: "scribe", tableIds: ["t_1"] })?.grant).toEqual({
+      workshopId: "ws_1",
+      role: "facilitator",
+      tableIds: [],
+      archived: true,
+    });
   });
 
   it("gives nothing to staff outside the workshop", () => {

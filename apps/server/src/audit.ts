@@ -1,8 +1,8 @@
 import type { Queryable } from "./db/pool.ts";
 
 /**
- * Actions recorded in audit_events (docs/architecture.md, "Audit"). Import, export, and suggestions are recorded by
- * the routes that implement them.
+ * Actions recorded in audit_events (docs/architecture.md, "Audit"). Imports (new workshops and merges) and exports
+ * record counts only. Suggestions are not audited: like notes, they are workshop content.
  */
 export type AuditAction =
   | "signin"

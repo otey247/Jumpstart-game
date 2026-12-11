@@ -23,12 +23,19 @@ export interface WorkshopRow {
   /** YYYY-MM-DD. */
   date: string;
   status: WorkshopStatus;
+  /** The session deck, mirrored from the meta document. */
+  session: SessionId;
   purge_after: Date;
+  /** True once a facilitator chose the deletion date; until then it follows the workshop date. */
+  purge_after_set: boolean;
   created_at: Date;
   updated_at: Date;
 }
 
-export const WORKSHOP_COLUMNS = "id, title, date, status, purge_after, created_at, updated_at";
+export const WORKSHOP_COLUMNS =
+  "id, title, date, status, session, purge_after, purge_after_set, created_at, updated_at";
+
+export const isSessionId = (value: unknown): value is SessionId => SESSION_IDS.includes(value as SessionId);
 
 /** Midnight UTC at the start of a calendar day. */
 export const startOfDay = (date: string): Date => new Date(`${date}T00:00:00.000Z`);
@@ -60,6 +67,19 @@ export async function lockWorkshop(tx: Queryable, workshopId: string): Promise<W
 export async function getWorkshopShared(tx: Queryable, workshopId: string): Promise<WorkshopRow | null> {
   const { rows } = await tx.query<WorkshopRow>(
     `SELECT ${WORKSHOP_COLUMNS} FROM workshops WHERE id = $1 FOR KEY SHARE`,
+    [workshopId],
+  );
+  return rows[0] ?? null;
+}
+
+/**
+ * Reads a workshop and locks its row against writers that take this lock or lockWorkshop, until the transaction ends.
+ * It does not wait for getWorkshopShared, so joins and document stores go on meanwhile. A check that counts rows and
+ * then adds one, such as the cap on live codes, takes it so that two requests cannot both pass the check.
+ */
+export async function getWorkshopForUpdate(tx: Queryable, workshopId: string): Promise<WorkshopRow | null> {
+  const { rows } = await tx.query<WorkshopRow>(
+    `SELECT ${WORKSHOP_COLUMNS} FROM workshops WHERE id = $1 FOR NO KEY UPDATE`,
     [workshopId],
   );
   return rows[0] ?? null;
@@ -111,6 +131,7 @@ export interface WorkshopDto {
   title: string;
   date: string;
   status: WorkshopStatus;
+  session: SessionId;
   purgeAfter: string;
   createdAt: string;
   updatedAt: string;
@@ -138,6 +159,7 @@ export function workshopDto(row: WorkshopRow, tables: TableRecord[], access: Cal
     title: row.title,
     date: row.date,
     status: row.status,
+    session: row.session,
     purgeAfter: row.purge_after.toISOString(),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),

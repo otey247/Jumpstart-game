@@ -1,0 +1,30 @@
+/* Design tokens: the offline companion's, unchanged. New elements extend these. */
+:root {
+  --ink: #121a38;
+  --ink-2: #26304f;
+  --muted: #4a5270;
+  --faint: #626a85;
+  --on-dark-muted: #bec2cf;
+  --canvas: #f5f5f7;
+  --surface: #ffffff;
+  --fill: #ececef;
+  --fill-2: #dddde2;
+  --line: #dddde2;
+  --line-2: #c5c5cd;
+  --blue: #0058ab;
+  --blue-h: #004b92;
+  --blue-a: #003e78;
+  --light: #1db8f2;
+  --red: #f53b53;
+  --red-h: #e02c45;
+  --red-a: #c92038;
+  --r-sm: 8px;
+  --r: 10px;
+  --r-lg: 14px;
+  --shadow-sm: 0 1px 3px rgba(18, 26, 56, 0.08), 0 1px 2px rgba(18, 26, 56, 0.06);
+  --shadow-md: 0 4px 12px rgba(18, 26, 56, 0.1);
+  --shadow-lg: 0 12px 32px rgba(18, 26, 56, 0.14);
+  --shadow-xl: 0 24px 56px rgba(18, 26, 56, 0.18);
+  --font: Ubuntu, "Segoe UI", Arial, sans-serif;
+  --bar-h: 60px;
+}

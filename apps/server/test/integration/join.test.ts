@@ -5,6 +5,7 @@ import { DEFAULT_RATE_LIMITS } from "../../src/http/security.ts";
 import {
   auditRows,
   errorCode,
+  ORIGIN,
   resetDatabase,
   startServer,
   testPool,
@@ -13,6 +14,10 @@ import {
   type TestServer,
   type WorkshopJson,
 } from "./helpers.ts";
+import { inDays } from "./live.ts";
+
+// A workshop date relative to today, so the purge date never falls in the past.
+const WORKSHOP_DATE = inDays(30);
 
 let db: Db;
 let server: TestServer;
@@ -39,7 +44,7 @@ afterAll(async () => {
 beforeEach(async () => {
   workshop = await facilitator.createWorkshop({
     client: "Acme Freight",
-    date: "2026-09-14",
+    date: WORKSHOP_DATE,
     tables: [{ name: "Ops" }, { name: "Finance" }],
   });
   roomCode = await facilitator.createCode(workshop.id, { kind: "room" });
@@ -54,7 +59,7 @@ describe("join preview", () => {
     const res = await server.browser().post("/api/join/preview", { code: roomCode.code });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
-      workshop: { id: workshop.id, title: "Acme Freight", date: "2026-09-14", status: "active" },
+      workshop: { id: workshop.id, title: "Acme Freight", date: WORKSHOP_DATE, status: "active" },
       kind: "room",
       role: "participant",
       tableId: null,
@@ -110,7 +115,7 @@ describe("joining", () => {
     const res = await guest.post("/api/join", { code: roomCode.code, displayName: "  Pat\tLee ", tableId: tableOf(1) });
     expect(res.statusCode).toBe(201);
     const body = res.json();
-    expect(body.workshop).toEqual({ id: workshop.id, title: "Acme Freight", date: "2026-09-14", status: "active" });
+    expect(body.workshop).toEqual({ id: workshop.id, title: "Acme Freight", date: WORKSHOP_DATE, status: "active" });
     expect(body.principal).toEqual({
       kind: "guest",
       id: `guest:${handleOf(guest)}`,
@@ -329,10 +334,10 @@ describe("guests changing their settings", () => {
 });
 
 describe("join rate limits", () => {
-  it("allows ten joins and ten previews a minute from one address, counted separately", async () => {
+  it("allows sixty joins and sixty previews a minute from one address, counted separately", async () => {
     const limited = await startServer(db, { overrides: { rateLimits: DEFAULT_RATE_LIMITS } });
     try {
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 60; i++) {
         expect((await limited.browser().post("/api/join/preview", { code: roomCode.code })).statusCode).toBe(200);
       }
       const blocked = await limited.browser().post("/api/join/preview", { code: roomCode.code });
@@ -341,9 +346,10 @@ describe("join rate limits", () => {
         error: { code: "rate_limited", message: "Too many requests from this network. Wait a minute and try again." },
       });
 
-      for (let i = 0; i < 10; i++) {
-        expect((await limited.browser().post("/api/join", { code: "ZZZZ-ZZZZ", displayName: "x" })).statusCode).toBe(
-          404,
+      // A join without a name is refused before anyone is let in, so it uses the budget without filling the room.
+      for (let i = 0; i < 60; i++) {
+        expect((await limited.browser().post("/api/join", { code: roomCode.code, displayName: " " })).statusCode).toBe(
+          400,
         );
       }
       expect((await limited.browser().post("/api/join", { code: roomCode.code, displayName: "x" })).statusCode).toBe(
@@ -351,6 +357,54 @@ describe("join rate limits", () => {
       );
       // Other routes keep their own budget.
       expect((await limited.browser().get("/api/me")).statusCode).toBe(200);
+    } finally {
+      await limited.close();
+    }
+  });
+
+  it("blocks an address after fifty failed code lookups across both routes, and only that address", async () => {
+    const limited = await startServer(db, { overrides: { rateLimits: DEFAULT_RATE_LIMITS } });
+    try {
+      for (let i = 0; i < 25; i++) {
+        expect((await limited.browser().post("/api/join/preview", { code: "ZZZZ-ZZZZ" })).statusCode).toBe(404);
+        expect((await limited.browser().post("/api/join", { code: "not a code", displayName: "x" })).statusCode).toBe(
+          400,
+        );
+      }
+      // A good code from the same address is refused too, without saying whether it was good.
+      for (const url of ["/api/join/preview", "/api/join"]) {
+        const res = await limited.browser().post(url, { code: roomCode.code, displayName: "x" });
+        expect(res.statusCode).toBe(429);
+        expect(errorCode(res)).toBe("too_many_attempts");
+        expect(Number(res.headers["retry-after"])).toBeGreaterThan(14 * 60);
+        expect(res.body).not.toContain(roomCode.code);
+      }
+      const elsewhere = await limited.app.inject({
+        method: "POST",
+        url: "/api/join/preview",
+        remoteAddress: "198.51.100.7",
+        headers: { origin: ORIGIN, "content-type": "application/json" },
+        payload: JSON.stringify({ code: roomCode.code }),
+      });
+      expect(elsewhere.statusCode).toBe(200);
+    } finally {
+      await limited.close();
+    }
+  });
+
+  it("does not count codes that exist but cannot be used", async () => {
+    const limited = await startServer(db, {
+      overrides: { rateLimits: { ...DEFAULT_RATE_LIMITS, failedJoins: { max: 2, timeWindow: 60_000 } } },
+    });
+    try {
+      const revoked = await facilitator.createCode(workshop.id, { kind: "room" });
+      expect((await facilitator.delete(`/api/workshops/${workshop.id}/codes/${revoked.id}`)).statusCode).toBe(204);
+      for (let i = 0; i < 3; i++) {
+        expect(errorCode(await limited.browser().post("/api/join/preview", { code: revoked.code }))).toBe(
+          "code_revoked",
+        );
+      }
+      expect((await limited.browser().post("/api/join/preview", { code: roomCode.code })).statusCode).toBe(200);
     } finally {
       await limited.close();
     }

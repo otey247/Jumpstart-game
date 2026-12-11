@@ -1,0 +1,50 @@
+/* Print: the Harvest document only, as in the offline companion. */
+@page {
+  margin: 16mm 16mm 18mm;
+}
+@media print {
+  body {
+    background: #fff;
+  }
+  .topbar,
+  .banner,
+  .view:not(#view-harvest),
+  .toasts,
+  dialog,
+  .skip,
+  #view-harvest > :not(.harvest-grid),
+  .harvest-grid > :not(.harvest-main),
+  .harvest-main > :not(#harvest-doc) {
+    display: none !important;
+  }
+  #view-harvest {
+    display: block !important;
+    padding: 0;
+    max-width: none;
+  }
+  .harvest-grid {
+    display: block;
+  }
+  .doc {
+    border: 0;
+    padding: 0;
+    max-width: none;
+    font-size: 11pt;
+  }
+  .doc > * {
+    max-width: none;
+  }
+  .doc h3 {
+    break-after: avoid;
+  }
+  .doc h2 {
+    break-after: avoid;
+  }
+  .doc li,
+  .doc tr {
+    break-inside: avoid;
+  }
+  .doc .table-wrap {
+    overflow: visible;
+  }
+}

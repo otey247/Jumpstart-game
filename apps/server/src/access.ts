@@ -23,8 +23,9 @@ export interface GrantResult {
  * The single rule for who may do what in a workshop, as a pure function of the facts:
  * - a guest acts in the workshop their code was for, with their session's role; scribes write their table and
  *   participants write none;
- * - a staff member acts with their membership's role, and a scribe membership lists the tables they write;
- * - an administrator who is not a member acts as a facilitator (and the caller audits it);
+ * - an administrator acts as a facilitator on every workshop, whatever their membership; without one, the caller
+ *   audits it (viaAdmin);
+ * - another staff member acts with their membership's role, and a scribe membership lists the tables they write;
  * - anyone else has no grant. An archived workshop is read-only for everyone, which docAccess applies.
  */
 export function grantFor(
@@ -38,11 +39,12 @@ export function grantFor(
     const tableIds = principal.role === "scribe" && principal.tableId ? [principal.tableId] : [];
     return { grant: { ...base, role: principal.role, tableIds }, viaAdmin: false };
   }
+  if (principal.isAdmin)
+    return { grant: { ...base, role: "facilitator", tableIds: [] }, viaAdmin: membership === null };
   if (membership) {
     const tableIds = membership.role === "scribe" ? [...membership.tableIds] : [];
     return { grant: { ...base, role: membership.role, tableIds }, viaAdmin: false };
   }
-  if (principal.isAdmin) return { grant: { ...base, role: "facilitator", tableIds: [] }, viaAdmin: true };
   return null;
 }
 

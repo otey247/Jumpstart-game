@@ -25,8 +25,17 @@ function readConfig(): Config {
   }
 }
 
-function handleShutdown(app: FastifyInstance, retention: RetentionSchedule): void {
+/**
+ * Registers SIGTERM and SIGINT before the database is migrated, so a stop that arrives while the server is still
+ * starting ends the process at once instead of waiting out the platform's grace period. The retention job is attached
+ * once it runs.
+ */
+function handleShutdown(app: FastifyInstance): {
+  readonly stopping: () => boolean;
+  attach(job: RetentionSchedule): void;
+} {
   let stopping = false;
+  let retention: RetentionSchedule | null = null;
   const shutdown = async (signal: NodeJS.Signals) => {
     if (stopping) return;
     stopping = true;
@@ -37,9 +46,9 @@ function handleShutdown(app: FastifyInstance, retention: RetentionSchedule): voi
     }, SHUTDOWN_DEADLINE_MS);
     deadline.unref();
     try {
-      await retention.stop();
+      await retention?.stop();
       // Closes realtime connections and flushes their stores, stops accepting connections, waits for requests in
-      // flight, and closes the pool.
+      // flight, and closes the pool. A migration still running holds its client until it finishes.
       await app.close();
       process.exit(0);
     } catch (err) {
@@ -49,6 +58,12 @@ function handleShutdown(app: FastifyInstance, retention: RetentionSchedule): voi
   };
   process.on("SIGTERM", (signal) => void shutdown(signal));
   process.on("SIGINT", (signal) => void shutdown(signal));
+  return {
+    stopping: () => stopping,
+    attach(job) {
+      retention = job;
+    },
+  };
 }
 
 async function main(): Promise<void> {
@@ -63,18 +78,23 @@ async function main(): Promise<void> {
     process.exit(1);
   });
 
+  const shutdown = handleShutdown(app);
+
   try {
     const applied = await runMigrations(app.ctx.db, MIGRATIONS_DIR);
     if (applied.length) app.log.info({ applied }, "Applied database migrations");
+    // A stop during startup is already closing the app and exits the process when it is done.
+    if (shutdown.stopping()) return;
     await app.listen({ port: config.port, host: config.host });
   } catch (err) {
+    if (shutdown.stopping()) return;
     app.log.fatal({ err }, "The server could not start");
     await app.close().catch(() => undefined);
     process.exit(1);
   }
+  if (shutdown.stopping()) return;
 
-  const retention = scheduleRetention({ db: app.ctx.db, bridge: app.ctx.bridge, log: app.log });
-  handleShutdown(app, retention);
+  shutdown.attach(scheduleRetention({ db: app.ctx.db, bridge: app.ctx.bridge, log: app.log }));
 }
 
 main().catch((err: unknown) => {

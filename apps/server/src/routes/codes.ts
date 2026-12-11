@@ -12,7 +12,7 @@ import { badRequest, conflict, notFound } from "../http/errors.ts";
 import { parseBody } from "../http/validate.ts";
 import { cleanName } from "../text.ts";
 import { CODE_COLUMNS, codeDto, type CodeRow } from "../workshops/codes.ts";
-import { getWorkshopShared } from "../workshops/queries.ts";
+import { getWorkshopForUpdate, getWorkshopShared } from "../workshops/queries.ts";
 
 const HOUR_MS = 60 * 60 * 1000;
 /** Codes that can still be used, per workshop. Enough for every table several times over. */
@@ -86,8 +86,9 @@ export const codeRoutes: FastifyPluginAsync<RouteOptions> = async (app, { ctx })
     const label = cleanName(body.label ?? "") || null;
 
     const row = await withTransaction(db, async (tx) => {
-      // Locked first, like the deletions this could race (see getWorkshopShared).
-      if (!(await getWorkshopShared(tx, workshop.id))) throw workshopNotFound();
+      // Locked first, like the deletions this could race (see getWorkshopShared), and against other code creations,
+      // so the live codes are counted and the new one added without another creation in between.
+      if (!(await getWorkshopForUpdate(tx, workshop.id))) throw workshopNotFound();
       if (tableId !== null) {
         const table = isId(tableId)
           ? await tx.query("SELECT 1 FROM workshop_tables WHERE workshop_id = $1 AND id = $2", [workshop.id, tableId])

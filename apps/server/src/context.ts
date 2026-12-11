@@ -3,6 +3,8 @@ import type { OidcService } from "./auth/oidc.ts";
 import type { Config } from "./config.ts";
 import type { Db } from "./db/pool.ts";
 import type { RealtimeBridge } from "./realtime/bridge.ts";
+import type { DocumentService } from "./realtime/documents.ts";
+import type { RealtimeServer } from "./realtime/server.ts";
 
 /** What every route needs, handed to each route plugin as its options. */
 export interface AppContext {
@@ -13,6 +15,10 @@ export interface AppContext {
   /** Null unless AUTH_MODE=oidc. */
   oidc: OidcService | null;
   adminAccess: AdminAccessAuditor;
+  /** Server-side reads and writes of realtime documents: live through the realtime server, else the stored rows. */
+  documents: DocumentService;
+  /** The realtime server, or null when the app runs with another bridge (tests of the API alone). */
+  realtime: RealtimeServer | null;
 }
 
 export interface RouteOptions {

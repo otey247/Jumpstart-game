@@ -10,3 +10,4 @@ export * from "./spotlight.ts";
 export * from "./ydoc.ts";
 export * from "./reconcile.ts";
 export * from "./backup.ts";
+export * from "./realtime.ts";

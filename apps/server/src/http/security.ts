@@ -17,6 +17,11 @@ export interface RateLimitSettings {
   global: RateLimitRule;
   /** Each of /api/join and /api/join/preview. */
   join: RateLimitRule;
+  /**
+   * Failed code lookups (no such code, or not shaped like one) on /api/join and /api/join/preview together. A room
+   * joining together behind one network gets in; guessing codes does not.
+   */
+  failedJoins: RateLimitRule;
   /** Each /api/auth/* route. */
   auth: RateLimitRule;
   /** Suggestions, per session rather than per IP: pair with sessionRateLimitKey. */
@@ -27,10 +32,50 @@ const MINUTE_MS = 60_000;
 
 export const DEFAULT_RATE_LIMITS: RateLimitSettings = {
   global: { max: 300, timeWindow: MINUTE_MS },
-  join: { max: 10, timeWindow: MINUTE_MS },
+  join: { max: 60, timeWindow: MINUTE_MS },
+  failedJoins: { max: 50, timeWindow: 15 * MINUTE_MS },
   auth: { max: 20, timeWindow: MINUTE_MS },
   suggestions: { max: 10, timeWindow: MINUTE_MS },
 };
+
+/** Entries kept before expired windows are swept, so a scan of many addresses cannot grow the map for long. */
+const ATTEMPT_SWEEP_AT = 10_000;
+
+/**
+ * Counts failures per key in fixed windows: the first failure opens a window of `rule.timeWindow`, and a key with
+ * `rule.max` failures in its window is blocked until the window ends. Kept in memory: the server runs as a single
+ * replica.
+ */
+export class FailedAttempts {
+  private readonly windows = new Map<string, { count: number; resetAt: number }>();
+
+  constructor(
+    private readonly rule: RateLimitRule,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** Milliseconds until the key may try again, or 0 when it is not blocked. */
+  blockedFor(key: string): number {
+    const window = this.windows.get(key);
+    if (!window) return 0;
+    const left = window.resetAt - this.now();
+    if (left <= 0) {
+      this.windows.delete(key);
+      return 0;
+    }
+    return window.count >= this.rule.max ? left : 0;
+  }
+
+  record(key: string): void {
+    const now = this.now();
+    const window = this.windows.get(key);
+    if (window && window.resetAt > now) window.count += 1;
+    else this.windows.set(key, { count: 1, resetAt: now + this.rule.timeWindow });
+    if (this.windows.size >= ATTEMPT_SWEEP_AT) {
+      for (const [k, w] of this.windows) if (w.resetAt <= now) this.windows.delete(k);
+    }
+  }
+}
 
 /**
  * The proxy trust for TRUST_PROXY=true: one proxy, the platform's ingress, stands between clients and the server, so

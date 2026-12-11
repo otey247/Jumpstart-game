@@ -6,7 +6,7 @@ import type { RouteOptions } from "../context.ts";
 import { withTransaction } from "../db/pool.ts";
 import { badRequest, forbidden, unauthenticated } from "../http/errors.ts";
 import { parseBody } from "../http/validate.ts";
-import { cleanName, NAME_MAX } from "../text.ts";
+import { cleanDisplayName } from "../text.ts";
 import { getWorkshopShared } from "../workshops/queries.ts";
 
 const MeChange = z.strictObject({
@@ -26,7 +26,7 @@ export const meRoutes: FastifyPluginAsync<RouteOptions> = async (app, { ctx }) =
     const body = parseBody(MeChange, request.body);
     let displayName = guest.displayName;
     if (body.displayName !== undefined) {
-      displayName = cleanName(body.displayName, NAME_MAX);
+      displayName = cleanDisplayName(body.displayName);
       if (!displayName) throw badRequest("invalid_request", "Enter your name.", "displayName");
     }
     const wantsTable = body.tableId !== undefined && body.tableId !== guest.tableId;
@@ -54,6 +54,8 @@ export const meRoutes: FastifyPluginAsync<RouteOptions> = async (app, { ctx }) =
       if (!rows[0]) throw unauthenticated();
       return rows[0].table_id;
     });
+    // Open realtime connections show the new name and table from their next awareness update.
+    ctx.realtime?.sessionChanged(guest.sessionHandle, { displayName, tableId });
     return { principal: principalDto({ ...guest, displayName, tableId }) };
   });
 };

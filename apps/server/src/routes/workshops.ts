@@ -74,7 +74,7 @@ export const workshopRoutes: FastifyPluginAsync<RouteOptions> = async (app, { ct
   app.get("/api/workshops", async (request) => {
     const staff = await requireStaff(request);
     const { rows } = await db.query<ListedRow>(
-      `SELECT w.id, w.title, w.date, w.status, w.purge_after, w.created_at, w.updated_at,
+      `SELECT w.id, w.title, w.date, w.status, w.session, w.purge_after, w.purge_after_set, w.created_at, w.updated_at,
               m.role AS member_role, m.table_ids,
               COALESCE((SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'position', t.position)
                                         ORDER BY t.position, t.id)
@@ -91,14 +91,16 @@ export const workshopRoutes: FastifyPluginAsync<RouteOptions> = async (app, { ct
       [staff.userId, staff.email, staff.isAdmin],
     );
     return {
-      workshops: rows.map((row) =>
-        workshopDto(row, row.tables, {
-          role: row.member_role ?? "facilitator",
-          tableIds: row.member_role === "scribe" ? (row.table_ids ?? []) : [],
+      workshops: rows.map((row) => {
+        // As grantFor decides: administrators act as facilitators everywhere, members by their role.
+        const role = staff.isAdmin ? "facilitator" : (row.member_role ?? "facilitator");
+        return workshopDto(row, row.tables, {
+          role,
+          tableIds: role === "scribe" ? (row.table_ids ?? []) : [],
           tableId: null,
           viaAdmin: row.member_role === null,
-        }),
-      ),
+        });
+      }),
     };
   });
 
@@ -126,9 +128,9 @@ export const workshopRoutes: FastifyPluginAsync<RouteOptions> = async (app, { ct
 
     const row = await withTransaction(db, async (tx) => {
       const { rows } = await tx.query<WorkshopRow>(
-        `INSERT INTO workshops (id, title, date, created_by, purge_after)
-         VALUES ($1, $2, $3, $4, $5) RETURNING ${WORKSHOP_COLUMNS}`,
-        [id, client, date, staff.userId, purgeAfter],
+        `INSERT INTO workshops (id, title, date, session, created_by, purge_after)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${WORKSHOP_COLUMNS}`,
+        [id, client, date, session, staff.userId, purgeAfter],
       );
       await tx.query(
         `INSERT INTO workshop_tables (workshop_id, id, name, position)
@@ -191,7 +193,9 @@ export const workshopRoutes: FastifyPluginAsync<RouteOptions> = async (app, { ct
     if (status !== null || purgeAfter !== null) {
       const updated = await withTransaction(db, async (tx) => {
         const { rows } = await tx.query<WorkshopRow>(
-          `UPDATE workshops SET status = COALESCE($2, status), purge_after = COALESCE($3, purge_after), updated_at = now()
+          `UPDATE workshops
+              SET status = COALESCE($2, status), purge_after = COALESCE($3, purge_after),
+                  purge_after_set = purge_after_set OR $3::timestamptz IS NOT NULL, updated_at = now()
             WHERE id = $1 RETURNING ${WORKSHOP_COLUMNS}`,
           [workshop.id, status, purgeAfter],
         );

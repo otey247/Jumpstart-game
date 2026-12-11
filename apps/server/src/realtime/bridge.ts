@@ -1,4 +1,4 @@
-import type { Role } from "@gt/model";
+import { dict, own, type Role } from "@gt/model";
 
 /** The facts the realtime layer needs to seed a new workshop's documents. */
 export interface CreatedWorkshop {
@@ -28,7 +28,7 @@ export interface PresenceCounts {
 export interface PresenceSnapshot {
   total: number;
   byRole: PresenceCounts;
-  /** Table id → counts of the connections attached to that table. */
+  /** Table id → counts of the sessions attached to that table. Keyed by ids from outside: no prototype. */
   byTable: Record<string, PresenceCounts>;
 }
 
@@ -71,13 +71,23 @@ export interface RealtimeBridge {
 
 const zeroCounts = (): PresenceCounts => ({ facilitator: 0, scribe: 0, participant: 0 });
 
-export const emptyPresence = (): PresenceSnapshot => ({ total: 0, byRole: zeroCounts(), byTable: {} });
+export const emptyPresence = (): PresenceSnapshot => ({
+  total: 0,
+  byRole: zeroCounts(),
+  byTable: dict<PresenceCounts>(),
+});
 
-/** Adds one connection to a snapshot; for implementations that build presence from their connection list. */
-export function countConnection(snapshot: PresenceSnapshot, role: Role, tableId: string | null): void {
+/**
+ * Adds one session to a snapshot, attached to the given tables; for implementations that build presence from their
+ * connection list.
+ */
+export function countConnection(snapshot: PresenceSnapshot, role: Role, tableIds: readonly string[]): void {
   snapshot.total += 1;
   snapshot.byRole[role] += 1;
-  if (tableId) (snapshot.byTable[tableId] ??= zeroCounts())[role] += 1;
+  for (const tableId of new Set(tableIds)) {
+    const counts = own(snapshot.byTable, tableId) ?? (snapshot.byTable[tableId] = zeroCounts());
+    counts[role] += 1;
+  }
 }
 
 /** The bridge used until the realtime server is attached: every hook does nothing and nobody is connected. */

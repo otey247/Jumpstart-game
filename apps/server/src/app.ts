@@ -13,14 +13,19 @@ import { installWebApp } from "./http/static.ts";
 import { logController, loggerOptions, type LogStream } from "./logger.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { createNoopBridge, guardBridge, type RealtimeBridge } from "./realtime/bridge.ts";
+import { StoredDocuments } from "./realtime/documents.ts";
+import { RealtimeServer, type RealtimeOverrides } from "./realtime/server.ts";
+import { DocumentStore } from "./realtime/store.ts";
 import { auditRoutes } from "./routes/audit.ts";
 import { authRoutes } from "./routes/auth.ts";
+import { backupRoutes } from "./routes/backup.ts";
 import { codeRoutes } from "./routes/codes.ts";
 import { healthRoutes } from "./routes/health.ts";
 import { joinRoutes } from "./routes/join.ts";
 import { meRoutes } from "./routes/me.ts";
 import { memberRoutes } from "./routes/members.ts";
 import { realtimeRoutes } from "./routes/realtime.ts";
+import { suggestionRoutes } from "./routes/suggestions.ts";
 import { tableRoutes } from "./routes/tables.ts";
 import { workshopRoutes } from "./routes/workshops.ts";
 
@@ -34,8 +39,13 @@ declare module "fastify" {
 export interface AppOverrides {
   /** A pool owned by the caller. Without one the app creates its own and ends it when the app closes. */
   db?: Db;
-  /** The realtime server's bridge. Defaults to one that does nothing, for an API without realtime. */
+  /**
+   * Replaces the realtime server with this bridge: the app then serves the API alone, without `/collab`, and REST
+   * routes read and write the stored documents directly. Without it the app runs the realtime server.
+   */
   bridge?: RealtimeBridge;
+  /** Realtime server settings, for tests: shorter debounces and grace periods. */
+  realtime?: RealtimeOverrides;
   /** Replaces some rate limits, for tests. */
   rateLimits?: Partial<RateLimitSettings>;
   /** Sends log lines here instead of stdout, for tests. */
@@ -62,16 +72,23 @@ export async function buildApp(config: Config, overrides: AppOverrides = {}): Pr
 
   const ownsPool = overrides.db === undefined;
   const db = overrides.db ?? createPool(config, app.log);
-  const bridge = guardBridge(overrides.bridge ?? createNoopBridge(), app.log);
+  const adminAccess = new AdminAccessAuditor(db);
+  const realtime = overrides.bridge
+    ? null
+    : new RealtimeServer({ config, db, adminAccess, log: app.log }, overrides.realtime);
+  const bridge = guardBridge(realtime?.bridge ?? overrides.bridge ?? createNoopBridge(), app.log);
+  const documents = realtime?.documents ?? new StoredDocuments(new DocumentStore(db, config.retentionDays));
   const oidc =
     config.authMode === "oidc" && config.oidc
       ? new OidcService(config.oidc, config.keys, config.appOrigin, {
           allowInsecureRequests: overrides.oidcAllowInsecureRequests === true,
         })
       : null;
-  const ctx: AppContext = { config, db, bridge, oidc, adminAccess: new AdminAccessAuditor(db) };
+  const ctx: AppContext = { config, db, bridge, oidc, adminAccess, documents, realtime };
   const limits: RateLimitSettings = { ...DEFAULT_RATE_LIMITS, ...overrides.rateLimits };
   app.decorate("ctx", ctx);
+  // The HTTP server hands WebSocket upgrades to the realtime server; it refuses every path but /collab.
+  if (realtime) app.server.on("upgrade", realtime.handleUpgrade);
 
   // Realtime connections are upgraded sockets, and the HTTP server waits for every socket to end before any onClose
   // hook runs. So the bridge closes its connections and flushes its stores in preClose, before the server drains,
@@ -91,6 +108,7 @@ export async function buildApp(config: Config, overrides: AppOverrides = {}): Pr
     await registerEverything(app, ctx, limits, overrides.migrationsDir ?? MIGRATIONS_DIR);
   } catch (err) {
     // A half-built app never serves; release what it opened.
+    await realtime?.close().catch(() => undefined);
     if (ownsPool) await db.end().catch(() => undefined);
     throw err;
   }
@@ -121,6 +139,8 @@ async function registerEverything(
   await app.register(memberRoutes, { ctx });
   await app.register(codeRoutes, { ctx });
   await app.register(realtimeRoutes, { ctx });
+  await app.register(suggestionRoutes, { ctx, limits });
+  await app.register(backupRoutes, { ctx });
   await app.register(auditRoutes, { ctx });
   await installWebApp(app, config.webDist);
   await app.ready();

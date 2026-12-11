@@ -1,0 +1,244 @@
+// The store seam: the one interface the companion views talk to. LocalStore (in-memory, dev and tests) and the
+// hosted RemoteStore implement it, so views never know which one they run on.
+
+import type {
+  Banner,
+  Change,
+  Grant,
+  OfflineWorkshop,
+  RejectReason,
+  Role,
+  RoomClock,
+  Suggestion,
+  Table,
+  Workshop,
+} from "@gt/model";
+import type { SessionId } from "@gt/content";
+
+export type StoreMode = "local" | "hosted";
+
+/**
+ * How this device stands with the workshop's documents.
+ * - local: an in-memory store with no server (dev and tests).
+ * - connecting: opening the documents for the first time.
+ * - live: every open document is synced.
+ * - reconnecting: the connection dropped and is being restored; edits keep working.
+ * - offline: no connection; edits are kept on this device and sync when it is back.
+ * - session-ended: the sign-in expired; edits are kept on this device until the person signs in again.
+ */
+export type SyncStatus = "local" | "connecting" | "live" | "reconnecting" | "offline" | "session-ended";
+
+/** Who is using this device, as the server knows them. */
+export interface Principal {
+  /** Stable id for this person in this workshop. Matches ID_RE. */
+  id: string;
+  /** Display name. Untrusted: escape it. */
+  name: string;
+  role: Role;
+  /** Tables a scribe writes. Empty for facilitators (who write every table) and participants. */
+  tableIds: string[];
+}
+
+export interface RejectedChange {
+  change: Change;
+  reason: RejectReason;
+}
+
+export interface TouchResult {
+  /** Changes the documents refused. They have already been reported through the "rejected" event. */
+  rejected: RejectedChange[];
+}
+
+/** A table registry operation still on its way to the server. */
+export type RegistryPending = "adding" | "renaming" | "moving" | "removing";
+
+/** The live document: the room clock and the facilitator's banner. */
+export interface LiveState {
+  clock: RoomClock;
+  banner: Banner | null;
+}
+
+/** One workshop in the switcher. */
+export interface WorkshopSummary {
+  id: string;
+  client: string;
+  /** YYYY-MM-DD */
+  date: string;
+  session: SessionId;
+  /** Notes the viewer can see, when known. */
+  notes: number | null;
+  /** ISO time of the last change, when known. Used to order the list. */
+  updatedAt: string;
+  /** Where the companion opens this workshop (its Setup view). */
+  href: string;
+}
+
+/** What a store can do beyond the open workshop. Views hide what it cannot. */
+export interface StoreCapabilities {
+  /** Create a workshop, import a backup as a new one, and duplicate a setup. */
+  createWorkshops: boolean;
+  /** Delete the open workshop. LocalStore resets it instead. */
+  deleteWorkshop: boolean;
+}
+
+export interface NewWorkshopInit {
+  client?: string;
+  date?: string;
+  session?: SessionId;
+  tables?: Array<{ name: string }>;
+}
+
+/** Where a newly created or imported workshop opens. */
+export interface CreatedWorkshop {
+  id: string;
+  href: string;
+}
+
+export interface MergeResult {
+  /** Notes added. */
+  added: number;
+  /** Notes left out because their id already exists. */
+  skipped: number;
+  /** Tables added. */
+  tables: number;
+}
+
+/** A participant's someone-should-check question, or an idea for later. */
+export type SuggestionKind = Suggestion["kind"];
+
+export type SuggestionDecisionInput =
+  { status: "logged"; entryId: string } | { status: "dismissed" } | { status: "new" };
+
+export interface PresenceEntry {
+  /** Stable per person. */
+  id: string;
+  name: string;
+  role: Role;
+  /** The table they are at, when known. */
+  tableId: string | null;
+}
+
+/**
+ * Events a store emits. Handlers run synchronously, except "change", which is coalesced to at most one
+ * per animation frame.
+ */
+export interface StoreEvents {
+  /** The sync status changed. */
+  status: SyncStatus;
+  /**
+   * The materialized workshop (or the live document, or suggestions) changed for a reason other than this
+   * device's own touch(): a remote edit, a registry operation that started, settled, or failed, or a refused
+   * change put back. Coalesced: however many of these arrive in one frame, views render once.
+   */
+  change: { remote: boolean };
+  /** Changes the documents refused. live has already been put back in step with the documents. */
+  rejected: RejectedChange[];
+  /**
+   * A table registry operation started, finished, or failed: pendingTable() answers differ. A "change" follows
+   * on the next frame, so views need not render for this one.
+   */
+  registry: { tableId: string };
+  /** The room clock or banner changed (any origin). */
+  live: LiveState;
+  /** A table's suggestions changed (any origin). */
+  suggestions: { tableId: string };
+  /** The set of connected people changed. */
+  presence: PresenceEntry[];
+}
+
+export type StoreEventName = keyof StoreEvents;
+
+/**
+ * The store every companion view talks to.
+ *
+ * The UI mutates `workshop` in place, the way the offline companion mutates its workshop, and calls touch()
+ * right after, synchronously. touch() writes the difference to the documents (commitLocal). Remote changes are
+ * absorbed into the same object in place (absorbRemote) before any further local edit, and announced with a
+ * "change" event once per animation frame, so views re-render at most once a frame.
+ *
+ * Never mutate `workshop.tables` membership, names, or order directly: those are the server's tables
+ * registry. Use addTable, renameTable, moveTable, and removeTable, which show the change at once (pending)
+ * and confirm it when the registry has it.
+ */
+export interface CompanionStore {
+  readonly mode: StoreMode;
+  readonly workshopId: string;
+  /** The materialized workshop: everything the viewer can read. Mutate it in place, then touch(). */
+  readonly workshop: Workshop;
+  /** What the viewer may do (docAccess decides per document). */
+  readonly grant: Grant;
+  readonly principal: Principal;
+  readonly capabilities: StoreCapabilities;
+  /** Server time in epoch milliseconds. Spotlight timers and entry times use it. */
+  serverNow(): number;
+
+  /**
+   * Write the viewer's edits since the last touch() or absorbed change. Call it synchronously after mutating
+   * `workshop`. Refused changes are reported with the "rejected" event before touch() returns, and the
+   * workshop is put back in step with the documents.
+   */
+  touch(): TouchResult;
+
+  readonly status: SyncStatus;
+  /** Subscribe to an event. Returns the unsubscribe function. */
+  on<K extends StoreEventName>(type: K, fn: (detail: StoreEvents[K]) => void): () => void;
+
+  // ---------------------------------------------------------------- tables registry (facilitators)
+  /** Add a table at the end. It shows at once as "adding"; the promise resolves when the registry has it. */
+  addTable(name?: string): Promise<Table>;
+  /**
+   * Rename a table. Safe to call on every keystroke: the name shows at once, one request per table is in
+   * flight, and the last name always wins.
+   */
+  renameTable(tableId: string, name: string): Promise<void>;
+  /** Move a table to a position (its sort key). The newest position wins. */
+  moveTable(tableId: string, position: number): Promise<void>;
+  /** Remove a table and every note at it. It shows as "removing" until the registry drops it. */
+  removeTable(tableId: string): Promise<void>;
+  /** The registry operation still pending for a table, or null. */
+  pendingTable(tableId: string): RegistryPending | null;
+
+  // ---------------------------------------------------------------- live document
+  readonly live: LiveState;
+  /** Write the room clock (facilitators). False when the viewer cannot write the live document. */
+  setClock(clock: RoomClock): boolean;
+  /** Post a banner, or take it down with null (facilitators). False when the viewer cannot. */
+  setBanner(text: string | null): boolean;
+
+  // ---------------------------------------------------------------- suggestions
+  /** A table's suggestions, oldest first: empty when the viewer cannot read the table's private document. */
+  suggestions(tableId: string): Suggestion[];
+  /** Log (with the new entry's id), dismiss, or reopen a suggestion. False when it is gone or not writable. */
+  decideSuggestion(tableId: string, suggestionId: string, decision: SuggestionDecisionInput): boolean;
+  /** Send a question or parking lot item to a table (participants; the server writes it). */
+  submitSuggestion(tableId: string, kind: SuggestionKind, text: string): Promise<void>;
+
+  // ---------------------------------------------------------------- presence
+  /** Who is connected now. Empty when unknown. */
+  presence(): PresenceEntry[];
+
+  // ---------------------------------------------------------------- workshops
+  /** The viewer's workshops for the switcher, this one included. */
+  listWorkshops(): Promise<WorkshopSummary[]>;
+  createWorkshop(init?: NewWorkshopInit): Promise<CreatedWorkshop>;
+  /** A backup as a new workshop. */
+  importWorkshop(backup: OfflineWorkshop): Promise<CreatedWorkshop>;
+  /** Merge a backup into this workshop (facilitators): the offline companion's merge rule. */
+  mergeBackup(backup: OfflineWorkshop): Promise<MergeResult>;
+  /** Delete this workshop. Resolves with where to go next, or null when it was reset in place. */
+  deleteWorkshop(): Promise<{ href: string | null }>;
+
+  /** Stop syncing and release every document and listener. */
+  destroy(): void;
+}
+
+/** A store operation that cannot be done. `code` is for code; `message` can be shown to a person. */
+export class StoreError extends Error {
+  constructor(
+    readonly code: "unsupported" | "forbidden" | "last-table" | "missing" | "unavailable" | "invalid" | "failed",
+    message: string,
+  ) {
+    super(message);
+    this.name = "StoreError";
+  }
+}

@@ -47,9 +47,9 @@ describe("migrations", () => {
     const other = testPool();
     try {
       const results = await Promise.all([runMigrations(db, MIGRATIONS_DIR), runMigrations(other, MIGRATIONS_DIR)]);
-      expect(results.map((applied) => applied.join(",")).sort()).toEqual(["", "001_init"]);
-      const { rows } = await db.query<{ version: string }>("SELECT version FROM schema_migrations");
-      expect(rows).toEqual([{ version: "001_init" }]);
+      expect(results.map((applied) => applied.join(",")).sort()).toEqual(["", "001_init,002_workshop_session"]);
+      const { rows } = await db.query<{ version: string }>("SELECT version FROM schema_migrations ORDER BY version");
+      expect(rows).toEqual([{ version: "001_init" }, { version: "002_workshop_session" }]);
     } finally {
       await other.end();
     }

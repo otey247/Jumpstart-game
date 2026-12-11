@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { writeAudit } from "../audit.ts";
 import { guestPrincipalId, principalDto } from "../auth/principal.ts";
@@ -7,10 +7,10 @@ import { createGuestSession, deleteSession } from "../auth/sessions.ts";
 import type { RouteOptions } from "../context.ts";
 import { normalizeJoinCode, sessionIdHash } from "../crypto.ts";
 import { withTransaction } from "../db/pool.ts";
-import { badRequest } from "../http/errors.ts";
-import type { RateLimitSettings } from "../http/security.ts";
+import { badRequest, errorBody, HttpError } from "../http/errors.ts";
+import { FailedAttempts, type RateLimitSettings } from "../http/security.ts";
 import { parseBody } from "../http/validate.ts";
-import { cleanName, NAME_MAX } from "../text.ts";
+import { cleanDisplayName } from "../text.ts";
 import { codeNotFound, codeState, findCode, roleForKind, unusableCode, type CodeKind } from "../workshops/codes.ts";
 import { getWorkshop, getWorkshopShared, listTables } from "../workshops/queries.ts";
 
@@ -27,6 +27,9 @@ const Join = z.strictObject({
 const invalidCode = () =>
   badRequest("invalid_code", "A code has eight letters and digits, like ABCD-2345. Check it and try again.", "code");
 
+/** Lookups that count toward the failed-code limit: a code that does not exist, or input that is not a code. */
+const FAILED_LOOKUPS = new Set(["code_not_found", "invalid_code"]);
+
 interface ClaimedCode {
   id: string;
   workshop_id: string;
@@ -41,9 +44,37 @@ export const joinRoutes: FastifyPluginAsync<RouteOptions & { limits: RateLimitSe
 ) => {
   const { config, db, bridge } = ctx;
   const routeConfig = { config: { rateLimit: limits.join } };
+  const failures = new FailedAttempts(limits.failedJoins);
+
+  /**
+   * Runs a join handler unless this address has used up its failed lookups, and counts the lookups that fail. The
+   * check comes first, so a blocked address learns nothing about the code it sent.
+   */
+  async function counted<T>(request: FastifyRequest, reply: FastifyReply, handler: () => Promise<T>) {
+    const blockedFor = failures.blockedFor(request.ip);
+    if (blockedFor > 0) {
+      return reply
+        .code(429)
+        .header("retry-after", String(Math.ceil(blockedFor / 1000)))
+        .send(
+          errorBody(
+            "too_many_attempts",
+            "Too many tries with codes that didn't work. Wait a few minutes, then try again.",
+          ),
+        );
+    }
+    try {
+      return await handler();
+    } catch (err) {
+      if (err instanceof HttpError && FAILED_LOOKUPS.has(err.code)) failures.record(request.ip);
+      throw err;
+    }
+  }
 
   // What the join page shows before someone gives their name: the workshop, the role, and the tables.
-  app.post("/api/join/preview", routeConfig, async (request) => {
+  app.post("/api/join/preview", routeConfig, (request, reply) => counted(request, reply, () => preview(request)));
+
+  async function preview(request: FastifyRequest) {
     const body = parseBody(Preview, request.body);
     const normalized = normalizeJoinCode(body.code);
     if (!normalized) throw invalidCode();
@@ -61,13 +92,15 @@ export const joinRoutes: FastifyPluginAsync<RouteOptions & { limits: RateLimitSe
       tableId: code.table_id,
       tables: tables.map(({ id, name }) => ({ id, name })),
     };
-  });
+  }
 
-  app.post("/api/join", routeConfig, async (request, reply) => {
+  app.post("/api/join", routeConfig, (request, reply) => counted(request, reply, () => join(request, reply)));
+
+  async function join(request: FastifyRequest, reply: FastifyReply) {
     const body = parseBody(Join, request.body);
     const normalized = normalizeJoinCode(body.code);
     if (!normalized) throw invalidCode();
-    const displayName = cleanName(body.displayName, NAME_MAX);
+    const displayName = cleanDisplayName(body.displayName);
     if (!displayName) throw badRequest("invalid_request", "Enter your name.", "displayName");
     const previousToken = request.sessionToken();
 
@@ -155,5 +188,5 @@ export const joinRoutes: FastifyPluginAsync<RouteOptions & { limits: RateLimitSe
       }),
       workshop: { id: workshop.id, title: workshop.title, date: workshop.date, status: workshop.status },
     };
-  });
+  }
 };

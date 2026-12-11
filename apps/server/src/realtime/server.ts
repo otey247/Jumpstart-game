@@ -1,0 +1,965 @@
+// The realtime server: Hocuspocus inside the Fastify process (docs/architecture.md, "Realtime").
+//
+// The HTTP server hands `/collab` upgrades to `handleUpgrade`. Each socket carries one provider connection per
+// document. Every document connection is authorized on its own, from the token and the database; every update a
+// client sends is checked before it is applied; documents are stored in Postgres, merged with what is stored. The
+// REST API reaches the server through `bridge` (access changes, deletions, presence, shutdown) and `documents`
+// (server-side reads and writes).
+
+import type { IncomingMessage } from "node:http";
+import type { Duplex } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  Hocuspocus,
+  type beforeHandleAwarenessPayload,
+  type beforeHandleMessagePayload,
+  type afterHandleMessagePayload,
+  type beforeSyncPayload,
+  type beforeUnloadDocumentPayload,
+  type connectedPayload,
+  type Connection,
+  type Document,
+  type Extension,
+  type onAuthenticatePayload,
+  type onLoadDocumentPayload,
+  type onStoreDocumentPayload,
+  type WebSocketLike,
+} from "@hocuspocus/server";
+import type { FastifyBaseLogger } from "fastify";
+import { WebSocketServer, type RawData, type WebSocket } from "ws";
+import * as Y from "yjs";
+import {
+  docName,
+  MAP,
+  parseDocName,
+  REALTIME_CLOSE,
+  sanitizeAwarenessState,
+  tableDocRefs,
+  writeTablesRegistry,
+  type DocRef,
+  type RealtimeClose,
+  type Role,
+} from "@gt/model";
+import type { AdminAccessAuditor } from "../access.ts";
+import type { Config } from "../config.ts";
+import { idHashFromHandle, sessionHandle } from "../crypto.ts";
+import type { Db } from "../db/pool.ts";
+import { pathOf } from "../http/security.ts";
+import { listTables } from "../workshops/queries.ts";
+import {
+  authFailure,
+  DEFAULT_AUTH_SETTINGS,
+  isAuthFailure,
+  RealtimeAuth,
+  revocationKeys,
+  type AuthSettings,
+  type Viewer,
+} from "./auth.ts";
+import { countConnection, emptyPresence, type PresenceSnapshot, type RealtimeBridge } from "./bridge.ts";
+import { DEFAULT_DEDUPE_SETTINGS, DuplicateCleaner, isDedupeOrigin, type DedupeSettings } from "./dedupe.ts";
+import { storedDoc, type DocumentService } from "./documents.ts";
+import { KeyedLocks, type Release } from "./lock.ts";
+import { isSyncMessageType, readEnvelope } from "./protocol.ts";
+import { clientAddress, refuseUpgrade, TokenBucket } from "./sockets.ts";
+import { DocumentStore, SEED_ORIGIN } from "./store.ts";
+import { checkUpdate, MAX_UPDATE_BYTES, type UpdateProblem } from "./validate.ts";
+
+/** The WebSocket endpoint. */
+export const COLLAB_PATH = "/collab";
+
+/** Largest WebSocket message accepted; ws closes the socket with 1009 above it. */
+export const MAX_MESSAGE_BYTES = 1024 * 1024;
+
+/** Awareness client ids one document connection may speak for (a device has one per tab, rarely more). */
+const MAX_AWARENESS_CLIENTS = 4;
+
+/** Connections one socket may hold to one document: a provider opens each document once. */
+const MAX_CONNECTIONS_PER_DOCUMENT = 4;
+
+/** Closes for a malformed message and for shutdown. Neither needs anything from the person, so the model omits them. */
+const INVALID_MESSAGE = { code: 1008, reason: "invalid-message" } as const;
+const SERVER_RESTARTING = { code: 1012, reason: "server-restarting" } as const;
+
+/** A store failure, thrown to Hocuspocus as a plain object: the cause is logged here, without document content. */
+const STORE_FAILED = Object.freeze({ reason: "store-failed" });
+/** Refuses an unload, as a plain object Hocuspocus does not print. */
+const KEEP_LOADED = Object.freeze({ reason: "not-stored" });
+/** Load refusal for a document whose workshop or table is gone. */
+const GONE = () => authFailure("no-access");
+
+export interface Rate {
+  /** Per second. */
+  rate: number;
+  burst: number;
+}
+
+export interface RealtimeSettings {
+  /** onStoreDocument debounce and its upper bound (docs/architecture.md: 2 seconds, at most 10). */
+  debounceMs: number;
+  maxDebounceMs: number;
+  /** Sync messages (updates) one document connection may send. */
+  syncMessages: Rate;
+  /** Messages of any kind, and bytes, one socket may send. */
+  socketMessages: Rate;
+  socketBytes: Rate;
+  /** Open sockets per client address. */
+  maxSocketsPerAddress: number;
+  /**
+   * Bytes a socket may have waiting to be sent. A device that asks for documents and stops reading would otherwise
+   * make the server keep every reply; past this the socket closes.
+   */
+  maxBufferedBytes: number;
+  /** Document connections one socket may hold (a device opens each document of a workshop once). */
+  maxDocumentConnections: number;
+  /** WebSocket ping interval; Hocuspocus ends a socket that stays silent for a minute. */
+  pingIntervalMs: number;
+  /** How long a closed socket may take to finish its close handshake before it is cut. */
+  closeGraceMs: number;
+  /** How long after a device authenticates its documents are treated as still syncing. */
+  authSettleMs: number;
+  /** The longest shutdown waits for stores. */
+  shutdownMs: number;
+  /** How often documents whose last store failed are stored again. */
+  retryStoresMs: number;
+  auth: AuthSettings;
+  dedupe: DedupeSettings;
+}
+
+export const DEFAULT_REALTIME_SETTINGS: RealtimeSettings = {
+  debounceMs: 2_000,
+  maxDebounceMs: 10_000,
+  syncMessages: { rate: 60, burst: 300 },
+  socketMessages: { rate: 500, burst: 3_000 },
+  socketBytes: { rate: 4 * 1024 * 1024, burst: 32 * 1024 * 1024 },
+  maxSocketsPerAddress: 300,
+  maxBufferedBytes: 16 * 1024 * 1024,
+  maxDocumentConnections: 1_000,
+  pingIntervalMs: 25_000,
+  closeGraceMs: 2_000,
+  authSettleMs: 2_000,
+  shutdownMs: 20_000,
+  retryStoresMs: 30_000,
+  auth: DEFAULT_AUTH_SETTINGS,
+  dedupe: DEFAULT_DEDUPE_SETTINGS,
+};
+
+export type RealtimeOverrides = Partial<Omit<RealtimeSettings, "auth" | "dedupe">> & {
+  auth?: Partial<AuthSettings>;
+  dedupe?: Partial<DedupeSettings>;
+};
+
+type ClientConnection = ReturnType<Hocuspocus["handleConnection"]>;
+
+/** One WebSocket and its document connections. */
+interface SocketEntry {
+  readonly ws: WebSocket;
+  client: ClientConnection | null;
+  /** Document connections set up on this socket. */
+  readonly connections: Set<Connection>;
+  readonly messages: TokenBucket;
+  readonly bytes: TokenBucket;
+  closing: boolean;
+  /** More was waiting to be sent than a socket may hold: nothing more is sent, and the socket closes. */
+  overflowed: boolean;
+  kill: NodeJS.Timeout | null;
+}
+
+/** Hocuspocus context: the socket from the start, the viewer once the document connection is authorized. */
+interface RealtimeContext {
+  socket: SocketEntry;
+  viewer?: Viewer;
+  /** The revocation sequence the viewer was decided at. */
+  authSeq?: number;
+}
+
+interface ConnectionState {
+  budget: TokenBucket;
+  /** Whether the device has sent its sync step 2: what it changed while away has arrived. */
+  synced: boolean;
+  /** The document lock held while one of its messages is applied. */
+  release: Release | null;
+}
+
+const viewerOf = (connection: Connection): Viewer | undefined => (connection.context as RealtimeContext).viewer;
+
+/** The awareness client ids the server and every connection but `connection` speak for. */
+function takenClients(document: Document, connection: Connection): Set<number> {
+  const taken = new Set<number>([document.awareness.clientID]);
+  for (const other of document.getConnections()) {
+    if (other === connection) continue;
+    for (const clientId of document.getClients(other)) taken.add(clientId as number);
+  }
+  return taken;
+}
+
+/** Whether `fn` changed the document. */
+function changedBy(doc: Y.Doc, fn: () => void): boolean {
+  let changed = false;
+  const mark = () => {
+    changed = true;
+  };
+  doc.on("update", mark);
+  try {
+    fn();
+  } finally {
+    doc.off("update", mark);
+  }
+  return changed;
+}
+
+export interface RealtimeDeps {
+  config: Config;
+  db: Db;
+  adminAccess: AdminAccessAuditor;
+  log: FastifyBaseLogger;
+}
+
+export class RealtimeServer {
+  readonly hocuspocus: Hocuspocus;
+  readonly documents: DocumentService;
+  readonly bridge: RealtimeBridge;
+  readonly store: DocumentStore;
+  private readonly settings: RealtimeSettings;
+  private readonly auth: RealtimeAuth;
+  private readonly cleaner: DuplicateCleaner;
+  private readonly wss: WebSocketServer;
+  private readonly sockets = new Set<SocketEntry>();
+  private readonly perAddress = new Map<string, number>();
+  private readonly states = new WeakMap<Connection, ConnectionState>();
+  /** Per document: a client update is checked and applied, or the server writes, one at a time. */
+  private readonly docLocks = new KeyedLocks<string>();
+  /** Per workshop: tables registry rewrites, in order. */
+  private readonly registryLocks = new KeyedLocks<string>();
+  private readonly lastAuthAt = new Map<string, number>();
+  private readonly writes = new Set<Promise<unknown>>();
+  private readonly timers: NodeJS.Timeout[] = [];
+  private closing = false;
+  private closed: Promise<void> | null = null;
+
+  constructor(
+    private readonly deps: RealtimeDeps,
+    overrides: RealtimeOverrides = {},
+  ) {
+    this.settings = {
+      ...DEFAULT_REALTIME_SETTINGS,
+      ...overrides,
+      auth: { ...DEFAULT_REALTIME_SETTINGS.auth, ...overrides.auth },
+      dedupe: { ...DEFAULT_REALTIME_SETTINGS.dedupe, ...overrides.dedupe },
+    };
+    this.store = new DocumentStore(deps.db, deps.config.retentionDays);
+    this.auth = new RealtimeAuth(deps, this.settings.auth);
+    this.documents = {
+      read: (refs, fn) => this.read(refs, fn),
+      write: (ref, fn, context) => this.track(this.write(ref, fn, context)),
+      ensure: (ref) => this.ensure(ref),
+    };
+    this.cleaner = new DuplicateCleaner(
+      {
+        db: deps.db,
+        liveDoc: (name) => this.hocuspocus.documents.get(name) ?? null,
+        write: (ref, fn, context) => this.documents.write(ref, fn, context),
+        settling: (workshopId) => this.settling(workshopId),
+        warn: (obj, msg) => deps.log.warn(obj, msg),
+      },
+      this.settings.dedupe,
+    );
+    this.hocuspocus = new Hocuspocus({
+      name: "ground-truth-live",
+      quiet: true,
+      timeout: 60_000,
+      debounce: this.settings.debounceMs,
+      maxDebounce: this.settings.maxDebounceMs,
+      unloadImmediately: true,
+      // A participant opens three documents per table plus three for the workshop: up to 153 at once.
+      maxPendingDocuments: 200,
+      maxUnauthenticatedQueueMessages: 2_000,
+      maxUnauthenticatedQueueSize: 4 * 1024 * 1024,
+      extensions: [this.extension()],
+    });
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
+    this.bridge = this.createBridge();
+
+    const every = (ms: number, fn: () => void) => {
+      const timer = setInterval(fn, ms);
+      timer.unref();
+      this.timers.push(timer);
+    };
+    every(this.settings.pingIntervalMs, () => this.ping());
+    every(this.settings.retryStoresMs, () => {
+      this.hocuspocus.retryFailedStores();
+      this.pruneAuthTimes();
+    });
+  }
+
+  // ------------------------------------------------------------------ sockets
+
+  /** The HTTP server's `upgrade` listener. */
+  readonly handleUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
+    // Node removes its own error listener from upgraded sockets; an error without one would end the process.
+    socket.on("error", () => socket.destroy());
+    if (pathOf(request.url ?? "") !== COLLAB_PATH) {
+      socket.destroy();
+      return;
+    }
+    if (this.closing) return refuseUpgrade(socket, 503);
+    if (request.headers.origin !== this.deps.config.appOrigin) return refuseUpgrade(socket, 403);
+    const address = clientAddress(request, this.deps.config.trustProxy);
+    const open = this.perAddress.get(address) ?? 0;
+    if (open >= this.settings.maxSocketsPerAddress) return refuseUpgrade(socket, 429);
+    this.perAddress.set(address, open + 1);
+    socket.once("close", () => {
+      const left = (this.perAddress.get(address) ?? 1) - 1;
+      if (left > 0) this.perAddress.set(address, left);
+      else this.perAddress.delete(address);
+    });
+    this.wss.handleUpgrade(request, socket, head, (ws) => this.accept(ws, request));
+  };
+
+  private accept(ws: WebSocket, request: IncomingMessage): void {
+    const { socketMessages, socketBytes } = this.settings;
+    const entry: SocketEntry = {
+      ws,
+      client: null,
+      connections: new Set(),
+      messages: new TokenBucket(socketMessages.rate, socketMessages.burst),
+      bytes: new TokenBucket(socketBytes.rate, socketBytes.burst),
+      closing: false,
+      overflowed: false,
+      kill: null,
+    };
+    this.sockets.add(entry);
+    // Hooks see the path and the checked origin; nothing else of the upgrade request is needed.
+    const fetchRequest = new Request(new URL(request.url ?? COLLAB_PATH, this.deps.config.appOrigin), {
+      headers: { origin: this.deps.config.appOrigin },
+    });
+    const context: RealtimeContext = { socket: entry };
+    // Hocuspocus writes to the socket through this, so what waits to be sent stays bounded.
+    const sink: WebSocketLike = {
+      get readyState() {
+        return ws.readyState;
+      },
+      send: (data) => this.send(entry, data),
+      close: (code, reason) => ws.close(code, reason),
+    };
+    const client = this.hocuspocus.handleConnection(sink, fetchRequest, context);
+    entry.client = client;
+    ws.on("message", (data, isBinary) => this.receive(entry, data, isBinary));
+    ws.on("pong", () => client.touch());
+    ws.on("error", (err: Error & { code?: string }) =>
+      this.deps.log.debug({ wsError: err.code ?? err.name }, "Realtime socket error"),
+    );
+    ws.once("close", (code, reason) => {
+      this.sockets.delete(entry);
+      if (entry.kill) clearTimeout(entry.kill);
+      try {
+        client.handleClose({ code, reason: reason.toString() });
+      } catch (err) {
+        this.deps.log.warn({ err }, "Could not close a realtime socket's documents");
+      }
+    });
+    if (this.closing) this.closeSocket(entry, SERVER_RESTARTING);
+  }
+
+  private receive(entry: SocketEntry, data: RawData, isBinary: boolean): void {
+    if (entry.closing || !entry.client) return;
+    const buffer = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data);
+    if (!entry.messages.take() || !entry.bytes.take(buffer.byteLength)) {
+      this.closeSocket(entry, REALTIME_CLOSE.tooManyMessages);
+      return;
+    }
+    const message = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    if (!isBinary || !readEnvelope(message)) {
+      this.closeSocket(entry, INVALID_MESSAGE);
+      return;
+    }
+    entry.client.handleMessage(message);
+  }
+
+  /**
+   * Sends what Hocuspocus writes to a socket. A socket that already holds more than it may is not reading what it
+   * asked for (each sync step 1 brings a whole document back): it gets nothing more, and closes as over budget.
+   */
+  private send(entry: SocketEntry, data: Parameters<WebSocketLike["send"]>[0]): void {
+    if (entry.overflowed) return;
+    const waiting = entry.ws.bufferedAmount;
+    if (waiting > this.settings.maxBufferedBytes) {
+      entry.overflowed = true;
+      this.deps.log.warn({ waiting }, "Closed a realtime socket that stopped reading");
+      // Not from inside Hocuspocus' broadcast: closing tears down the socket's document connections.
+      setImmediate(() => this.closeSocket(entry, REALTIME_CLOSE.tooManyMessages));
+      return;
+    }
+    entry.ws.send(data);
+  }
+
+  /**
+   * Closes a socket: each document connection first (the provider reports its reason), then the socket with the
+   * code and reason, cut after a grace period if the device does not answer.
+   */
+  private closeSocket(entry: SocketEntry, close: { code: number; reason: string }): void {
+    if (entry.closing) return;
+    entry.closing = true;
+    try {
+      entry.client?.handleClose(close);
+    } catch (err) {
+      this.deps.log.warn({ err }, "Could not close a realtime socket's documents");
+    }
+    try {
+      entry.ws.close(close.code, close.reason);
+    } catch {
+      entry.ws.terminate();
+    }
+    entry.kill = setTimeout(() => entry.ws.terminate(), this.settings.closeGraceMs);
+    entry.kill.unref();
+  }
+
+  /** Closes every socket with a document connection whose viewer matches. */
+  private closeSockets(match: (viewer: Viewer) => boolean, close: RealtimeClose): void {
+    for (const entry of [...this.sockets]) {
+      for (const connection of entry.connections) {
+        const viewer = viewerOf(connection);
+        if (viewer && match(viewer)) {
+          this.closeSocket(entry, close);
+          break;
+        }
+      }
+    }
+  }
+
+  private ping(): void {
+    for (const entry of this.sockets) {
+      if (entry.closing || entry.ws.readyState !== entry.ws.OPEN) continue;
+      try {
+        entry.ws.ping();
+      } catch {
+        // The socket is closing; its close event cleans up.
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ Hocuspocus hooks
+
+  private extension(): Extension<RealtimeContext> {
+    return {
+      onAuthenticate: (data) => this.onAuthenticate(data),
+      connected: (data) => this.connected(data),
+      onLoadDocument: (data) => this.onLoadDocument(data),
+      onStoreDocument: (data) => this.onStoreDocument(data),
+      beforeHandleMessage: (data) => this.beforeHandleMessage(data),
+      afterHandleMessage: async (data: afterHandleMessagePayload<RealtimeContext>) => this.releaseLock(data.connection),
+      beforeSync: (data) => this.beforeSync(data),
+      beforeHandleAwareness: async (data) => this.beforeHandleAwareness(data),
+      beforeUnloadDocument: async (data) => this.beforeUnloadDocument(data),
+    };
+  }
+
+  private async onAuthenticate({
+    token,
+    documentName,
+    connectionConfig,
+  }: onAuthenticatePayload<RealtimeContext>): Promise<Partial<RealtimeContext>> {
+    const ref = parseDocName(documentName);
+    if (!ref) throw authFailure("no-access");
+    this.lastAuthAt.set(ref.workshopId, Date.now());
+    try {
+      const { viewer, seq } = await this.auth.authenticate(token, ref);
+      connectionConfig.readOnly = viewer.access === "read";
+      this.lastAuthAt.set(ref.workshopId, Date.now());
+      return { viewer, authSeq: seq };
+    } catch (err) {
+      if (isAuthFailure(err)) throw err;
+      this.deps.log.error({ err, doc: documentName }, "Could not authorize a realtime connection");
+      throw authFailure("unavailable");
+    }
+  }
+
+  /** A document connection is set up: register it, and end it if its access changed while it was set up. */
+  private async connected({ connection, context }: connectedPayload<RealtimeContext>): Promise<void> {
+    // Hocuspocus does not undo a connection when this hook fails, so it never throws.
+    try {
+      const { viewer, socket } = context;
+      if (!viewer) return;
+      socket.connections.add(connection);
+      connection.onClose(() => {
+        socket.connections.delete(connection);
+        this.releaseLock(connection);
+      });
+      this.stateOf(connection);
+      if (this.overConnectionLimit(socket, connection.document.name)) {
+        this.closeSocket(socket, REALTIME_CLOSE.tooManyMessages);
+        return;
+      }
+      const revoked = this.auth.revocations.since(context.authSeq ?? 0, revocationKeys(viewer));
+      if (revoked) this.endConnection(socket, connection, revoked);
+    } catch (err) {
+      this.deps.log.error({ err }, "Could not register a realtime connection");
+    }
+  }
+
+  /**
+   * Whether a socket holds more document connections than a device opens, in all or to one document. Each one
+   * receives every change and awareness update of its document, so they must not multiply without bound.
+   */
+  private overConnectionLimit(socket: SocketEntry, documentName: string): boolean {
+    if (socket.connections.size > this.settings.maxDocumentConnections) return true;
+    let same = 0;
+    for (const connection of socket.connections) if (connection.document.name === documentName) same += 1;
+    return same > MAX_CONNECTIONS_PER_DOCUMENT;
+  }
+
+  private endConnection(socket: SocketEntry, connection: Connection, revocation: string): void {
+    const kind = revocation.slice(0, 2);
+    if (kind === "s:") this.closeSocket(socket, REALTIME_CLOSE.sessionEnded);
+    else if (kind === "a:" || kind === "m:") this.closeSocket(socket, REALTIME_CLOSE.accessChanged);
+    else connection.close(REALTIME_CLOSE.documentDeleted);
+  }
+
+  private async onLoadDocument({ document, documentName }: onLoadDocumentPayload<RealtimeContext>): Promise<void> {
+    const ref = parseDocName(documentName);
+    if (!ref) throw GONE();
+    const seq = this.auth.revocations.current;
+    try {
+      const stored = await this.store.load(ref, documentName);
+      if (!stored) throw GONE();
+      let changed = false;
+      if (stored.state) {
+        Y.applyUpdate(document, stored.state, SEED_ORIGIN);
+        if (ref.kind === "tables") {
+          // The registry follows the database; a change made while the server was away arrives now.
+          const tables = await listTables(this.deps.db, ref.workshopId);
+          changed = changedBy(document, () => writeTablesRegistry(document, tables, SEED_ORIGIN));
+        }
+      } else {
+        await this.store.seed(ref, document, stored.workshop);
+        changed = true;
+      }
+      if (changed && (await this.store.persist(ref, documentName, document)) === "gone") throw GONE();
+    } catch (err) {
+      if (isAuthFailure(err)) throw err;
+      this.deps.log.error({ err, doc: documentName }, "Could not load a realtime document");
+      throw authFailure("unavailable");
+    }
+    const gone = [`d:${ref.workshopId}`];
+    if (ref.tableId !== undefined) gone.push(`t:${ref.workshopId}:${ref.tableId}`);
+    if (this.auth.revocations.since(seq, gone)) throw GONE();
+    this.watch(ref, document);
+  }
+
+  /** Watches a table or private document for entries that may now have a copy elsewhere. */
+  private watch(ref: DocRef, document: Y.Doc): void {
+    if (ref.kind !== "table" && ref.kind !== "private") return;
+    const entries = document.getMap(MAP.entries);
+    entries.observe((event, transaction) => {
+      try {
+        if (isDedupeOrigin(transaction.origin)) return;
+        const ids: string[] = [];
+        for (const key of event.keysChanged) if (entries.has(key)) ids.push(key);
+        if (ids.length) this.cleaner.note(ref.workshopId, ids);
+      } catch (err) {
+        this.deps.log.error({ err }, "Could not watch a document for duplicated notes");
+      }
+    });
+    if (entries.size) this.cleaner.note(ref.workshopId, entries.keys());
+  }
+
+  private async onStoreDocument({ document, documentName }: onStoreDocumentPayload<RealtimeContext>): Promise<void> {
+    const ref = parseDocName(documentName);
+    if (!ref) return;
+    try {
+      // "gone": the workshop or table was deleted; there is nothing to keep.
+      await this.store.persist(ref, documentName, document);
+    } catch (err) {
+      this.deps.log.error({ err, doc: documentName }, "Could not store a realtime document");
+      throw STORE_FAILED;
+    }
+  }
+
+  /**
+   * Keeps a document loaded while its last store failed, so the retry still has what nobody stored. Hocuspocus
+   * unloads a document when its last connection closes or a server write ends, whether or not its store failed.
+   */
+  private async beforeUnloadDocument({ documentName }: beforeUnloadDocumentPayload): Promise<void> {
+    if (this.hocuspocus.failedStores.has(documentName)) throw KEEP_LOADED;
+  }
+
+  /**
+   * Takes the document's lock for a sync message from a connection that may write, so the update is checked and
+   * applied while nothing else changes the document. afterHandleMessage releases it, however the message ends.
+   */
+  private async beforeHandleMessage({
+    connection,
+    update,
+    documentName,
+  }: beforeHandleMessagePayload<RealtimeContext>): Promise<void> {
+    if (connection.readOnly) return;
+    const envelope = readEnvelope(update);
+    if (!envelope || !isSyncMessageType(envelope.type)) return;
+    const release = await this.docLocks.acquire(documentName);
+    const state = this.stateOf(connection);
+    state.release?.();
+    state.release = release;
+  }
+
+  private releaseLock(connection: Connection): void {
+    const state = this.states.get(connection);
+    const release = state?.release;
+    if (!state || !release) return;
+    state.release = null;
+    release();
+  }
+
+  private stateOf(connection: Connection): ConnectionState {
+    let state = this.states.get(connection);
+    if (!state) {
+      const { rate, burst } = this.settings.syncMessages;
+      state = { budget: new TokenBucket(rate, burst), synced: false, release: null };
+      this.states.set(connection, state);
+    }
+    return state;
+  }
+
+  /**
+   * Checks each update before Hocuspocus applies it. A refused update closes that document connection and leaves
+   * the document as it was. A device that sends updates too fast loses its socket.
+   */
+  private async beforeSync({ connection, document, type, payload, context }: beforeSyncPayload<RealtimeContext>) {
+    const viewer = context.viewer;
+    if (!viewer) throw { ...REALTIME_CLOSE.updateRefused };
+    const state = this.stateOf(connection);
+    if (!state.budget.take()) {
+      this.closeSocket(context.socket, REALTIME_CLOSE.tooManyMessages);
+      throw { ...REALTIME_CLOSE.tooManyMessages };
+    }
+    if (type !== 1 && type !== 2) return;
+    let problem: UpdateProblem | null = payload.byteLength > MAX_UPDATE_BYTES ? "too-large" : null;
+    if (!problem && connection.readOnly) return; // Hocuspocus drops it.
+    problem ??= checkUpdate(payload, viewer.ref.kind, document);
+    if (!problem) {
+      if (type === 1) state.synced = true;
+      return;
+    }
+    if (problem === "unresolved" && type === 2 && !state.synced) {
+      // The provider can send an update it queued while away before its sync step 2, which brings what the update
+      // depends on. Dropping it loses nothing: step 2 carries the same change.
+      payload.fill(0);
+      return;
+    }
+    this.deps.log.warn({ doc: document.name, problem }, "Refused a realtime update");
+    throw { ...REALTIME_CLOSE.updateRefused };
+  }
+
+  /**
+   * Awareness states carry the server's view of who the device is, and only the fields other devices use. A
+   * connection speaks for its own client ids only.
+   */
+  private beforeHandleAwareness({
+    document,
+    connection,
+    context,
+    states,
+    removedClients,
+  }: beforeHandleAwarenessPayload<RealtimeContext>): void {
+    const viewer = context?.viewer;
+    if (!connection || !viewer) return;
+    const own = document.getClients(connection);
+    const user = { name: viewer.displayName, role: viewer.role, tableId: viewer.tableId };
+    let added = 0;
+    // The ids the server and the other connections speak for, gathered once, and only while this connection may
+    // still take another id: a scan of every connection per listed id would make one message cost the server
+    // the number of ids times the number of connections.
+    let taken: Set<number> | null = null;
+    for (const [clientId, state] of [...states]) {
+      if (!own.has(clientId)) {
+        if (own.size + added >= MAX_AWARENESS_CLIENTS || (taken ??= takenClients(document, connection)).has(clientId)) {
+          states.delete(clientId);
+          continue;
+        }
+        added += 1;
+      }
+      states.set(clientId, sanitizeAwarenessState(state, user) as unknown as Record<string, unknown>);
+    }
+    for (const clientId of [...removedClients]) if (!own.has(clientId)) removedClients.delete(clientId);
+  }
+
+  /** Whether a device of the workshop is still sending what it changed while away. */
+  private settling(workshopId: string): boolean {
+    const lastAuth = this.lastAuthAt.get(workshopId);
+    if (lastAuth !== undefined && Date.now() - lastAuth < this.settings.authSettleMs) return true;
+    for (const entry of this.sockets) {
+      for (const connection of entry.connections) {
+        if (connection.readOnly || viewerOf(connection)?.workshopId !== workshopId) continue;
+        if (!this.stateOf(connection).synced) return true;
+      }
+    }
+    return false;
+  }
+
+  private pruneAuthTimes(): void {
+    const now = Date.now();
+    for (const [workshopId, at] of this.lastAuthAt) {
+      if (now - at >= this.settings.authSettleMs) this.lastAuthAt.delete(workshopId);
+    }
+  }
+
+  // ------------------------------------------------------------------ documents for the REST API
+
+  /** The loaded document, waiting for one that is loading; null when it is not loaded or fails to load. */
+  private async liveDoc(name: string): Promise<Document | null> {
+    const loading = this.hocuspocus.loadingDocuments.get(name);
+    if (loading) return loading.catch(() => null);
+    return this.hocuspocus.documents.get(name) ?? null;
+  }
+
+  private async read<T>(refs: readonly DocRef[], fn: (docs: ReadonlyMap<string, Y.Doc>) => T): Promise<T> {
+    const docs = new Map<string, Y.Doc>();
+    const scratch: Y.Doc[] = [];
+    try {
+      for (const ref of refs) {
+        const name = docName(ref);
+        let doc: Y.Doc | null = await this.liveDoc(name);
+        if (!doc) {
+          doc = await storedDoc(this.store, ref, name);
+          if (doc) scratch.push(doc);
+        }
+        if (doc) docs.set(name, doc);
+      }
+      return fn(docs);
+    } finally {
+      for (const doc of scratch) doc.destroy();
+    }
+  }
+
+  /**
+   * Changes a document through Hocuspocus, so connected devices see the change at once, and stores it before
+   * resolving: a direct connection's own store would be lost if it failed while nobody else held the document.
+   */
+  private async write(ref: DocRef, fn: (doc: Y.Doc) => void, context: Record<string, unknown> = {}): Promise<boolean> {
+    const name = docName(ref);
+    let connection;
+    try {
+      connection = await this.hocuspocus.openDirectConnection(name, { ...context, server: true });
+    } catch (err) {
+      if (isAuthFailure(err) && err.reason === "no-access") return false;
+      throw new Error("The document could not be opened", { cause: err });
+    }
+    try {
+      const document = connection.document!;
+      let changed = false;
+      const mark = () => {
+        changed = true;
+      };
+      const release = await this.docLocks.acquire(name);
+      document.on("update", mark);
+      try {
+        // The transaction runs synchronously; awaiting it surfaces an error thrown by `fn`.
+        await connection.transact((doc) => fn(doc));
+      } finally {
+        document.off("update", mark);
+        release();
+      }
+      if (!changed) return true;
+      const result = await document.saveMutex.runExclusive(() => this.store.persist(ref, name, document));
+      return result === "stored";
+    } finally {
+      await connection.disconnect().catch((err: unknown) => {
+        this.deps.log.error({ err, doc: name }, "Could not release a realtime document");
+      });
+    }
+  }
+
+  private async ensure(ref: DocRef): Promise<void> {
+    const name = docName(ref);
+    if (this.hocuspocus.documents.has(name) || this.hocuspocus.loadingDocuments.has(name)) return;
+    await this.store.ensure(ref, name);
+  }
+
+  /** Remembers a write until it settles, so shutdown can wait for it. */
+  private track<T>(work: Promise<T>): Promise<T> {
+    this.writes.add(work);
+    const done = () => this.writes.delete(work);
+    work.then(done, done);
+    return work;
+  }
+
+  /**
+   * Unloads a document without storing it and closes its connections: its table or workshop was deleted, and its
+   * rows with it.
+   */
+  private async dropDocument(name: string): Promise<void> {
+    const loading = this.hocuspocus.loadingDocuments.get(name);
+    if (loading) await loading.catch(() => undefined);
+    this.cleaner.forgetDocument(name);
+    const document = this.hocuspocus.documents.get(name);
+    if (!document) return;
+    this.hocuspocus.debouncer.cancel(`onStoreDocument-${name}`);
+    this.hocuspocus.documents.delete(name);
+    this.hocuspocus.failedStores.delete(name);
+    for (const connection of document.getConnections()) connection.close(REALTIME_CLOSE.documentDeleted);
+    document.destroy();
+  }
+
+  // ------------------------------------------------------------------ bridge
+
+  private createBridge(): RealtimeBridge {
+    return {
+      onWorkshopCreated: async (workshop, tables) => {
+        const refs: DocRef[] = [
+          { kind: "meta", workshopId: workshop.id },
+          { kind: "tables", workshopId: workshop.id },
+          ...tables.map((t): DocRef => ({ kind: "table", workshopId: workshop.id, tableId: t.id })),
+        ];
+        for (const ref of refs) await this.documents.ensure(ref);
+      },
+      onTablesChanged: (workshopId) =>
+        this.registryLocks.run(workshopId, async () => {
+          this.auth.forgetWorkshop(workshopId);
+          const tables = await listTables(this.deps.db, workshopId);
+          await this.documents.write({ kind: "tables", workshopId }, (doc) => writeTablesRegistry(doc, tables));
+        }),
+      onTableDeleted: async (workshopId, tableId) => {
+        this.auth.revocations.add(`t:${workshopId}:${tableId}`);
+        this.auth.forgetWorkshop(workshopId);
+        for (const ref of tableDocRefs(workshopId, tableId)) await this.dropDocument(docName(ref));
+      },
+      onWorkshopDeleted: async (workshopId) => {
+        this.auth.revocations.add(`d:${workshopId}`);
+        this.auth.forgetWorkshop(workshopId);
+        this.cleaner.forgetWorkshop(workshopId);
+        const prefix = `ws:${workshopId}:`;
+        const names = new Set(
+          [...this.hocuspocus.documents.keys(), ...this.hocuspocus.loadingDocuments.keys()].filter((name) =>
+            name.startsWith(prefix),
+          ),
+        );
+        for (const name of names) await this.dropDocument(name);
+      },
+      onWorkshopStatusChanged: async (workshopId) => {
+        this.auth.revocations.add(`a:${workshopId}`);
+        this.auth.forgetWorkshop(workshopId);
+        this.closeSockets((viewer) => viewer.workshopId === workshopId, REALTIME_CLOSE.accessChanged);
+      },
+      onMemberAccessChanged: async (workshopId, userId) => {
+        this.auth.revocations.add(`m:${workshopId}:${userId}`);
+        this.auth.forgetWorkshop(workshopId);
+        this.closeSockets(
+          (viewer) => viewer.workshopId === workshopId && viewer.staffUserId === userId,
+          REALTIME_CLOSE.accessChanged,
+        );
+      },
+      onSessionsEnded: async (handles) => {
+        const ended = new Set(handles);
+        for (const handle of ended) {
+          this.auth.revocations.add(`s:${handle}`);
+          this.auth.forgetSession(handle);
+        }
+        this.closeSockets((viewer) => ended.has(viewer.sessionHandle), REALTIME_CLOSE.sessionEnded);
+      },
+      presence: (workshopId) => this.presence(workshopId),
+      close: () => this.close(),
+    };
+  }
+
+  /**
+   * A guest changed their name or the table they follow: later awareness updates carry the new values, and the
+   * cached session is read again.
+   */
+  sessionChanged(handle: string, change: { displayName: string; tableId: string | null }): void {
+    this.auth.forgetSession(handle);
+    for (const entry of this.sockets) {
+      for (const connection of entry.connections) {
+        const viewer = viewerOf(connection);
+        if (viewer?.sessionHandle !== handle) continue;
+        viewer.displayName = change.displayName;
+        if (viewer.role === "participant") viewer.tableId = change.tableId;
+      }
+    }
+  }
+
+  /**
+   * Distinct sessions with an open document connection to the workshop, by role, and by table: scribes count at
+   * their tables, participants at the table they follow now, facilitators at none.
+   */
+  private async presence(workshopId: string): Promise<PresenceSnapshot> {
+    const sessions = new Map<string, { role: Role; tables: string[] }>();
+    for (const entry of this.sockets) {
+      if (entry.closing) continue;
+      for (const connection of entry.connections) {
+        const viewer = viewerOf(connection);
+        if (!viewer || viewer.workshopId !== workshopId || sessions.has(viewer.sessionHandle)) continue;
+        sessions.set(viewer.sessionHandle, { role: viewer.role, tables: [...viewer.scribeTables] });
+      }
+    }
+    const participants = [...sessions].filter(([, s]) => s.role === "participant").map(([handle]) => handle);
+    const hashes = participants.map(idHashFromHandle).filter((hash): hash is Buffer => hash !== null);
+    if (hashes.length) {
+      const { rows } = await this.deps.db.query<{ id_hash: Buffer; table_id: string | null }>(
+        "SELECT id_hash, table_id FROM sessions WHERE id_hash = ANY($1::bytea[]) AND workshop_id = $2",
+        [hashes, workshopId],
+      );
+      for (const row of rows) {
+        const session = sessions.get(sessionHandle(row.id_hash));
+        if (session && row.table_id) session.tables = [row.table_id];
+      }
+    }
+    const snapshot = emptyPresence();
+    for (const session of sessions.values()) countConnection(snapshot, session.role, session.tables);
+    return snapshot;
+  }
+
+  // ------------------------------------------------------------------ shutdown
+
+  /** Whether a store or server write is pending or running. */
+  private storing(): boolean {
+    if (this.writes.size || this.docLocks.anyBusy) return true;
+    for (const document of this.hocuspocus.documents.values()) {
+      const id = `onStoreDocument-${document.name}`;
+      if (
+        this.hocuspocus.debouncer.isDebounced(id) ||
+        this.hocuspocus.debouncer.isCurrentlyExecuting(id) ||
+        document.saveMutex.isLocked()
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Closes every socket, stores every changed document, and stops. Upgrades are refused from the first moment. The
+   * database pool must stay open until this resolves.
+   */
+  close(): Promise<void> {
+    this.closed ??= this.shutdown();
+    return this.closed;
+  }
+
+  private async shutdown(): Promise<void> {
+    this.closing = true;
+    for (const timer of this.timers) clearInterval(timer);
+    this.cleaner.stop();
+    const connections = [...this.hocuspocus.documents.values()].flatMap((document) => document.getConnections());
+    for (const entry of [...this.sockets]) this.closeSocket(entry, SERVER_RESTARTING);
+    // Updates already received finish first; then the last connection of each document stores it.
+    await Promise.allSettled(connections.map((connection) => connection.waitForPendingMessages()));
+    const deadline = Date.now() + this.settings.shutdownMs;
+    for (;;) {
+      await delay(0);
+      this.hocuspocus.flushPendingStores();
+      this.hocuspocus.retryFailedStores();
+      await Promise.allSettled([...this.writes, ...this.hocuspocus.unloadingDocuments.values()]);
+      const pending = this.storing() || this.hocuspocus.failedStores.size > 0;
+      if (!pending) break;
+      if (Date.now() >= deadline) {
+        this.deps.log.error(
+          { documents: this.hocuspocus.failedStores.size },
+          "Realtime documents were not all stored before shutdown",
+        );
+        break;
+      }
+      await delay(this.hocuspocus.failedStores.size ? 250 : 10);
+    }
+    this.hocuspocus.isShuttingDown = true;
+    for (const entry of this.sockets) entry.ws.terminate();
+    await new Promise<void>((resolve) => this.wss.close(() => resolve()));
+  }
+}
