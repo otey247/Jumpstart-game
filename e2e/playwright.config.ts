@@ -25,7 +25,9 @@ export default defineConfig({
   },
   projects: [
     {
-      name: "chromium",
+      // Single-device specs against the Vite dev server's in-memory /dev/local workshop. Name files *-local.spec.ts.
+      name: "local",
+      testMatch: /.*-local\.spec\.ts$/,
       use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
     },
   ],
