@@ -1,0 +1,256 @@
+# Security
+
+Ground Truth live holds what clients say in a working session: notes about their business, their data, and their people, some of them marked confidential. The controls come from the contract in [architecture.md](architecture.md); the procedures that keep them working are in [operations.md](operations.md). To report a vulnerability, see [SECURITY.md](../SECURITY.md).
+
+Controls marked **verify in code** depend on app code that must be read and tested before go-live; remove the mark once that is done.
+
+## Threat model
+
+### Assets
+
+| Asset                   | Where it lives                                                                                                                 | Why it matters                                                                                                                                                                                            |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Client workshop content | `documents` (Yjs state per document) in PostgreSQL; facilitator and scribe devices (IndexedDB); downloaded exports and backups | Notes, confidential notes, players, Challenge and use-case text, Spotlight, Find out and parking lot questions. Confidential notes and suggestions are for the table's scribes and the facilitators only. |
+| Staff identities        | Microsoft Entra ID; `users` (email, name, issuer and subject, admin flag); `workshop_members`                                  | A staff session creates workshops, issues codes, and reads every table of its workshops. An administrator reaches every workshop.                                                                         |
+| Join codes              | `join_codes` (an HMAC for lookup and a ciphertext for display); QR codes and links on screens and paper                        | A code is the only credential a guest has. A room code reads the workshop; a scribe code writes one table and reads its confidential notes.                                                               |
+| Sessions                | The `__Host-gt_sid` cookie; its SHA-256 in `sessions`                                                                          | Whoever holds the cookie is that person until the session ends.                                                                                                                                           |
+| Secrets                 | Key Vault: `app-secret`, `app-secret-previous`, `oidc-client-secret`, `postgres-admin-password`, `database-url`                | `APP_SECRET` protects codes, realtime tokens, and sign-in state. The database password reads everything.                                                                                                  |
+| Audit trail             | `audit_events`                                                                                                                 | The record of who did what. It outlives the workshops it describes.                                                                                                                                       |
+
+### Actors
+
+| Actor                                | Holds                                                                            | May                                                                             | We defend against                                                                                                                                                              |
+| ------------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Participant                          | A room code, then a guest session                                                | Read the workshop's non-confidential content; send questions to their own table | Reading confidential notes or suggestions; changing anything; flooding a table with suggestions                                                                                |
+| Scribe                               | A scribe code for one table, or a staff scribe membership                        | Write their table; read its confidential notes and suggestions                  | Reading or writing other tables; writing markup or script that runs in other people's browsers; oversized updates                                                              |
+| Facilitator                          | Staff sign-in and a workshop membership                                          | Everything in their own workshops                                               | Reaching workshops they are not a member of                                                                                                                                    |
+| Administrator                        | Staff sign-in and an `ADMIN_EMAILS` entry                                        | Act as a facilitator on any workshop                                            | Access that leaves no record                                                                                                                                                   |
+| Outsider without a code              | The public URL                                                                   | Load the app shell, the sign-in page, and the join page                         | Guessing codes; signing in as staff; cross-site requests and framing against staff; floods                                                                                     |
+| Outsider with a code                 | A code from a photo of a screen, a forwarded link, or a QR code left in the room | The code's role, until it expires or is revoked                                 | Access lasting beyond the session; codes passed further                                                                                                                        |
+| Malicious insider with a scribe code | A legitimate scribe code                                                         | Their own table                                                                 | Everything listed for scribes, plus keeping access after the workshop, harvesting other tables, and filling the database                                                       |
+| Operator                             | Azure roles on the resource group                                                | Deploy and run the service                                                      | Not limited by the app. Azure RBAC, Privileged Identity Management, reviews, and activity logs govern operators ([residual risks](#residual-risks-and-recommended-hardening)). |
+
+### Trust boundaries
+
+```
+ Internet: every header, cookie, body, and realtime update is untrusted
+   │ HTTPS on 443 only, HSTS
+ ══╪═════════ Container Apps ingress: TLS termination; appends the caller's address to X-Forwarded-For
+   │ TLS inside the environment (peer-to-peer encryption)
+ ══╪═════════ App process: authenticates every request, authorizes every document, validates every value
+   │ TLS, verified, private subnet      │ HTTPS               │ managed identity (platform)
+   ▼                                    ▼                     ▼
+ PostgreSQL                           Microsoft Entra ID     Key Vault and the container registry
+
+ Devices: facilitator and scribe browsers keep copies of the workshop (IndexedDB), and people keep exports.
+ Delivery: GitHub Actions reaches Azure through a federated credential, only from the protected production environment.
+```
+
+1. **Browser to ingress.** The service's only public entry. The ingress terminates TLS and redirects plain HTTP. Nothing a browser sends is trusted: the app checks the session cookie, the `Origin` header, the content type, and the body of every request.
+2. **Ingress to app.** The ingress forwards to port 8080 inside the environment's virtual network, over TLS. Only the last `X-Forwarded-For` entry comes from the platform, and the app takes the client address from that entry alone ([Rate limits](#rate-limits)).
+3. **App to database.** PostgreSQL has no public endpoint. The app connects over TLS with certificate and host name checks, as the server administrator.
+4. **App to Entra ID.** The app trusts the ID token only after openid-client validates it, and only for the configured tenant and email domains.
+5. **Platform to Key Vault and registry.** The app's user-assigned identity reads secrets and pulls images; the platform injects secrets as environment variables when a revision starts. The app code never calls Key Vault.
+6. **GitHub to Azure.** The deploy workflow signs in without a stored secret, only from jobs in the `production` environment, which requires approval and runs only from `main`.
+7. **Devices.** Copies on facilitator and scribe devices, and exported files, are outside the service's control.
+
+## Controls
+
+### Staff sign-in: OpenID Connect with domain and tenant checks
+
+**Threats:** someone outside the organization signs in as staff; a forged, replayed, or injected sign-in response; sign-in cross-site request forgery; an open redirect after sign-in.
+
+- Authorization code flow with PKCE (S256), state, and nonce. The state, nonce, verifier, and return path travel in the `__Host-gt_oidc` cookie, sealed with AES-256-GCM under a key derived from `APP_SECRET` and valid for 10 minutes. A callback without a matching cookie fails.
+- openid-client validates the ID token: issuer, audience, expiry, nonce, and the signature against the provider's published keys.
+- The email comes from `email`, then `preferred_username`, then `upn`. Only printable ASCII is accepted, so a Unicode look-alike that lower-cases into an allowed domain is refused. `email_verified: false` is refused.
+- `OIDC_ALLOWED_EMAIL_DOMAINS` limits sign-in to your domains. `OIDC_ALLOWED_TENANT_IDS` checks the `tid` claim. Set both. The tenant-specific issuer already rejects other tenants' tokens; the tenant check keeps that true if the issuer is ever moved to a multi-tenant endpoint, where any Entra tenant could issue a token naming an email in your domain.
+- Users are keyed by issuer and subject. An email never moves a user record to another account; a clash is refused as `account_conflict`.
+- `returnTo` must be a same-origin path.
+- In Entra the registration is single-tenant and requires assignment, so only assigned people can get a token for the app at all.
+
+Status: implemented (`apps/server/src/auth/oidc.ts`, `users.ts`, `routes/auth.ts`). Entra settings: [operations.md, first-time setup](operations.md#2-sign-in-app-registration).
+
+### Sessions
+
+**Threats:** a stolen cookie, session fixation, a session that outlives its purpose.
+
+- A session is 32 random bytes. The database stores only its SHA-256, so a database copy holds no usable session.
+- The cookie is `__Host-gt_sid`: Secure, HttpOnly, `Path=/`, no `Domain`, `SameSite=Lax`. Scripts cannot read it and other hosts cannot set it.
+- Staff sessions last 12 hours from the last activity. Guest sessions end when their code expires or is revoked; revoking ends them at once and closes their realtime connections.
+- Signing in or joining ends any session the browser already had, so a session id is never carried across a sign-in.
+- Sessions do not depend on `APP_SECRET`: rotating it signs nobody out.
+- Signing out ends the session on the server and clears the workshop's local copies on the device (verify in code: the web client).
+
+Status: implemented (`apps/server/src/auth/sessions.ts`, `cookies.ts`, `signin.ts`); device clearing verify in code.
+
+### Join codes
+
+**Threats:** guessing a code; reading codes from the database or the logs; codes that never expire; a leaked code spreading.
+
+- Eight characters from a 30-character alphabet: about 6.6 × 10¹¹ codes, or 39 bits. Join and preview each allow 10 requests a minute per client address, so one address would need more than 100,000 days to expect a hit against 200 live codes.
+- The server finds a code by its HMAC-SHA256 under a key derived from `APP_SECRET`, and shows it again from an AES-256-GCM ciphertext bound to the code's id. Neither key is in the database, so a database copy alone does not reveal any code.
+- Every code has an expiry (72 hours by default), an optional use limit, and can be revoked. A workshop has at most 200 live codes, and no code outlives the workshop's purge date.
+- The join link carries the code in the URL fragment, which browsers never send, so codes stay out of server and ingress logs. The log redaction list blanks codes, and audit events never contain them.
+- A guest's display name is typed by the guest, so it is neither logged nor audited; the audit trail records the code's id and role.
+
+Status: implemented (`apps/server/src/crypto.ts`, `routes/codes.ts`, `routes/join.ts`, `workshops/codes.ts`). The guessing estimate holds only while the per-address limit holds: see [Rate limits](#rate-limits).
+
+### Per-document authorization
+
+**Threats:** a participant reads confidential notes or suggestions; a scribe writes or reads another table; a removed member or revoked code keeps access; someone changes an archived workshop.
+
+- Each workshop is split into documents so that access is decided per document. `docAccess` in `@gt/model` is the only rule: participants never receive a table's `:p` document (confidential notes and suggestions); scribes write only their own tables; the tables registry is written only by the server; an archived workshop is read-only for everyone.
+- Every REST route checks the caller's membership and role. Administrators reach workshops they are not members of, and each such access is audited as `admin.access` (at most once an hour per session and workshop).
+- A realtime token is an HS256 JWT valid for 10 minutes, issued for one workshop from the caller's current session. On connect the realtime server verifies it, confirms the session is still valid (cached for up to 30 seconds), and applies `docAccess` to each document: `none` refuses, `read` drops the connection's updates, `write` accepts them. Ending a session closes its connections.
+
+Status: REST checks and `docAccess` implemented (`apps/server/src/access.ts`, `packages/model/src/permissions.ts`). Realtime enforcement: verify in code. Check that the realtime server derives the grant from the live session and membership rather than trusting the token's `role` and `tables` claims, that read-only connections cannot write, that ending a session closes its connections, and that participants never receive `:p` content in any message. The end-to-end scenarios in [architecture.md, "Testing"](architecture.md#testing) check this at the network and document level.
+
+### Cross-site requests: Origin and content type
+
+**Threats:** another site makes a signed-in browser change something (cross-site request forgery); another site opens a realtime connection with the user's cookie.
+
+- Every `POST`, `PUT`, `PATCH`, and `DELETE` under `/api` must carry `Origin` equal to `APP_ORIGIN` and `Content-Type: application/json`, or it is refused with 403. Browsers always send `Origin` on such requests, and an HTML form cannot send JSON.
+- Session cookies are `SameSite=Lax`, a second line of defense.
+- The API sends no CORS headers, so other origins cannot read its responses.
+- The realtime endpoint checks `Origin` on the WebSocket upgrade (verify in code).
+
+Status: REST implemented (`apps/server/src/http/security.ts`); WebSocket check verify in code.
+
+### Content security policy and headers
+
+**Threats:** cross-site scripting through note content; clickjacking; leaking paths through the `Referer` header; protocol downgrade.
+
+- The content security policy: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`. Only the app's own scripts run. An injected script could not load code from elsewhere or send data to another host with fetch, WebSockets, or images; it could still navigate the page away.
+- `style-src 'unsafe-inline'` is there because card faces carry style attributes. Inline scripts stay forbidden.
+- HSTS for one year with subdomains, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a `Permissions-Policy` that denies camera, microphone, and geolocation, and helmet's other defaults such as `X-Content-Type-Options: nosniff`.
+- Every API response is `Cache-Control: no-store`.
+
+Status: implemented (`apps/server/src/http/security.ts`). Do not weaken the policy; a feature that seems to need a new source needs a security review first.
+
+### Normalization and escaping
+
+**Threats:** anyone who can write a document (any scribe) stores markup, script, oversized values, or malformed structures that break other people's views or run in their browsers; keys such as `__proto__` that pollute objects.
+
+- Every value read from a shared document passes through the `@gt/model` normalizers, which fix types, lengths, and allowed values. Ids must match `^[A-Za-z0-9_-]{1,64}$` before they reach an attribute. Maps use prototype-free dictionaries.
+- The web client escapes every value when it renders it (verify in code).
+- The server validates every REST body with strict zod schemas, strips control characters from names and caps their length, and the database enforces id shapes and lengths with check constraints.
+- The realtime server caps messages at 1 MiB (verify in code).
+
+Status: normalizers and server validation implemented (`packages/model/src/normalize.ts`, `text.ts`, `apps/server/src/text.ts`); client rendering and the message cap verify in code.
+
+### Rate limits
+
+**Threats:** guessing join codes; hammering the sign-in routes; flooding a table with suggestions; request floods.
+
+- Per client address: 300 API requests a minute overall, 10 a minute on join and preview, and 20 a minute on each sign-in route. Suggestions: 10 a minute per session. The app shell, static files, and health probes are exempt.
+- The client address is the one the ingress saw. Container Apps ingress appends the caller's address to `X-Forwarded-For` after whatever the caller sent, so only the last entry can be trusted. With `TRUST_PROXY=true` the app trusts its immediate peer, the ingress, and no hop beyond it, so it takes that last entry. A forged `X-Forwarded-For` changes neither the budget a request counts against nor the address in the logs.
+- Counters live in the process memory of the one replica and reset when it restarts.
+
+Status: implemented (`apps/server/src/http/security.ts`, `trustIngressHop`; `TRUST_PROXY=true` is set in `infra/azure/modules/containerapp.bicep`). Two things to watch:
+
+- **Check the address after any change in front of the app.** Run `curl -H 'X-Forwarded-For: 203.0.113.7' https://<host>/api/time` and find the request's `incoming request` line in the logs ([operations.md, "Queries"](operations.md#queries)). Its `req.remoteAddress` must be your own public address: not `203.0.113.7`, and not an address inside the virtual network. A proxy in front of the ingress, such as Front Door (residual risk 2), moves the client's entry one place to the left. Change the app's proxy trust with it, or every client shares one budget.
+- **A venue network can look like one client.** When a whole room shares one public address, everyone shares one budget ([operations.md, "Users cannot sign in"](operations.md#users-cannot-sign-in)).
+
+### Encryption in transit
+
+- Browser to ingress: HTTPS only. Plain HTTP is redirected, and HSTS keeps browsers on HTTPS. Custom domains use a platform-managed certificate.
+- Ingress to app: TLS, through the environment's peer-to-peer encryption.
+- App to PostgreSQL: TLS with certificate and host name verification (`DATABASE_SSL=require`), inside the virtual network.
+- App to Entra ID, and the platform to Key Vault and the registry: HTTPS.
+- The temporary database toolbox in operations.md encrypts its connection but does not verify the server certificate; it runs inside the virtual network only.
+
+### Encryption at rest
+
+- PostgreSQL storage and backups, Key Vault, Log Analytics, and the registry are encrypted by the platform with Microsoft-managed keys.
+- Join codes are also encrypted by the app (AES-256-GCM), and session tokens are stored only as hashes.
+- Workshop content is not encrypted by the app. Anyone with database access, or a restored copy, reads it in full ([residual risks](#residual-risks-and-recommended-hardening)).
+- Copies on devices and exported files are protected only by the device. Run workshops from managed devices with disk encryption and a screen lock, and sign out at the end.
+
+### Secrets in Key Vault
+
+- Secrets exist only in Key Vault: never in the image, the repository, GitHub, Bicep outputs, or deployment history. Bicep takes them as secure parameters, writes them only when a value is passed, and the deploy workflow never passes one.
+- The app reads them through Key Vault references with its own user-assigned identity. That identity has two roles: Key Vault Secrets User on this vault and AcrPull on this registry.
+- The vault uses Azure RBAC only (no access policies), soft delete for 90 days, and purge protection. Its audit events go to Log Analytics.
+- The deploy workflow stores no secret. It signs in with a federated credential that accepts only the repository's `production` environment. Its right to create role assignments is limited by a condition to those two roles, for service principals only.
+- Rotation: [operations.md, "Secret rotation"](operations.md#secret-rotation).
+
+Status: implemented (`infra/azure/modules/keyvault.bicep`, `identity.bicep`, `containerapp.bicep`, `.github/workflows/deploy.yml`).
+
+### Log redaction
+
+**Threats:** client content, codes, or credentials leaking into logs that more people can read and that are kept longer.
+
+- The app never logs note text, names typed into notes, join codes, tokens, or cookies. pino's redaction list blanks cookies, authorization headers, request bodies, tokens, codes, display names, and text fields if a log call ever includes one.
+- Request logs record the method, the path without the query string, and the client address. Health probes are not logged.
+- Ingress HTTP logs are off by default: they record full URLs, including the sign-in callback's authorization code. PKCE makes a logged code useless on its own, and it expires within minutes, but keep these logs off except during an investigation.
+- PostgreSQL server logs are off. When they are turned on for an investigation, `log_parameter_max_length=0` keeps statement values out ([operations.md, "The database is full or slow"](operations.md#the-database-is-full-or-slow)).
+- Logs keep client addresses, which are personal data, for 30 days.
+
+Status: implemented (`apps/server/src/logger.ts`, `infra/azure/modules/environment.bicep`, `postgres.bicep`).
+
+### Audit
+
+**Threats:** an action nobody can account for, such as an administrator reading a client's workshop or a code issued to the wrong person.
+
+- `audit_events` records the actor, the action, the workshop id, and non-content detail for sign-ins; workshops created, imported, exported, archived, reactivated, retention changed, deleted, and purged; members added, changed, and removed; codes created and revoked; guests joined; tables added and removed; and administrator access.
+- Staff are recorded by user id and email; guests by code id and role, never by the name they typed. Note text and codes never appear.
+- Facilitators see their workshop's events in the app. The table has no foreign key, so the record of a deletion or purge survives it.
+
+Status: implemented (`apps/server/src/audit.ts` and the routes). The database administrator can change audit rows ([residual risks](#residual-risks-and-recommended-hardening)).
+
+### Retention and deletion
+
+**Threats:** client data kept longer than the client agreed to; deletion requests that cannot be honored.
+
+- Every workshop has a purge date: its date plus `RETENTION_DAYS` (90 by default), which a facilitator can move up to 365 days after the workshop date. An hourly job deletes workshops past their purge date with everything they own, and audits `workshop.purged`.
+- A facilitator can delete a workshop at any time; its sessions end and its realtime connections close.
+- Expired sessions are deleted, and expired or revoked codes 30 days later.
+- What stays after deletion: audit events (ids and staff emails, no content), backups for up to 14 days, logs for up to 30 days, and copies outside the service. [operations.md, "Data retention and deletion"](operations.md#data-retention-and-deletion) has the procedure and what to tell the client.
+
+Status: implemented (`apps/server/src/jobs/retention.ts`, `routes/workshops.ts`).
+
+### Backups
+
+**Threats:** lost data after a mistake, a bad release, or corruption; backups becoming a second, less controlled copy of client data.
+
+- PostgreSQL takes automated backups with point-in-time restore for 14 days (7 to 35), encrypted at rest, in the same region unless geo-redundant backup was chosen when the server was created.
+- A restore always creates a new private server in the same subnet. Restored servers hold client data: delete them as soon as the recovery is done.
+- Backups cannot be pruned early, so deleted workshops stay in them until they age out.
+
+Status: implemented (`infra/azure/modules/postgres.bicep`); procedures in [operations.md, "Backups and point-in-time restore"](operations.md#backups-and-point-in-time-restore).
+
+### Build and delivery
+
+- The image runs as a non-root user (uid 1000) with no package manager. Base images and GitHub Actions are pinned by digest and commit, and Dependabot proposes updates weekly.
+- Every image is pushed with an SBOM and a provenance attestation, tagged with the commit it was built from.
+- Changes reach production only through a reviewed pull request to `main`, the CI checks, and an approval on the `production` environment.
+
+## Residual risks and recommended hardening
+
+These are open. Each names what to do about it.
+
+1. **The app connects as the PostgreSQL administrator.** A compromise of the app, or of `database-url`, gives full control of the database, including the audit trail. Create a dedicated login that owns only the app's tables. Better, use Microsoft Entra authentication for PostgreSQL with the app's managed identity, which takes the database password out of Key Vault altogether; it needs app support for token-based passwords and enabling Entra authentication on the server.
+2. **No web application firewall.** The ingress faces the internet directly, and the platform offers no managed rules or edge rate limiting. Put Azure Front Door Premium with WAF managed rules and rate limiting in front, then accept traffic only from it: Private Link to the environment, or ingress IP restrictions built from the published `AzureFrontDoor.Backend` ranges plus a check of the `X-Azure-FDID` header. Container Apps IP restrictions take address ranges, not service tags, and a network security group cannot filter an external environment's inbound traffic, which arrives through the platform's public endpoint rather than the subnet. Test `/collab` WebSockets through Front Door, and keep `APP_ORIGIN` on the public host so the Origin check still passes. Front Door adds a proxy hop in front of the ingress, so the app's proxy trust must change with it ([Rate limits](#rate-limits)).
+3. **One replica, no zone redundancy.** A restart or platform maintenance interrupts everyone for seconds to a minute, and PostgreSQL runs without high availability by default. This is availability, not confidentiality. Scaling out ([operations.md, "Scaling beyond one replica"](operations.md#scaling-beyond-one-replica)) adds Redis, which then carries live document updates: give it a private endpoint, TLS, and Entra authentication, and add it to this threat model.
+4. **Key Vault and the registry have public endpoints.** Both accept connections from the internet, protected by Entra authentication and Azure RBAC. Move the vault behind a private endpoint with public access disabled; operators then rotate secrets from inside the network. A private registry needs the Premium tier and a build path that can reach it, such as a self-hosted runner in the virtual network.
+5. **Anyone who can deploy can read everything.** Contributor on the resource group, the deploy identity, and anyone who can merge to `main` and approve a production deployment can run a container with the app's identity and read every secret and all client data. Keep that group small, grant it through Privileged Identity Management, require reviews on `main` and on the environment, and review access every quarter. Add a `CanNotDelete` lock on the resource group so a mistake cannot delete the database server.
+6. **Workshop content is readable to anyone with database access.** Customer-managed keys for PostgreSQL storage add key control and a way to revoke access to the disks, not protection from someone who can query the database. Application-level encryption of documents would, at the cost of key management in the app.
+7. **Emails decide pending memberships and administrator rights.** Entra documents the `email` and `upn` claims as mutable and not for authorization. Memberships added for someone who has not signed in yet, and `ADMIN_EMAILS` entries, bind to whoever first signs in with that email, and an existing user whose email changes is matched under the new one. Anyone who can change a user's `mail` or user principal name in your tenant can therefore take over a pending invitation or an administrator entry. Keep assignment required on the app, limit who holds the user and Exchange administrator roles, and consider an app change: bind administrators by object id, and require the `xms_edov` claim (email domain verified) to be true.
+8. **Realtime authorization and client escaping are unverified.** These are the items marked verify in code. One matters beyond its own control: if the realtime server trusts the token's `role` and `tables` claims, anyone who holds `APP_SECRET` and any guest session can forge a facilitator token. Derive the grant from the live session.
+9. **Denial of service.** Limits are per address and per process, WebSocket connections per session are not capped (verify in code), and a document can grow by up to 1 MiB per message. The server-error and restart alerts and the CPU and storage metrics are the early warnings; a WAF (item 2) adds edge limits.
+10. **The audit trail can be rewritten by the database administrator.** For tamper evidence, export audit events to storage the app cannot change, such as Log Analytics or immutable blob storage.
+11. **Patches arrive only through pull requests.** Pinned base images do not pick up security fixes by themselves: merge Dependabot's pull requests promptly. Dependabot here covers GitHub Actions and container images; npm dependencies need their own update process, such as Dependabot's npm ecosystem or `npm audit` in CI. The PostgreSQL image in `ci.yml` must be bumped with `docker-compose.yml`.
+12. **The OIDC client secret is a shared secret.** It can leak and it expires. A certificate credential, or a federated credential that uses the app's managed identity as the client assertion, removes it; both need app support for client assertions.
+13. **Backups are locally redundant.** A regional disaster loses the database. If that is unacceptable, create the server with geo-redundant backup (it cannot be added later) or replicate to another region.
+14. **Lost devices.** Facilitator and scribe devices keep workshop copies until sign-out. Use managed devices, sign out at the end of the workshop, and revoke codes once the session ends.
+
+## Before go-live
+
+- `OIDC_ALLOWED_TENANT_IDS` is set; the sign-in registration is single-tenant and requires assignment.
+- A request with a forged `X-Forwarded-For` is logged with the sender's real address ([Rate limits](#rate-limits)).
+- Every verify in code item is checked, and the multi-user end-to-end scenarios pass.
+- `main` is protected with the four CI checks; the `production` environment has required reviewers and accepts `main` only.
+- Alerts reach a monitored mailbox, and an availability test watches `/readyz`.
+- A restore test has been done, and the client secret's expiry is in the team calendar.
+- Private vulnerability reporting, Dependabot alerts, and secret scanning are on.
+- A `CanNotDelete` lock is on the resource group.

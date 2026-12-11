@@ -1,0 +1,265 @@
+# Builds the image, pushes it to Azure Container Registry, and deploys it to Azure Container Apps.
+#
+# Runs on every push to main, and by hand: to redeploy, to force an infrastructure deployment, or to roll back to an
+# image already in the registry (image_tag). Sign-in to Azure uses OIDC federated credentials; no Azure secret is
+# stored in GitHub. Setup and the variables it reads: docs/operations.md.
+name: Deploy
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Image tag already in the registry (a commit SHA) to deploy instead of building this commit. Use it to roll back.
+        type: string
+        default: ""
+      deploy_infra:
+        description: Deploy the Bicep template even if the infrastructure and its settings are unchanged.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One deployment at a time. A newer run waits for the current one instead of cancelling it halfway.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment:
+      name: production
+      url: ${{ steps.verify.outputs.app-url }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      ACR_NAME: ${{ vars.ACR_NAME }}
+      CONTAINER_APP_NAME: ${{ vars.CONTAINER_APP_NAME }}
+      IMAGE_REPOSITORY: ground-truth-live
+      IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
+      BICEP_VERSION: v0.49.2
+      # Read by infra/azure/main.bicepparam.
+      GT_ENVIRONMENT_NAME: ${{ vars.GT_ENVIRONMENT_NAME }}
+      GT_CUSTOM_DOMAIN: ${{ vars.GT_CUSTOM_DOMAIN }}
+      GT_OIDC_ISSUER: ${{ vars.GT_OIDC_ISSUER }}
+      GT_OIDC_CLIENT_ID: ${{ vars.GT_OIDC_CLIENT_ID }}
+      GT_OIDC_ALLOWED_EMAIL_DOMAINS: ${{ vars.GT_OIDC_ALLOWED_EMAIL_DOMAINS }}
+      GT_OIDC_ALLOWED_TENANT_IDS: ${{ vars.GT_OIDC_ALLOWED_TENANT_IDS }}
+      GT_ADMIN_EMAILS: ${{ vars.GT_ADMIN_EMAILS }}
+      GT_ALERT_EMAIL: ${{ vars.GT_ALERT_EMAIL }}
+      GT_APP_SECRET_PREVIOUS_ENABLED: ${{ vars.GT_APP_SECRET_PREVIOUS_ENABLED || 'false' }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the deployment settings
+        run: |
+          missing=()
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_RESOURCE_GROUP ACR_NAME \
+            CONTAINER_APP_NAME GT_ENVIRONMENT_NAME GT_OIDC_ISSUER GT_OIDC_CLIENT_ID GT_OIDC_ALLOWED_EMAIL_DOMAINS \
+            GT_ALERT_EMAIL; do
+            if [ -z "${!name}" ]; then
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Set these variables on the production environment: ${missing[*]}. See docs/operations.md, first-time setup."
+            exit 1
+          fi
+          # Every resource name contains the environment name, so a changed or mistyped value would make the next
+          # infrastructure deployment build a second, empty stack beside the real one.
+          if [[ ! "$GT_ENVIRONMENT_NAME" =~ ^[a-z0-9]{2,8}$ ]]; then
+            echo "::error::GT_ENVIRONMENT_NAME must be 2 to 8 lowercase letters and digits."
+            exit 1
+          fi
+          if [ "$CONTAINER_APP_NAME" != "ca-groundtruth-${GT_ENVIRONMENT_NAME}" ]; then
+            echo "::error::CONTAINER_APP_NAME and GT_ENVIRONMENT_NAME disagree. Both must name the deployed environment (docs/operations.md, first-time setup)."
+            exit 1
+          fi
+          if [[ ! "$IMAGE_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "::error::image_tag must be an image tag, such as a commit SHA."
+            exit 1
+          fi
+          if [[ ! "$GT_APP_SECRET_PREVIOUS_ENABLED" =~ ^(true|false)$ ]]; then
+            echo "::error::GT_APP_SECRET_PREVIOUS_ENABLED must be true or false."
+            exit 1
+          fi
+
+      - name: Sign in to Azure
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Find the registry
+        run: |
+          login_server="$(az acr show --name "$ACR_NAME" --resource-group "$AZURE_RESOURCE_GROUP" --query loginServer --output tsv)"
+          echo "IMAGE=${login_server}/${IMAGE_REPOSITORY}:${IMAGE_TAG}" >> "$GITHUB_ENV"
+
+      - name: Set up Docker Buildx
+        if: ${{ !inputs.image_tag }}
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Sign in to the registry
+        if: ${{ !inputs.image_tag }}
+        run: az acr login --name "$ACR_NAME"
+
+      - name: Build and push the image
+        if: ${{ !inputs.image_tag }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE }}
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=image
+          cache-to: type=gha,mode=max,scope=image
+          provenance: mode=max
+          sbom: true
+
+      - name: Check that the image exists
+        if: ${{ inputs.image_tag }}
+        run: |
+          if ! az acr repository show --name "$ACR_NAME" --image "${IMAGE_REPOSITORY}:${IMAGE_TAG}" --output none; then
+            echo "::error::${IMAGE_REPOSITORY}:${IMAGE_TAG} is not in registry ${ACR_NAME}."
+            exit 1
+          fi
+
+      # The fingerprint covers the infrastructure code and every setting passed to it. When it matches the tag the
+      # last infrastructure deployment left on the app, only the image changes, and a revision update is enough.
+      - name: Decide what to deploy
+        id: plan
+        env:
+          FORCE_INFRA: ${{ inputs.deploy_infra && 'true' || 'false' }}
+        run: |
+          fingerprint="$(
+            {
+              git rev-parse HEAD:infra/azure
+              printf '%s\n' "$GT_ENVIRONMENT_NAME" "$GT_CUSTOM_DOMAIN" "$GT_OIDC_ISSUER" "$GT_OIDC_CLIENT_ID" \
+                "$GT_OIDC_ALLOWED_EMAIL_DOMAINS" "$GT_OIDC_ALLOWED_TENANT_IDS" "$GT_ADMIN_EMAILS" "$GT_ALERT_EMAIL" \
+                "$GT_APP_SECRET_PREVIOUS_ENABLED"
+            } | sha256sum | cut -c1-32
+          )"
+          current="$(az containerapp show --name "$CONTAINER_APP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" \
+            --query 'tags."gt-infra-fingerprint"' --output tsv 2>/dev/null || true)"
+          if [ "$FORCE_INFRA" = "true" ] || [ "$fingerprint" != "$current" ]; then
+            mode=infrastructure
+          else
+            mode=image
+          fi
+          echo "fingerprint=${fingerprint}" >> "$GITHUB_OUTPUT"
+          echo "mode=${mode}" >> "$GITHUB_OUTPUT"
+          echo "Deploying \`${IMAGE}\` (${mode} deployment)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Deploy the infrastructure and image
+        if: steps.plan.outputs.mode == 'infrastructure'
+        env:
+          GT_IMAGE_TAG: ${{ env.IMAGE_TAG }}
+          GT_INFRA_FINGERPRINT: ${{ steps.plan.outputs.fingerprint }}
+        run: |
+          # Storage autogrow can enlarge the database disk and storage never shrinks, so pass the current size: the
+          # template never asks for less. A server restored from this one has at most its size, so the largest match
+          # is the right value; it is 0 when there is no server yet.
+          current_storage="$(az postgres flexible-server list --resource-group "$AZURE_RESOURCE_GROUP" \
+            --query "max([?starts_with(name, 'psql-groundtruth-${GT_ENVIRONMENT_NAME}-')].storage.storageSizeGb)" \
+            --output tsv)"
+          export GT_POSTGRES_CURRENT_STORAGE_GB="${current_storage:-0}"
+          echo "Database storage now: ${GT_POSTGRES_CURRENT_STORAGE_GB} GiB."
+
+          # Use the pinned Bicep version, not whichever one the runner image carries.
+          az config set bicep.use_binary_from_path=false bicep.check_version=false --only-show-errors
+          az bicep install --version "$BICEP_VERSION"
+          az deployment group create \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --name "ground-truth-live-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --parameters infra/azure/main.bicepparam \
+            --output none
+
+      - name: Deploy the image
+        if: steps.plan.outputs.mode == 'image'
+        run: |
+          az containerapp update \
+            --name "$CONTAINER_APP_NAME" \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --image "$IMAGE" \
+            --output none
+
+      # The previous revision serves traffic until the new one passes its startup and readiness probes, so a failed
+      # deployment leaves the site up on the old version.
+      - name: Wait for the new revision
+        id: verify
+        run: |
+          app=(--name "$CONTAINER_APP_NAME" --resource-group "$AZURE_RESOURCE_GROUP")
+
+          diagnose() {
+            echo "::error::$1 The previous revision keeps serving traffic. See docs/operations.md, \"The app will not start\"."
+            az containerapp revision list "${app[@]}" --all --output table \
+              --query '[].{revision:name, active:properties.active, health:properties.healthState, state:properties.runningState, provisioning:properties.provisioningState, created:properties.createdTime, image:properties.template.containers[0].image}' || true
+            az containerapp logs show "${app[@]}" --type system --tail 50 --format text || true
+            exit 1
+          }
+
+          deadline=$((SECONDS + 900))
+          while :; do
+            state="$(az containerapp show "${app[@]}" --output json \
+              --query '{latest: properties.latestRevisionName, ready: properties.latestReadyRevisionName, fqdn: properties.configuration.ingress.fqdn}')"
+            latest="$(jq -r '.latest // empty' <<<"$state")"
+            ready="$(jq -r '.ready // empty' <<<"$state")"
+            fqdn="$(jq -r '.fqdn // empty' <<<"$state")"
+            revision="$(az containerapp revision show "${app[@]}" --revision "$latest" --output json \
+              --query '{image: properties.template.containers[0].image, provisioning: properties.provisioningState, health: properties.healthState}')"
+            running_image="$(jq -r '.image // empty' <<<"$revision")"
+            provisioning="$(jq -r '.provisioning // empty' <<<"$revision")"
+            health="$(jq -r '.health // empty' <<<"$revision")"
+            echo "revision ${latest}: provisioning=${provisioning} health=${health} ready=${ready}"
+
+            if [ "$running_image" != "$IMAGE" ]; then
+              diagnose "The latest revision ${latest} runs ${running_image}, not ${IMAGE}."
+            fi
+            if [ "$provisioning" = "Failed" ]; then
+              diagnose "Revision ${latest} failed to provision."
+            fi
+            if [ "$latest" = "$ready" ] && [ "$health" = "Healthy" ]; then
+              break
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              diagnose "Revision ${latest} did not become ready within 15 minutes."
+            fi
+            sleep 15
+          done
+
+          # The revision reports ready; confirm through the public ingress that the database answers.
+          for attempt in $(seq 1 20); do
+            code="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 "https://${fqdn}/readyz" || true)"
+            if [ "$code" = "200" ]; then
+              break
+            fi
+            if [ "$attempt" -eq 20 ]; then
+              diagnose "https://${fqdn}/readyz answered ${code} instead of 200."
+            fi
+            sleep 10
+          done
+
+          url="https://${fqdn}"
+          if [ -n "$GT_CUSTOM_DOMAIN" ]; then
+            url="https://${GT_CUSTOM_DOMAIN}"
+            if ! curl --fail --silent --output /dev/null --max-time 10 "${url}/readyz"; then
+              echo "::warning::${url}/readyz is not answering yet. Check the DNS records and the managed certificate (docs/operations.md, \"DNS and custom domain\")."
+            fi
+          fi
+          echo "app-url=${url}" >> "$GITHUB_OUTPUT"
+          echo "Revision \`${latest}\` is ready at ${url}." >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,69 @@
+# Full local stack: the production image and PostgreSQL 16.
+#
+#   1. Set APP_SECRET in .env (copy .env.example if you have no .env; it shows how to generate one). Compose reads
+#      only the variables this file names (APP_SECRET, LOG_LEVEL), so the rest of .env, which is for `npm run dev`,
+#      does not apply here.
+#   2. docker compose up --build
+#   3. Open http://localhost:8080.
+#
+# Every compose command (up, logs, down) needs APP_SECRET, so keep it in .env rather than in one shell's environment.
+#
+# Sign-in is AUTH_MODE=dev: anyone who can reach the app can sign in as any email. The server refuses dev sign-in when
+# NODE_ENV=production, so the app runs with NODE_ENV=development, and the port is published on 127.0.0.1 only.
+#
+# Database shell:  docker compose exec db psql -U gt groundtruth
+# Start over:      docker compose down -v   (deletes the database volume)
+
+name: ground-truth-live
+
+services:
+  db:
+    image: postgres:16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+    environment:
+      # Local only: the database port is not published outside the compose network.
+      POSTGRES_USER: gt
+      POSTGRES_PASSWORD: gt
+      POSTGRES_DB: groundtruth
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # TCP, not the socket: during first-time initialization postgres runs a temporary server on the socket only,
+      # and a socket check would report ready before the real server starts.
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=gt", "--dbname=groundtruth"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  app:
+    build:
+      context: .
+    image: ground-truth-live:local
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: development
+      AUTH_MODE: dev
+      APP_ORIGIN: http://localhost:8080
+      DATABASE_URL: postgres://gt:gt@db:5432/groundtruth
+      DATABASE_SSL: disable
+      APP_SECRET: ${APP_SECRET:?set APP_SECRET to at least 32 random bytes, base64 (see the top of docker-compose.yml)}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "127.0.0.1:8080:8080"
+    # docker-init forwards signals and reaps any child processes.
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # The server needs up to 25 seconds to flush documents and close the pool on SIGTERM.
+    stop_grace_period: 30s
+    restart: on-failure:3
+
+volumes:
+  pgdata:

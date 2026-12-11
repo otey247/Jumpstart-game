@@ -1,0 +1,37 @@
+# Weekly update pull requests for the pinned GitHub Actions and container images. Base images are pinned by digest,
+# so these pull requests are how security fixes reach the image: merge them promptly.
+#
+# Not covered: npm dependencies, which the app maintainers update; the PostgreSQL service image in ci.yml, which must
+# move together with docker-compose.yml; and BICEP_VERSION in deploy.yml.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  # The Node.js base image in Dockerfile. A new Node.js major is a deliberate change, made with the app.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: node
+        update-types:
+          - version-update:semver-major
+
+  # PostgreSQL for the local stack. A new major needs a data migration and must match the Azure server version.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: postgres
+        update-types:
+          - version-update:semver-major
+      # Built locally from this repository, not pulled from a registry.
+      - dependency-name: ground-truth-live

@@ -1,0 +1,268 @@
+# Checks every pull request and every push to main: content, lint, types, unit tests, integration tests against
+# PostgreSQL, the production build, end-to-end tests, and the container image and infrastructure templates.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request or branch cancels the run it supersedes.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Infrastructure linters, pinned by version and by the SHA-256 of the release asset.
+  HADOLINT_VERSION: v2.16.1
+  HADOLINT_SHA256: a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244
+  ACTIONLINT_VERSION: 1.7.7
+  ACTIONLINT_SHA256: 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
+  BICEP_VERSION: v0.49.2
+  BICEP_SHA256: 0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5
+
+jobs:
+  check:
+    name: Content, lint, types, and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Content check
+        run: npm run content:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Anti-style gate
+        run: npm run check:ui
+
+      - name: Unit tests
+        run: npm test
+
+  integration:
+    name: Integration tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+        env:
+          POSTGRES_USER: gt
+          POSTGRES_PASSWORD: gt
+          POSTGRES_DB: gt_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --host=127.0.0.1 --username=gt --dbname=gt_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://gt:gt@localhost:5432/gt_test
+      DATABASE_SSL: disable
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Integration tests
+        run: npm run test:integration
+
+  e2e:
+    name: Build and end-to-end tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+        env:
+          POSTGRES_USER: gt
+          POSTGRES_PASSWORD: gt
+          POSTGRES_DB: gt_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --host=127.0.0.1 --username=gt --dbname=gt_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://gt:gt@localhost:5432/gt_e2e
+      DATABASE_SSL: disable
+      AUTH_MODE: dev
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
+
+      # The version installed is the one e2e pins in @playwright/test. Operating system packages install every time.
+      - name: Install Chromium
+        working-directory: e2e
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end tests
+        run: |
+          APP_SECRET="$(openssl rand -base64 32)"
+          export APP_SECRET
+          npm run test:e2e
+
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          if-no-files-found: ignore
+          retention-days: 14
+
+  container:
+    name: Container image and infrastructure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install hadolint, actionlint, and Bicep
+        run: |
+          bin="${RUNNER_TEMP}/bin"
+          mkdir -p "$bin"
+          curl --fail --silent --show-error --location --output "${bin}/hadolint" \
+            "https://github.com/hadolint/hadolint/releases/download/${HADOLINT_VERSION}/hadolint-linux-x86_64"
+          echo "${HADOLINT_SHA256}  ${bin}/hadolint" | sha256sum --check --strict
+          curl --fail --silent --show-error --location --output "${RUNNER_TEMP}/actionlint.tar.gz" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/actionlint.tar.gz" | sha256sum --check --strict
+          tar --extract --gzip --file "${RUNNER_TEMP}/actionlint.tar.gz" --directory "$bin" actionlint
+          curl --fail --silent --show-error --location --output "${bin}/bicep" \
+            "https://github.com/Azure/bicep/releases/download/${BICEP_VERSION}/bicep-linux-x64"
+          echo "${BICEP_SHA256}  ${bin}/bicep" | sha256sum --check --strict
+          chmod +x "${bin}/hadolint" "${bin}/actionlint" "${bin}/bicep"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Lint the Dockerfile
+        run: hadolint Dockerfile
+
+      - name: Lint the workflows
+        run: actionlint
+
+      - name: Build and lint the Bicep templates
+        env:
+          # Placeholders: the parameter file reads these, and the build only checks that they resolve.
+          GT_ENVIRONMENT_NAME: ci
+          GT_IMAGE_TAG: ci
+          GT_OIDC_ISSUER: https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0
+          GT_OIDC_CLIENT_ID: 00000000-0000-0000-0000-000000000000
+          GT_OIDC_ALLOWED_EMAIL_DOMAINS: example.com
+          GT_ALERT_EMAIL: alerts@example.com
+        run: |
+          # Bicep exits 0 on warnings, so fail on any reported warning or error.
+          check() {
+            local output status=0
+            output="$("$@" 2>&1)" || status=$?
+            printf '%s\n' "$output"
+            if [ "$status" -ne 0 ] || grep --quiet --extended-regexp ' : (Warning|Error) ' <<<"$output"; then
+              echo "::error::bicep $1 reported problems"
+              return 1
+            fi
+          }
+          check bicep build infra/azure/main.bicep --outfile "${RUNNER_TEMP}/main.json"
+          check bicep lint infra/azure/main.bicep
+          check bicep build-params infra/azure/main.bicepparam --outfile "${RUNNER_TEMP}/main.parameters.json"
+          check bicep lint infra/azure/main.bicepparam
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: false
+          load: true
+          tags: ground-truth-live:local
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=image
+          cache-to: type=gha,mode=max,scope=image
+
+      - name: Generate a throwaway APP_SECRET
+        run: |
+          secret="$(openssl rand -base64 32)"
+          echo "::add-mask::${secret}"
+          echo "APP_SECRET=${secret}" >> "$GITHUB_ENV"
+
+      # The image as built, with PostgreSQL 16: migrations run, the database answers, the web client is served.
+      - name: Smoke test the image with docker compose
+        run: |
+          docker compose config --quiet
+          docker compose up --detach --no-build --wait --wait-timeout 180
+          curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8080/readyz
+          echo
+          curl --fail --silent --show-error --max-time 10 --output /dev/null --write-out 'GET / -> %{http_code} %{content_type}\n' \
+            http://127.0.0.1:8080/
+
+      - name: Show the stack's logs
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down --volumes

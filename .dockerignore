@@ -1,0 +1,40 @@
+# The image builds from source. Keep the context small and free of secrets: no installed dependencies, no build or
+# test output, no git history, no environment files.
+
+# Dependencies and build output are produced inside the build.
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+
+# Test output and test sources. e2e/package.json stays: npm ci needs every workspace manifest.
+**/coverage
+apps/*/test
+packages/*/test
+e2e/*
+!e2e/package.json
+
+# Secrets and local settings.
+**/.env
+**/.env.*
+.vscode
+.idea
+.tmp
+
+# Not needed to build the app.
+.git
+.github
+.gitignore
+.dockerignore
+Dockerfile
+docker-compose*.yml
+compose*.yml
+docs
+infra
+/*.md
+.editorconfig
+.prettierrc.json
+.prettierignore
+
+# Noise.
+**/*.log
+**/.DS_Store
