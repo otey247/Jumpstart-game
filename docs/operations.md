@@ -280,6 +280,14 @@ Approve the run when the environment asks. It builds and pushes the image, finds
 
 Check the result end to end: open the app URL, sign in as an assigned staff member, create a test workshop and a room code, join from a phone, then delete the test workshop.
 
+Then turn on deployment from `main`:
+
+```bash
+gh variable set GT_DEPLOY_ON_PUSH --repo "$REPO" --body true
+```
+
+It is a repository variable, not a `production` one, because the workflow reads it before it enters the environment. Until it is `true`, a push to `main` skips Deploy, and a run by hand still checks every setting above.
+
 ### DNS and custom domain
 
 Use a subdomain, such as `groundtruth.example.com`, where you can.
@@ -308,7 +316,7 @@ Use a subdomain, such as `groundtruth.example.com`, where you can.
 
 ## Routine deployment
 
-Merging to `main` runs Deploy after approval on the `production` environment:
+With `GT_DEPLOY_ON_PUSH` set to `true`, merging to `main` runs Deploy after approval on the `production` environment:
 
 1. Builds the image and pushes it as `ground-truth-live:<commit sha>`, with an SBOM and provenance attestation.
 2. Fingerprints `infra/azure` and the `GT_*` variables. If the fingerprint matches the tag on the container app, only the image changed and the workflow updates the revision's image. Otherwise it deploys the Bicep template with the new image, passing the database's current storage size so the template never asks for less than storage autogrow has added.
@@ -319,7 +327,7 @@ What people in a live session see: the new revision starts and migrates the data
 Rules that keep this safe:
 
 - **Migrations must work with the previous release.** They run before the new revision takes traffic, while the old one is still serving, and a rollback runs old code against the new schema. Add columns as nullable or with defaults; drop or rename only in a later release, once no running version uses them.
-- **Deploy between sessions.** To hold deployments during a workshop, leave the run waiting for approval. For a longer freeze, `gh workflow disable deploy.yml`; afterward, enable it and run it by hand, because merges made while it was disabled did not start a run.
+- **Deploy between sessions.** To hold deployments during a workshop, leave the run waiting for approval. For a longer freeze, set `GT_DEPLOY_ON_PUSH` to `false`; afterward, set it back to `true` and run Deploy by hand, because merges made meanwhile did not start a run.
 - **Force an infrastructure deployment** with `gh workflow run deploy.yml -f deploy_infra=true`, for example after changing something in the portal by hand.
 
 ## Rollback

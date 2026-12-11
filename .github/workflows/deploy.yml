@@ -1,8 +1,10 @@
 # Builds the image, pushes it to Azure Container Registry, and deploys it to Azure Container Apps.
 #
-# Runs on every push to main, and by hand: to redeploy, to force an infrastructure deployment, or to roll back to an
-# image already in the registry (image_tag). Sign-in to Azure uses OIDC federated credentials; no Azure secret is
-# stored in GitHub. Setup and the variables it reads: docs/operations.md.
+# Runs by hand: to deploy, to force an infrastructure deployment, or to roll back to an image already in the registry
+# (image_tag). It also runs on every push to main once the repository variable GT_DEPLOY_ON_PUSH is true, the last step
+# of first-time setup; until then a push skips it instead of failing on settings that do not exist yet. Sign-in to
+# Azure uses OIDC federated credentials; no Azure secret is stored in GitHub. Setup and the variables it reads:
+# docs/operations.md.
 name: Deploy
 
 on:
@@ -31,6 +33,8 @@ concurrency:
 jobs:
   deploy:
     name: Deploy to production
+    # A repository variable, not an environment one: a job's condition is read before its environment is.
+    if: github.event_name == 'workflow_dispatch' || vars.GT_DEPLOY_ON_PUSH == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment:
