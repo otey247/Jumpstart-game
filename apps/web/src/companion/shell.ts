@@ -4,7 +4,16 @@
 import { SESSION } from "@gt/content";
 import type { SyncStatus } from "../store/types.ts";
 import { $, $$, IC, byId, esc, fmtDate, keepFocus, plural } from "./dom.ts";
-import { announce, updateUndoButtons } from "./feedback.ts";
+import { announce, bannerAnnouncement, updateUndoButtons } from "./feedback.ts";
+import {
+  accountSlotHtml,
+  clockSlotHtml,
+  peopleSlotHtml,
+  renderAccount,
+  renderPresence,
+  renderRoomLink,
+  roomLinkHtml,
+} from "./header-live.ts";
 import { VIEWS, isViewId, type ViewId } from "./prefs.ts";
 import { RENDER, ctx, isFacilitator, isMounted, persistPrefs, tableById, ui, ws } from "./state.ts";
 
@@ -38,13 +47,17 @@ export function shellHtml(): string {
   </div>
   <nav class="tabs" aria-label="Views">
     ${TABS.map((t) => `<button type="button" class="tab" data-act="view" data-view="${t.view}" title="${t.label} (G then ${t.key})">${t.label}</button>`).join("\n    ")}
+    ${roomLinkHtml()}
   </nav>
   <div class="bar-end">
+    ${clockSlotHtml()}
+    ${peopleSlotHtml()}
     <span class="save-status" id="save-status"></span>
+    ${accountSlotHtml()}
     <button type="button" class="bar-icon" data-act="help" aria-label="Help and keyboard shortcuts" title="Help and keyboard shortcuts (?)" id="help-btn">${IC.help}</button>
   </div>
 </header>
-<div class="banner" id="banner" role="status" aria-live="polite" hidden></div>
+<div class="banner" id="banner" hidden></div>
 <main id="main" tabindex="-1">
   <section class="view" id="view-setup" data-view="setup" aria-labelledby="setup-h" hidden></section>
   <section class="view" id="view-log" data-view="log" aria-labelledby="log-h" hidden></section>
@@ -78,6 +91,9 @@ export function renderHeader(): void {
   byId("ws-btn")?.setAttribute("aria-label", `Workshop: ${workshopTitle(w.client)}, ${session}. Switch workshop`);
   renderStatus();
   renderBanner();
+  renderRoomLink();
+  renderPresence();
+  renderAccount();
   const dl = byId("players-dl");
   const t = tableById(ctx().log.table) ?? w.tables[0];
   if (dl) dl.innerHTML = (t ? t.players : []).map((p) => `<option value="${esc(p)}"></option>`).join("");
@@ -115,8 +131,9 @@ export function announceStatus(prev: SyncStatus, next: SyncStatus): void {
 const bannerShown = new WeakMap<HTMLElement, string>();
 
 /**
- * Show the facilitator's banner. The banner is a live region: it changes only when the banner does, because
- * rewriting it (on every re-render for someone else's note, say) would read it out again.
+ * Show the facilitator's banner, and read a new one out once. A region that appears and fills in the same moment is
+ * often not read out, so the banner is said through the status region, which is always there; it changes only when
+ * the banner does, so a re-render for someone else's note never reads it out again.
  */
 export function renderBanner(): void {
   const el = byId("banner");
@@ -125,8 +142,10 @@ export function renderBanner(): void {
   const text = b?.text ?? "";
   const by = text ? (b?.by ?? "") : "";
   const key = text ? JSON.stringify([text, by]) : "";
-  if (bannerShown.get(el) === key) return;
+  const before = bannerShown.get(el);
+  if (before === key) return;
   bannerShown.set(el, key);
+  if (before !== undefined && text) announce(bannerAnnouncement(text));
   if (!text) {
     el.hidden = true;
     el.innerHTML = "";
@@ -233,9 +252,12 @@ export function setView(v: ViewId, { focus = false } = {}): void {
     c.spSeen = { key: "", warned: "" };
     c.spNotice = { stage: "", error: "" };
   }
+  // Only the Spotlight view shows (and so may drive) a table's Spotlight; it says which when it renders.
+  if (changed && view !== "spotlight") c.store.showSpotlight(null);
   c.view = view;
   c.prefs.view = view;
   persistPrefs();
+  c.store.setPresenceView(view);
   $$<HTMLElement>(".view", c.root).forEach((s) => {
     s.hidden = s.dataset.view !== view;
   });

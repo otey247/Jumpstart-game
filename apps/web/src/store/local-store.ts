@@ -2,7 +2,8 @@
 //
 // It holds the workshop's documents that its grant can read, plays the server's part for the tables registry
 // (applied to the tables document with a non-local origin, as the server's writes arrive), and can be linked
-// to another LocalStore by relaying Yjs updates, to act out two devices on one workshop.
+// to another LocalStore by relaying Yjs updates, to act out two devices on one workshop. Linked devices see each
+// other in presence() and agree on one device to drive each Spotlight, the way connected devices do.
 
 import * as Y from "yjs";
 import {
@@ -15,6 +16,7 @@ import {
   nowIso,
   parseDocName,
   planMerge,
+  randomToken,
   readTablesRegistry,
   removeRegistryTable,
   tableDocRefs,
@@ -33,6 +35,7 @@ import {
   type CreatedWorkshop,
   type MergeResult,
   type NewWorkshopInit,
+  type PresenceEntry,
   type Principal,
   type StoreCapabilities,
   type SuggestionKind,
@@ -65,7 +68,18 @@ export interface LocalStoreOptions {
   workspace?: LocalWorkspaceHooks;
   /** Where a workshop's Setup view lives. */
   hrefFor?: (workshopId: string) => string;
+  /** This device's id: presence and the choice of the device that drives a Spotlight use it. New by default. */
+  deviceId?: string;
+  /**
+   * A stand-in for the server that only relays updates between devices (the dev workspace's copy). It is not a
+   * device: it never appears in presence() and never drives a Spotlight.
+   */
+  relay?: boolean;
 }
+
+/** Suggestions one device can send in a minute, as the server allows one session. */
+const SUGGESTIONS_PER_MINUTE = 10;
+const MINUTE_MS = 60_000;
 
 interface RelayOrigin {
   readonly relayFrom: LocalStore;
@@ -85,9 +99,17 @@ export class LocalStore extends StoreCore {
   private readonly workspace: LocalWorkspaceHooks | null;
   private readonly hrefFor: (id: string) => string;
   failRegistry: boolean;
+  readonly deviceId: string;
+  readonly relay: boolean;
+  /** The people list last reported with "presence", so an unchanged list is not reported again. */
+  private presenceSeen = "";
+  /** When this device sent its recent suggestions (server time), for the per-minute limit. */
+  private readonly sentAt: number[] = [];
 
   constructor(opts: LocalStoreOptions) {
     super(opts, "local");
+    this.deviceId = opts.deviceId ?? `d_${randomToken(16)}`;
+    this.relay = !!opts.relay;
     this.latency = Math.max(0, opts.registryLatencyMs ?? 0);
     this.failRegistry = !!opts.failRegistry;
     this.workspace = opts.workspace ?? null;
@@ -216,12 +238,18 @@ export class LocalStore extends StoreCore {
     });
     if (!suggestion) throw new StoreError("invalid", "Type the question or idea first.");
     if (!this.registryIds().has(tableId)) throw new StoreError("missing", "That table is no longer in the workshop.");
+    const now = this.serverNow();
+    while (this.sentAt.length && now - this.sentAt[0]! >= MINUTE_MS) this.sentAt.shift();
+    if (this.sentAt.length >= SUGGESTIONS_PER_MINUTE) {
+      throw new StoreError("unavailable", "You've sent a lot in the last minute. Wait a minute and try again.");
+    }
     const ref: DocRef = { kind: "private", workshopId: this.workshopId, tableId };
     // The server writes suggestions; a participant's device cannot read the table's private document, so
     // a linked device that can stands in for the server.
     const holder = docAccess(this.grant, ref) !== "none" ? this : this.linkedHolder(ref);
     if (!holder) throw new StoreError("unavailable", "Nobody at that table can receive it right now.");
     writeSuggestion(holder.ensureDoc(ref), suggestion, SERVER_ORIGIN);
+    this.sentAt.push(now);
   }
 
   private readonly peers = new Set<LocalStore>();
@@ -250,16 +278,24 @@ export class LocalStore extends StoreCore {
       if (theirs) this.receive(name, Y.encodeStateAsUpdate(theirs), other);
     }
     const unlink = (): void => {
+      if (!this.links.has(unlink)) return;
       a();
       b();
       this.peers.delete(other);
       other.peers.delete(this);
       this.links.delete(unlink);
       other.links.delete(unlink);
+      for (const store of new Set([...this.reach(), ...other.reach()])) store.reportPresence();
     };
     this.links.add(unlink);
     other.links.add(unlink);
+    for (const store of this.reach()) store.reportPresence();
     return unlink;
+  }
+
+  /** The same as link(): relay updates between two devices of one workshop. */
+  linkTo(other: LocalStore): () => void {
+    return this.link(other);
   }
 
   private relayTo(peer: LocalStore): () => void {
@@ -280,6 +316,89 @@ export class LocalStore extends StoreCore {
       for (const off of offs.values()) off();
       offs.clear();
     };
+  }
+
+  // ---------------------------------------------------------------- presence and Spotlight driving
+
+  /** Every store linked with this one, directly or through others (relays included), and this one. */
+  private reach(): Set<LocalStore> {
+    const seen = new Set<LocalStore>([this]);
+    const queue: LocalStore[] = [this];
+    for (let i = 0; i < queue.length; i++) {
+      for (const peer of queue[i]!.peers) {
+        if (seen.has(peer) || peer.destroyed) continue;
+        seen.add(peer);
+        queue.push(peer);
+      }
+    }
+    return seen;
+  }
+
+  /** The devices linked with this one, this one included, in device id order. Relays are not devices. */
+  private linkedDevices(): LocalStore[] {
+    return [...this.reach()]
+      .filter((s) => !s.relay && !s.destroyed)
+      .sort((a, b) => (a.deviceId < b.deviceId ? -1 : a.deviceId > b.deviceId ? 1 : 0));
+  }
+
+  private presenceEntry(): PresenceEntry {
+    const p = this.principal;
+    // As the server reports it: a guest's table, a staff scribe's only table, or none.
+    const tableId = p.tableId ?? (p.role === "scribe" && p.tableIds.length === 1 ? p.tableIds[0]! : null);
+    return { id: p.id, name: p.name, role: p.role, tableId, view: this.presenceView };
+  }
+
+  /**
+   * The people on the devices linked with this one, this device's person included, one entry per person (their
+   * own entry from this device). Empty for a store that is not linked to anything: it cannot see the room.
+   */
+  override presence(): PresenceEntry[] {
+    if (this.destroyed || this.relay || this.peers.size === 0) return [];
+    const people = new Map<string, PresenceEntry>();
+    for (const device of this.linkedDevices()) {
+      const id = device.principal.id;
+      if (!people.has(id) || device === this) people.set(id, device.presenceEntry());
+    }
+    return [...people.values()];
+  }
+
+  /** Emit "presence" when this device's list of people changed since it last did. */
+  private reportPresence(): void {
+    if (this.destroyed || this.relay) return;
+    const list = this.presence();
+    const key = JSON.stringify(list);
+    if (key === this.presenceSeen) return;
+    this.presenceSeen = key;
+    this.emitter.emit("presence", list);
+  }
+
+  private reportPresenceAround(): void {
+    for (const store of this.reach()) store.reportPresence();
+  }
+
+  override setPresenceView(view: string | null): void {
+    const before = this.presenceView;
+    super.setPresenceView(view);
+    if (this.presenceView !== before) this.reportPresenceAround();
+  }
+
+  override async setMyTable(tableId: string | null): Promise<void> {
+    await super.setMyTable(tableId);
+    this.reportPresenceAround();
+  }
+
+  /** Shows this table's Spotlight and may write it: StoreCore's rule for a device on its own. */
+  private mayDrive(tableId: string): boolean {
+    return !this.destroyed && !this.relay && super.drivesSpotlight(tableId);
+  }
+
+  /**
+   * Of the linked devices that show this table's Spotlight and may write it, the one with the lowest device id
+   * drives it. Asked again on every tick, so another device takes over as soon as the driver leaves.
+   */
+  override drivesSpotlight(tableId: string): boolean {
+    if (!this.mayDrive(tableId)) return false;
+    return !this.linkedDevices().some((d) => d !== this && d.deviceId < this.deviceId && d.mayDrive(tableId));
   }
 
   private receive(name: string, update: Uint8Array, from: LocalStore): void {

@@ -1,7 +1,10 @@
 // Spotlight, the remote and hybrid variant: per table. This device chooses which table it shows (a device
 // preference). Facilitators and the table's scribes run it and write only on transitions (draw, pause,
-// adjust, phase start, return, reinsert, resolve, and a timer transition that is due). The timer display
-// ticks locally from spotlightView(sp, serverNow()); everyone else follows live and never writes.
+// adjust, phase start, return, reinsert, resolve, and a timer transition that is due). Whoever acts writes
+// their own action; a timer transition that comes due on its own is written by one device only, the one the
+// store says drives this table's Spotlight (drivesSpotlight), asked again on every tick so another device
+// takes over when the driver leaves. The timer display ticks locally from spotlightView(sp, serverNow());
+// everyone else follows live and never writes.
 
 import {
   ACTION,
@@ -234,6 +237,12 @@ export function updateTimerUi(): void {
   }
 }
 
+/** A timer transition that has come due on the table shown, which this device may write. */
+function dueTransition(now: number): Spotlight | null {
+  const stored = storedSp();
+  return stored && canRunSpotlight() ? spotlightTick(stored, now) : null;
+}
+
 function spTick(): void {
   const c = ctx();
   if (c.view !== "spotlight") {
@@ -241,14 +250,12 @@ function spTick(): void {
     return;
   }
   const now = serverNow();
-  const stored = storedSp();
-  if (stored && canRunSpotlight()) {
-    const next = spotlightTick(stored, now);
-    if (next) setSp(next);
-  }
+  const due = dueTransition(now);
+  // One device writes it: the driver. The others keep ticking while it is due, to take over if the driver leaves.
+  if (due && c.store.drivesSpotlight(spTableId())) setSp(due);
   updateTimerUi();
   const sp = spState();
-  if (!spotlightView(sp, now).running) stopTicker();
+  if (!spotlightView(sp, now).running && !dueTransition(now)) stopTicker();
 }
 
 export function ensureTicker(): void {
@@ -642,6 +649,7 @@ export function renderSpotlight(): void {
   const c = ctx();
   const host = byId("view-spotlight");
   if (c.view !== "spotlight" || !host) return;
+  c.store.showSpotlight(spTableId());
   const w = ws();
   const sp = spState();
   syncDraft(sp);
@@ -832,7 +840,8 @@ export function renderSpotlight(): void {
   sayOnce("stage", stageNotice);
   sayOnce("error", spUi.error);
   updateTimerUi();
-  if (spotlightView(sp, serverNow()).running) ensureTicker();
+  const now = serverNow();
+  if (spotlightView(sp, now).running || dueTransition(now)) ensureTicker();
 }
 RENDER.spotlight = renderSpotlight;
 

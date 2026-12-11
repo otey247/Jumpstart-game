@@ -4,6 +4,13 @@ import { isId } from "@gt/model";
 import { mountCompanion, type CompanionHandle } from "../companion/index.ts";
 import { esc } from "../companion/dom.ts";
 import { isViewId, type ViewId } from "../companion/prefs.ts";
+import { homePage } from "../pages/home/index.ts";
+import { joinPage } from "../pages/join/index.ts";
+import { peoplePage } from "../pages/people/index.ts";
+import { signedOutPage } from "../pages/signed-out/index.ts";
+import { participantPage } from "../pages/participant/index.ts";
+import { participantHref } from "../pages/room/hrefs.ts";
+import { roomPage } from "../pages/room/index.ts";
 import type { Page, PageContext, Params, Router } from "./router.ts";
 import { acquireStore, type StoreLease } from "./store-factory.ts";
 
@@ -55,12 +62,6 @@ export function unavailablePage({ root }: PageContext): Page {
   return { destroy: () => undefined };
 }
 
-/** The start page is not open yet. Same state, without a link back to itself. */
-function startPage({ root }: PageContext): Page {
-  statePage(root, "This page isn't available", "Open your workshop from the link you were given.", { home: false });
-  return { destroy: () => undefined };
-}
-
 /** The companion views of one workshop, with a store from the store factory. */
 export function companionPage({ root, match, router }: PageContext): Page {
   const wid = match.params.wid ?? "";
@@ -81,6 +82,12 @@ export function companionPage({ root, match, router }: PageContext): Page {
         statePage(root, "This page isn't available", "This workshop can't be opened here. Check the address.");
         return;
       }
+      // Participants have their own view: a companion address takes them there, in place of this entry.
+      if (l.store.principal.role === "participant") {
+        l.release();
+        router.navigate(participantHref(wid), { replace: true });
+        return;
+      }
       lease = l;
       root.innerHTML = "";
       handle = mountCompanion(
@@ -93,11 +100,19 @@ export function companionPage({ root, match, router }: PageContext): Page {
         },
         view,
       );
+      showTable(match.query.get("table"));
     },
     () => {
       if (!gone) statePage(root, "This page isn't available", "This workshop can't be opened right now. Try again.");
     },
   );
+
+  /** ?table= (a control room tile's link) opens the Log on that table; the address then drops it. */
+  function showTable(tableId: string | null): void {
+    if (!handle || !tableId || !isId(tableId)) return;
+    handle.showLogTable(tableId);
+    router.record(companionHref(wid, handle.view), { replace: true });
+  }
 
   return {
     update(next) {
@@ -105,6 +120,7 @@ export function companionPage({ root, match, router }: PageContext): Page {
       const v = isViewId(next.params.view) ? next.params.view : null;
       if (handle && v) handle.setView(v);
       else if (!handle) view = v ?? view;
+      showTable(next.query.get("table"));
       return true;
     },
     destroy() {
@@ -120,12 +136,12 @@ export function companionPage({ root, match, router }: PageContext): Page {
 /** Every route in the web client's route table. Pages that are not built yet show the plain unavailable state. */
 export function registerRoutes(router: Router): Router {
   return router
-    .add("home", exact("/"), startPage)
-    .add("join", exact("/join"), unavailablePage)
-    .add("signed-out", exact("/signed-out"), unavailablePage)
-    .add("room", workshopPage("room"), unavailablePage)
-    .add("people", workshopPage("people"), unavailablePage)
-    .add("participant", workshopPage("p"), unavailablePage)
+    .add("home", exact("/"), homePage)
+    .add("join", exact("/join"), joinPage)
+    .add("signed-out", exact("/signed-out"), signedOutPage)
+    .add("room", workshopPage("room"), roomPage)
+    .add("people", workshopPage("people"), peoplePage)
+    .add("participant", workshopPage("p"), participantPage)
     .add("companion", companionMatcher, companionPage)
     .otherwise(unavailablePage);
 }

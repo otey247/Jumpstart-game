@@ -6,6 +6,9 @@ import type { RejectedChange } from "../store/types.ts";
 import { $$, MOD, esc } from "./dom.ts";
 import { commit, ctx, isMounted, ui } from "./state.ts";
 
+/** What a screen reader hears when a facilitator's banner goes up or changes, on every screen. */
+export const bannerAnnouncement = (text: string): string => `Message for the room: ${text}`;
+
 export function announce(msg: string, el: "sr-status" | "sr-timer" = "sr-status"): void {
   const box = document.getElementById(el);
   if (!box) return;

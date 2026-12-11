@@ -1330,7 +1330,13 @@ test("works from the keyboard alone, with a visible focus ring on every stop", a
       const el = document.activeElement as HTMLElement | null;
       if (!el || el === document.body) return { hit: false, ring: true, name: "body" };
       const cs = getComputedStyle(el);
-      const ring = (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) >= 2) || cs.boxShadow !== "none";
+      // A radio in a choice card draws its ring around the whole card, its label.
+      const label = el.closest("label");
+      const outlined = (n: Element) => {
+        const s = getComputedStyle(n);
+        return s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2;
+      };
+      const ring = outlined(el) || cs.boxShadow !== "none" || (!!label && outlined(label));
       const name = `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${el.dataset.act ? `[${el.dataset.act}]` : ""}`;
       return { hit: el.matches(sel), ring, name };
     }, selector);
@@ -1458,7 +1464,7 @@ test("works from the keyboard alone, with a visible focus ring on every stop", a
   expect(noRing, "every stop shows a focus ring").toEqual([]);
 });
 
-// ---------------------------------------------------------------- phones: participants follow along on their own
+// ---------------------------------------------------------------- phones: hosts and scribes on a small screen
 
 test("fits a phone: no sideways scrolling, notes on the Board, and menus and buttons on screen", async ({ page }) => {
   /** Controls that end past the window's edges, buttons whose labels are cut off, and a page wider than the window. */
@@ -1479,7 +1485,8 @@ test("fits a phone: no sideways scrolling, notes on the Board, and menus and but
       return out;
     });
 
-  for (const role of ["facilitator", "scribe", "participant"] as const) {
+  // Participants have their own phone view (participant-local.spec.ts); a companion address sends them there.
+  for (const role of ["facilitator", "scribe"] as const) {
     await test.step(`as a ${role} at 390 by 844`, async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto(`/dev/local?role=${role}&seed=sample&fresh=1&view=setup`);
@@ -1506,7 +1513,7 @@ test("fits a phone: no sideways scrolling, notes on the Board, and menus and but
 
   await test.step("in a short landscape window the Board keeps room for its notes", async () => {
     await page.setViewportSize({ width: 844, height: 390 });
-    await page.goto("/dev/local?role=participant&seed=sample&fresh=1&view=board");
+    await page.goto("/dev/local?role=scribe&seed=sample&fresh=1&view=board");
     await page.waitForSelector("#view-board:not([hidden])");
     await expect(page.locator("#board-checks")).toHaveAttribute("open", "");
     const height = await page.evaluate(() => document.querySelector(".board")?.getBoundingClientRect().height ?? 0);

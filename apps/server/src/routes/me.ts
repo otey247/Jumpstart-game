@@ -6,6 +6,7 @@ import type { RouteOptions } from "../context.ts";
 import { withTransaction } from "../db/pool.ts";
 import { badRequest, forbidden, unauthenticated } from "../http/errors.ts";
 import { parseBody } from "../http/validate.ts";
+import { presenceIdOf } from "../realtime/auth.ts";
 import { cleanDisplayName } from "../text.ts";
 import { getWorkshopShared } from "../workshops/queries.ts";
 
@@ -15,10 +16,16 @@ const MeChange = z.strictObject({
 });
 
 export const meRoutes: FastifyPluginAsync<RouteOptions> = async (app, { ctx }) => {
-  app.get("/api/me", async (request) => ({
-    principal: principalDto(await request.principal()),
-    authMode: ctx.config.authMode,
-  }));
+  // presenceId is the id other devices see for this person in awareness: the web app needs it to show its own
+  // person once in presence, however many devices they use.
+  app.get("/api/me", async (request) => {
+    const principal = principalDto(await request.principal());
+    return {
+      principal,
+      authMode: ctx.config.authMode,
+      ...(principal ? { presenceId: presenceIdOf(principal.id) } : {}),
+    };
+  });
 
   // Guests change their display name, and participants the table they follow.
   app.patch("/api/me", async (request) => {

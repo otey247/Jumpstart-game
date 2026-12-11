@@ -5,6 +5,7 @@ import type {
   Banner,
   Change,
   Grant,
+  OfflineBackup,
   OfflineWorkshop,
   RejectReason,
   Role,
@@ -126,6 +127,17 @@ export interface PresenceEntry {
 }
 
 /**
+ * What this device had of the workshop when the server refused one of its changes. The server's copy is unchanged;
+ * this copy is kept on the device so the person can download it and nothing typed here is lost.
+ */
+export interface RecoveryCopy {
+  /** When the copy was taken, ISO, device time. */
+  savedAt: string;
+  /** The workshop as this device had it, in the companion's backup format (download it as JSON). */
+  backup: OfflineBackup;
+}
+
+/**
  * Events a store emits. Handlers run synchronously, except "change", which is coalesced to at most one
  * per animation frame.
  */
@@ -151,7 +163,20 @@ export interface StoreEvents {
   suggestions: { tableId: string };
   /** The set of connected people changed. */
   presence: PresenceEntry[];
+  /**
+   * The server refused a change from this device: a recovery copy was kept first (recoveryCopy() returns it), then
+   * the refused part of the workshop was reloaded from the server. Show RECOVERY_NOTICE with a Download action.
+   */
+  recovery: RecoveryCopy;
+  /**
+   * The workshop (tableId null) or one table (its id) was deleted on the server. The store dropped it; for the
+   * whole workshop it stopped syncing and removed this device's copy.
+   */
+  deleted: { tableId: string | null };
 }
+
+/** What to tell the person when a recovery copy was kept. Pair it with a Download action. */
+export const RECOVERY_NOTICE = "Some changes on this device couldn't be saved to the workshop.";
 
 export type StoreEventName = keyof StoreEvents;
 
@@ -246,6 +271,15 @@ export interface CompanionStore {
    * "missing" for a table that is not in the workshop. A "change" follows.
    */
   setMyTable(tableId: string | null): Promise<void>;
+
+  // ---------------------------------------------------------------- what is still on this device only
+  /**
+   * Whether a document this store has open holds changes the server has not confirmed yet (made offline, or
+   * still on their way). Always false for the in-memory store.
+   */
+  hasUnsyncedChanges(): boolean;
+  /** The newest recovery copy kept for this workshop on this device, or null. See the "recovery" event. */
+  recoveryCopy(): RecoveryCopy | null;
 
   // ---------------------------------------------------------------- workshops
   /** The viewer's workshops for the switcher, this one included. */

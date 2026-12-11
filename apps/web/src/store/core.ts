@@ -10,7 +10,9 @@
 // The registry overlay: table registry changes go to the server, never to a document. While one is on its
 // way, the overlay shows it in `workshop` and in the snapshot identically, so the diff never sends it and an
 // absorbed remote change never makes it flicker. The overlay for an operation is dropped once its request
-// succeeded and the registry document shows the result (or changed since), or the request failed.
+// succeeded and the registry document shows the result (or that table's field changed since), or the request
+// failed. Settling is per table and field: the server's answer and its registry write travel separately, so an
+// unrelated registry change that arrives between them must not drop the overlay early.
 
 import type * as Y from "yjs";
 import {
@@ -62,6 +64,7 @@ import {
   type NewWorkshopInit,
   type PresenceEntry,
   type Principal,
+  type RecoveryCopy,
   type RegistryPending,
   type StoreCapabilities,
   type StoreEventName,
@@ -95,8 +98,8 @@ interface PendingTable {
   positionSent: number;
   renaming: Promise<void> | null;
   moving: Promise<void> | null;
-  /** Fields whose request succeeded, with the registry version at that moment. */
-  settled: Map<OverlayField, number>;
+  /** Fields whose request succeeded, with what the registry showed for that table's field at that moment. */
+  settled: Map<OverlayField, string>;
 }
 
 export interface CoreOptions {
@@ -130,7 +133,6 @@ export abstract class StoreCore implements CompanionStore {
   private snapshot: Workshop | null = null;
   private frame: number | null = null;
   private status$: SyncStatus;
-  private registryVersion = 0;
   private readonly pending = new Map<string, PendingTable>();
   private readonly chains = new Map<string, Promise<void>>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
@@ -216,7 +218,6 @@ export abstract class StoreCore implements CompanionStore {
 
   protected onDocUpdate(ref: DocRef, origin: unknown): void {
     if (this.destroyed || !this.live$) return;
-    if (ref.kind === "tables") this.registryVersion += 1;
     if (ref.kind === "live") {
       this.emitter.emit("live", this.live);
       if (!isLocalOrigin(origin)) this.scheduleChange();
@@ -481,18 +482,26 @@ export abstract class StoreCore implements CompanionStore {
       case "removing":
         return i < 0;
       case "position":
-        return i < 0 || reg[i]!.position === p.position;
+        // The server takes a position past the end as the end, and the local workspace keeps it as given.
+        return (
+          i < 0 ||
+          reg[i]!.position === p.position ||
+          (p.position !== undefined && reg[i]!.position === clampPosition(p.position, reg.length))
+        );
       case "name":
         return i < 0 || reg[i]!.name === normalizeTableName(cleanLine(p.name, LIMITS.name), i);
     }
   }
 
-  /** A request succeeded: drop its overlay once the registry shows it, changes again, or time runs out. */
+  /**
+   * A request succeeded: drop its overlay once the registry shows it, once that table's field changes in the
+   * registry (someone else's change landed after it), or when time runs out.
+   */
   private settle(tableId: string, field: OverlayField): void {
     if (this.destroyed) return;
     const p = this.pending.get(tableId);
     if (!p) return;
-    p.settled.set(field, this.registryVersion);
+    p.settled.set(field, registryField(this.registryTables(), tableId, field));
     const timer = setTimeout(() => {
       this.timers.delete(timer);
       const q = this.pending.get(tableId);
@@ -512,8 +521,8 @@ export abstract class StoreCore implements CompanionStore {
     const reg = this.registryTables();
     const dropped: string[] = [];
     for (const [id, p] of this.pending) {
-      for (const [field, version] of p.settled) {
-        if (this.registryVersion > version || this.shows(reg, id, p, field)) {
+      for (const [field, seen] of p.settled) {
+        if (registryField(reg, id, field) !== seen || this.shows(reg, id, p, field)) {
           p.settled.delete(field);
           clearField(p, field);
           dropped.push(id);
@@ -689,6 +698,16 @@ export abstract class StoreCore implements CompanionStore {
     return canWrite(docAccessSafe(this.grant, { kind: "spotlight", workshopId: this.workshopId, tableId }));
   }
 
+  /** An in-memory store has nothing waiting for a server. RemoteStore answers for its documents. */
+  hasUnsyncedChanges(): boolean {
+    return false;
+  }
+
+  /** Only a hosted store keeps recovery copies. */
+  recoveryCopy(): RecoveryCopy | null {
+    return null;
+  }
+
   // ---------------------------------------------------------------- workshops
 
   abstract listWorkshops(): Promise<WorkshopSummary[]>;
@@ -707,6 +726,22 @@ export abstract class StoreCore implements CompanionStore {
     this.pending.clear();
     this.emitter.clear();
   }
+}
+
+/** What the registry shows for one field of one table, to tell whether that field changed since a request settled. */
+function registryField(reg: RegistryTable[] | null, tableId: string, field: OverlayField): string {
+  if (!reg) return "?";
+  const t = reg.find((x) => x.id === tableId);
+  if (!t) return "-";
+  if (field === "name") return `n:${t.name}`;
+  if (field === "position") return `p:${t.position}`;
+  return "+";
+}
+
+/** A position as the server applies it: a whole number from 0 to the last place. */
+export function clampPosition(position: number, count: number): number {
+  const p = Number.isFinite(position) ? Math.trunc(position) : 0;
+  return Math.max(0, Math.min(p, Math.max(0, count - 1)));
 }
 
 function clearField(p: PendingTable, field: OverlayField): void {

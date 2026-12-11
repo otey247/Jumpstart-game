@@ -2,7 +2,9 @@
 // The route table: plain states for addresses with nothing to show yet, and the companion views on a store from
 // the store factory, switching views in place as the address changes.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setApiHttp } from "../src/app/api.ts";
+import { forgetWhoAmI } from "../src/app/auth.ts";
 import { companionMatcher, registerRoutes } from "../src/app/pages.ts";
 import { Router } from "../src/app/router.ts";
 import { registerStoreProvider } from "../src/app/store-factory.ts";
@@ -23,6 +25,19 @@ afterEach(() => {
   document.body.innerHTML = "";
   document.title = "";
   history.replaceState(null, "", "/");
+});
+
+// The hosted pages ask the server who is signed in: here, nobody, without a network.
+beforeEach(() => {
+  forgetWhoAmI();
+  setApiHttp({
+    origin: "http://gt.test",
+    fetch: () => Promise.resolve(new Response(JSON.stringify({ principal: null, authMode: "dev" }), { status: 200 })),
+  });
+});
+afterEach(() => {
+  setApiHttp(null);
+  forgetWhoAmI();
 });
 
 /** Start the router at an address, in the page's #app root. */
@@ -70,25 +85,21 @@ describe("addresses with nothing to show", () => {
   });
 
   it.each([
-    ["/join", "join"],
-    ["/signed-out", "signed-out"],
-    [`/w/${WID}/room`, "room"],
-    [`/w/${WID}/people`, "people"],
-    [`/w/${WID}/p`, "participant"],
-  ])("registers %s without pretending the page is ready", (path, name) => {
+    ["/", "home", "Welcome to Ground Truth"],
+    ["/join", "join", "Join a workshop"],
+    ["/signed-out", "signed-out", "You're signed out"],
+  ])("opens %s on its own page", async (path, name, heading) => {
     const r = start(path);
     expect(r.match?.name).toBe(name);
     expect(r.knows(path)).toBe(true);
-    expect(text("h1")).toBe("This page isn't available");
-    expect($maybe('a[href="/"]')).not.toBeNull();
-    expect($maybe("form, input, button")).toBeNull();
+    await vi.waitFor(() => expect($maybe("h1")?.textContent).toBe(heading));
   });
 
-  it("shows the start address the same state, without a link back to itself", () => {
-    const r = start("/");
-    expect(r.match?.name).toBe("home");
-    expect(text("h1")).toBe("This page isn't available");
-    expect($maybe('a[href="/"]')).toBeNull();
+  it("sends a signed-out visitor from people and codes to sign in first", async () => {
+    const r = start(`/w/${WID}/people`);
+    expect(r.match?.name).toBe("people");
+    await vi.waitFor(() => expect(router?.match?.name).toBe("home"));
+    expect(location.search).toBe(`?next=${encodeURIComponent(`/w/${WID}/people`)}`);
   });
 
   it("follows the link home without leaving the page", () => {
@@ -142,11 +153,11 @@ describe("the companion pages", () => {
   it("records the view that opened when the address names none", async () => {
     h = harness();
     const harnessed = h;
-    serve(() => harnessed.device("participant"));
+    serve(() => harnessed.device("scribe"));
     start(`/w/${WID}`);
     await settle();
-    expect(currentCompanion()?.view).toBe("board");
-    expect(location.pathname).toBe(`/w/${WID}/board`);
+    expect(currentCompanion()?.view).toBe("log");
+    expect(location.pathname).toBe(`/w/${WID}/log`);
   });
 
   it("says so when no store serves the workshop", async () => {

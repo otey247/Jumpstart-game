@@ -1,0 +1,291 @@
+/* The live room in the header: the room clock, who is here by initials, the person's own account, the control
+   room link, and the small popovers behind them. Neutral surfaces; state shows in words and weight. */
+
+/* ---------- room clock in the top bar ---------- */
+.hclock {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 6px;
+  align-self: center;
+  line-height: 44px;
+  color: #fff;
+  white-space: nowrap;
+}
+.hclock-time {
+  font-weight: 700;
+  font-size: 19px;
+  letter-spacing: -0.01em;
+}
+.hclock-phase {
+  font-size: 13px;
+  color: var(--on-dark-muted);
+}
+.hclock[data-state="idle"] .hclock-time {
+  font-weight: 500;
+  color: var(--on-dark-muted);
+}
+.hclock[data-state="final-lap"] .hclock-phase,
+.hclock[data-state="called"] .hclock-phase,
+.hclock[data-state="ended"] .hclock-phase,
+.hclock[data-state="paused"] .hclock-phase {
+  font-weight: 700;
+  color: #fff;
+}
+
+/* ---------- who is here ---------- */
+.people,
+.acct {
+  position: relative;
+}
+.people-btn {
+  display: flex;
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--ink);
+  color: #fff;
+}
+.people-btn:hover {
+  background: var(--ink-2);
+}
+.avs {
+  display: flex;
+  align-items: center;
+}
+.av {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--ink);
+  font: 700 11.5px/1 var(--font);
+  letter-spacing: 0.02em;
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.avs .av + .av {
+  margin-left: -3px;
+}
+.avs-narrow {
+  display: none;
+}
+.av-more {
+  background: var(--ink-2);
+  color: #fff;
+}
+
+/* ---------- popovers: who is here, and you ---------- */
+.pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 40;
+  width: 300px;
+  max-height: 70vh;
+  overflow: auto;
+  padding: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lg);
+  text-align: left;
+}
+.pop:focus-visible {
+  outline: 3px solid var(--light);
+  outline-offset: 2px;
+}
+.pop-h {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.pop-count {
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--muted);
+}
+.people-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+}
+.people-list .av,
+.people-none {
+  box-shadow: none;
+}
+.people-list .av {
+  background: var(--ink);
+  color: #fff;
+}
+.people-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.people-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.people-you {
+  font-weight: 400;
+  color: var(--muted);
+}
+.people-where {
+  font-size: 13px;
+  color: var(--muted);
+}
+.people-none {
+  font-size: 14px;
+  color: var(--muted);
+}
+.acct-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.acct-name {
+  font-size: 16px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.acct-role {
+  margin-bottom: 10px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.acct-panel .btn {
+  width: 100%;
+}
+
+/* ---------- links in the tab row ---------- */
+.tab-link {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 15px;
+  color: var(--on-dark-muted);
+  font-weight: 500;
+  font-size: 15px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.tab-link:hover {
+  color: #fff;
+}
+.tab-link[aria-current="page"] {
+  color: #fff;
+  font-weight: 700;
+  box-shadow: inset 0 -2px 0 var(--light);
+}
+#room-link {
+  margin-left: 8px;
+}
+
+/* ---------- Setup: who is at each table ---------- */
+.trow-here {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: -4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.trow-here .ic {
+  width: 16px;
+  height: 16px;
+}
+
+/* Narrower windows: three faces at most, and the clock names the round only when it needs attention. */
+@media (max-width: 1439px) {
+  .avs-wide {
+    display: none;
+  }
+  .avs-narrow {
+    display: flex;
+  }
+  .hclock[data-state="idle"] .hclock-phase,
+  .hclock[data-state="running"] .hclock-phase {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+@media (max-width: 1279px) {
+  /* The connection icon stays; its everyday words go (a problem is still spelled out). */
+  .save-label {
+    display: none;
+  }
+}
+@media (max-width: 1179px) {
+  .tab-link {
+    padding: 0 11px;
+  }
+}
+@media (max-width: 1099px) {
+  /* The tabs need the room: the control room link moves into the account panel. */
+  #room-link {
+    display: none;
+  }
+}
+@media (max-width: 699px) {
+  /* The clock and the people get their own line under the workshop name. */
+  .topbar:not(.room-bar) > .bar-end {
+    width: 100%;
+  }
+  .bar-end > .hclock {
+    margin-right: auto;
+  }
+  .hclock[data-state] .hclock-phase {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+  .hclock {
+    gap: 5px;
+    padding: 0 2px;
+  }
+  .hclock-time {
+    font-size: 17px;
+  }
+  .hclock-phase {
+    font-size: 12.5px;
+  }
+  /* Popovers span the window under the button that opened them. */
+  .pop {
+    position: fixed;
+    top: auto;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    margin-top: 8px;
+  }
+}
+@media print {
+  .hclock,
+  .people,
+  .acct {
+    display: none !important;
+  }
+}

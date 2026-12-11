@@ -3,12 +3,13 @@
 // registry operations (facilitators); players and the use case are for facilitators and that table's scribes.
 
 import { CHALLENGE, LENS, SESSION, SESSIONS, deckSize, isSessionId, str, typeset, type WriteOnLine } from "@gt/content";
-import { CARDS, CHALLENGE_FIT_STEPS, measureOverflow } from "@gt/content/cards";
 import { LIMITS, isoDate, newId, nowIso, todayIso, type OfflineWorkshop } from "@gt/model";
 import { StoreError, type StoreMode } from "../store/types.ts";
 import { $, $$, IC, byId, esc, lensTile, plural, setHtml } from "./dom.ts";
 import { announce, carryToast, toast } from "./feedback.ts";
 import { confirmDialog } from "./dialogs.ts";
+import { fitChallengeCard } from "./challenge-card.ts";
+import { tablePresence } from "./header-live.ts";
 import { logReset } from "./log.ts";
 import { switcherItems, workshopTitle, wsSummaryParts } from "./shell.ts";
 import {
@@ -51,31 +52,6 @@ function challengeLinesHtml(
     .join("");
 }
 
-function challengeCardHtml(side: "front" | "back", values: readonly string[][], client: string, fitStep = 0): string {
-  const key = `challenge-${side}${client ? "-named" : ""}`;
-  const box = document.createElement("div");
-  box.innerHTML = Object.prototype.hasOwnProperty.call(CARDS, key) ? CARDS[key]! : "";
-  if (client) {
-    const eb = box.querySelector(".gt-jeyebrow");
-    if (eb) eb.textContent = client;
-  }
-  if (fitStep) box.querySelector(".gt-card")?.classList.add(`gt-fill-${fitStep}`);
-  box.querySelectorAll(".gt-wline").forEach((li, i) => {
-    const vals = values[i] ?? [];
-    let any = false;
-    li.querySelectorAll(".gt-blank").forEach((b, k) => {
-      const v = str(vals[k]);
-      b.textContent = typeset(v);
-      if (v) any = true;
-    });
-    if (any) {
-      li.classList.add("gt-wline--filled");
-      li.querySelector(".gt-hint")?.remove();
-    }
-  });
-  return box.innerHTML;
-}
-
 /**
  * Draw the printed preview of a Challenge card and the note under it. The note is read out (`say`) only when the
  * person's own typing changes it: a re-render for someone else's change keeps quiet.
@@ -91,20 +67,13 @@ export function renderChallengePreview(side: "front" | "back", say = false): voi
     values = t.useCase;
   }
   const width = Math.max(220, host.clientWidth || 300);
-  const zoom = Number((width / 480).toFixed(3));
   // Same text-size steps the print build uses for a client edition: take the largest size at which nothing overflows.
-  let step = 0;
-  let over: unknown[] = [];
-  for (; step <= CHALLENGE_FIT_STEPS; step++) {
-    host.innerHTML = `<div class="cardzoom" style="zoom:${zoom}">${challengeCardHtml(side, values, w.client, step)}</div>`;
-    over = measureOverflow(host);
-    if (!over.length || step === CHALLENGE_FIT_STEPS) break;
-  }
+  const { step, over } = fitChallengeCard(host, side, values, w.client, width);
   const note = byId(`preview-${side}-note`);
   if (!note) return;
-  note.classList.toggle("is-over", over.length > 0);
+  note.classList.toggle("is-over", over);
   let msg = "This is how the printed card reads.";
-  if (over.length) {
+  if (over) {
     const tpl = side === "back" ? CHALLENGE.back.lines : CHALLENGE.lines;
     const longest = tpl
       .map((l, i) => ({
@@ -189,6 +158,7 @@ export function renderSetup(): void {
     .map((t, i) => {
       const pending = c.store.pendingTable(t.id);
       const players = canWriteTableId(t.id);
+      const here = tablePresence(t.id);
       const move = fac
         ? `<div class="trow-move"><button type="button" class="icon-btn" data-act="move-table" data-id="${esc(t.id)}" data-dir="-1" aria-label="Move ${esc(t.name)} up" data-fk="mu-${esc(t.id)}"${i === 0 || pending === "removing" ? " disabled" : ""}>${IC.up}</button><button type="button" class="icon-btn" data-act="move-table" data-id="${esc(t.id)}" data-dir="1" aria-label="Move ${esc(t.name)} down" data-fk="md-${esc(t.id)}"${i === n - 1 || pending === "removing" ? " disabled" : ""}>${IC.down}</button></div>`
         : "";
@@ -201,6 +171,7 @@ export function renderSetup(): void {
       <div class="field"><label class="label" for="tp-${esc(t.id)}">Players in turn order <span class="lbl-note">(optional, comma separated)</span></label><input class="input" id="tp-${esc(t.id)}" data-bind="table-players" data-table="${esc(t.id)}" value="${esc(t.players.join(", "))}" autocomplete="off" maxlength="4000" placeholder="Used by Spotlight to name the next player"${players ? "" : " disabled"}></div>
       ${move}${remove}
       ${pending ? `<p class="trow-status">${esc(PENDING_TEXT[pending] ?? "")}</p>` : ""}
+      ${here === null ? "" : `<p class="trow-here">${IC.people}<span>${esc(here)}</span></p>`}
     </div>`;
     })
     .join("");

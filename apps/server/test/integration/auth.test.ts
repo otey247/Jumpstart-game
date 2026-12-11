@@ -99,6 +99,8 @@ describe("/api/me", () => {
     expect(me.principal).toMatchObject({ kind: "staff", email: "me@example.com", name: "Me" });
     expect(me.principal.id).toBe(`staff:${me.principal.userId}`);
     expect(me.principal).not.toHaveProperty("sessionIdHash");
+    // The id awareness shows for this person, so the web app can find its own person in presence.
+    expect(me.presenceId).toMatch(/^p_[A-Za-z0-9_-]{22}$/);
   });
 
   it("ignores cookies that are not session tokens or not live sessions", async () => {

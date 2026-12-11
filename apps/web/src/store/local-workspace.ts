@@ -1,6 +1,6 @@
 // A set of in-memory workshops for development and tests: it plays the server. Each workshop has one full
 // copy of its documents; every device store opened on it is linked to that copy, so devices see each other's
-// changes exactly as relayed Yjs updates. Not a product mode.
+// changes exactly as relayed Yjs updates, and see each other in presence(). Not a product mode.
 
 import { newId, normalizeOfflineWorkshop, todayIso, type Grant, type OfflineWorkshop } from "@gt/model";
 import type { FrameScheduler } from "./emitter.ts";
@@ -46,19 +46,30 @@ export class LocalWorkspace implements LocalWorkspaceHooks {
     return this.copies.has(workshopId);
   }
 
+  /** The devices open on a workshop. */
+  openDevices(workshopId: string): LocalStore[] {
+    return [...(this.devices.get(workshopId) ?? [])];
+  }
+
   /** The workshop's full copy (the server's view). */
   copy(workshopId: string): LocalStore | null {
     return this.copies.get(workshopId) ?? null;
   }
 
   /** A device store for one person, linked to the workshop's copy. */
-  open(workshopId: string, grant: Omit<Grant, "workshopId">, principal: Principal): LocalStore {
+  open(
+    workshopId: string,
+    grant: Omit<Grant, "workshopId">,
+    principal: Principal,
+    device: { deviceId?: string } = {},
+  ): LocalStore {
     const copy = this.copies.get(workshopId);
     if (!copy) throw new Error("No such workshop");
     const store = new LocalStore({
       workshopId,
       grant: { ...grant, workshopId },
       principal,
+      ...(device.deviceId ? { deviceId: device.deviceId } : {}),
       states: copy.encodeDocs(),
       ...(this.opts.frames ? { frames: this.opts.frames } : {}),
       ...(this.opts.registryLatencyMs ? { registryLatencyMs: this.opts.registryLatencyMs } : {}),
@@ -148,6 +159,7 @@ export class LocalWorkspace implements LocalWorkspaceHooks {
       states,
       now: this.now,
       hrefFor: this.hrefFor,
+      relay: true,
     });
     this.copies.set(workshopId, copy);
   }

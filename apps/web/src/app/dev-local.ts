@@ -5,12 +5,16 @@
 //   /dev/local?role=scribe&seed=sample&view=log   open straight away (tests)
 //
 // role: facilitator | scribe (the scribe of the first table) | participant. seed: sample | blank.
+// view: a companion view, "room" (the control room), or "p" (the participant view). table=none: a participant
+// who has not picked a table yet.
 
 import { GAME } from "@gt/content";
-import type { Grant, Role } from "@gt/model";
+import { isId, type Grant, type Role } from "@gt/model";
 import { currentCompanion } from "../companion/index.ts";
 import { esc } from "../companion/dom.ts";
 import { isViewId } from "../companion/prefs.ts";
+import { participantHref, roomHref } from "../pages/room/hrefs.ts";
+import type { LocalStore } from "../store/local-store.ts";
 import { LocalWorkspace } from "../store/local-workspace.ts";
 import type { SeedKind } from "../store/seed.ts";
 import type { Principal } from "../store/types.ts";
@@ -36,6 +40,8 @@ const isSeed = (v: unknown): v is SeedKind => v === "sample" || v === "blank";
 
 let workspace: LocalWorkspace | null = null;
 let role: Role | null = null;
+/** The table a participant picked here, kept while the page is open (each page opens a fresh device). */
+let participantTable: string | null | undefined;
 
 function rememberedRole(): Role | null {
   if (role) return role;
@@ -80,8 +86,20 @@ function principalFor(r: Role, firstTable: string | null): Principal {
     role: r,
     tableIds: r === "scribe" && firstTable ? [firstTable] : [],
     // A guest scribe sits at their table, and a participant at the first table they picked.
-    tableId: r === "facilitator" ? null : firstTable,
+    tableId:
+      r === "facilitator"
+        ? null
+        : r === "participant" && participantTable !== undefined
+          ? participantTable
+          : firstTable,
   };
+}
+
+/** Where /dev/local?view= opens. */
+function startHref(id: string, view: string | null): string {
+  if (view === "room") return roomHref(id);
+  if (view === "p" || view === "participant") return participantHref(id);
+  return isViewId(view) ? companionHref(id, view) : `/w/${id}`;
 }
 
 function devPage({ root, match, router }: PageContext): Page {
@@ -91,10 +109,20 @@ function devPage({ root, match, router }: PageContext): Page {
   if (isRole(qRole)) {
     const seed: SeedKind = isSeed(qSeed) ? qSeed : "sample";
     chooseRole(qRole);
-    const id = ensureSeeded(seed, q.get("fresh") === "1");
-    const view = q.get("view");
-    router.navigate(isViewId(view) ? companionHref(id, view) : `/w/${id}`, { replace: true });
-    return { destroy: () => undefined };
+    const fresh = q.get("fresh") === "1";
+    const id = ensureSeeded(seed, fresh);
+    if (fresh || q.has("table")) participantTable = q.get("table") === "none" ? null : undefined;
+    // Go on once the router holds this page: a page opened from inside this one would be lost to it, never
+    // updated or taken down, and still listening when the next address comes.
+    let gone = false;
+    queueMicrotask(() => {
+      if (!gone) router.navigate(startHref(id, q.get("view")), { replace: true });
+    });
+    return {
+      destroy: () => {
+        gone = true;
+      },
+    };
   }
   document.title = "Open a workshop · Ground Truth";
   const current = rememberedRole() ?? "facilitator";
@@ -150,6 +178,7 @@ export function installDevLocal(router: Router): void {
       }
       const first = ws.copy(workshopId)?.workshop.tables[0]?.id ?? null;
       const store = ws.open(workshopId, grantFor(r, first), principalFor(r, first));
+      if (r === "participant") rememberTableChoice(store);
       return { store, release: () => store.destroy() };
     },
   });
@@ -162,5 +191,74 @@ export function installDevLocal(router: Router): void {
     exportJson: () => currentCompanion()?.api.exportJson() ?? "",
     stackSpotlight: (keys: string[]) => currentCompanion()?.api.stackSpotlight(keys) ?? [],
     spotlight: () => currentCompanion()?.api.spotlight() ?? null,
+    addPerson: (opts?: DevPerson) => addPerson(opts ?? {}),
+    removePerson: (id: string) => removePerson(id),
   });
+}
+
+// ---------------------------------------------------------------- other people in the room (development only)
+
+interface DevPerson {
+  role?: Role;
+  name?: string;
+  /** A table id, or the table's position from 0. */
+  table?: string | number;
+  view?: string;
+}
+
+const people = new Map<string, LocalStore>();
+let personCount = 0;
+
+/** Keep a participant's table choice for the next page this tab opens. */
+function rememberTableChoice(store: LocalStore): void {
+  const pick = store.setMyTable.bind(store);
+  store.setMyTable = async (tableId) => {
+    await pick(tableId);
+    participantTable = tableId;
+  };
+}
+
+/**
+ * Open another device on the open sample workshop, as someone else, so presence has people to show. Returns the
+ * person's id, for removePerson.
+ */
+function addPerson(opts: DevPerson): string | null {
+  const ws = theWorkspace();
+  const copy = ws.copy(SEEDS.sample.id) ? SEEDS.sample.id : ws.copy(SEEDS.blank.id) ? SEEDS.blank.id : null;
+  if (!copy) return null;
+  const tables = ws.copy(copy)?.workshop.tables ?? [];
+  const r: Role = isRole(opts.role) ? opts.role : "participant";
+  const table =
+    typeof opts.table === "number"
+      ? (tables[opts.table]?.id ?? null)
+      : typeof opts.table === "string" && tables.some((t) => t.id === opts.table)
+        ? opts.table
+        : (tables[0]?.id ?? null);
+  personCount += 1;
+  const id = `dev_person_${personCount}`;
+  const name =
+    typeof opts.name === "string" && opts.name.trim() ? opts.name.trim().slice(0, 120) : `Person ${personCount}`;
+  const store = ws.open(
+    copy,
+    { role: r, tableIds: r === "scribe" && table ? [table] : [], archived: false },
+    {
+      id,
+      name,
+      role: r,
+      tableIds: r === "scribe" && table ? [table] : [],
+      tableId: r === "facilitator" ? null : table,
+    },
+  );
+  if (typeof opts.view === "string") store.setPresenceView(opts.view);
+  people.set(id, store);
+  return id;
+}
+
+function removePerson(id: string): boolean {
+  if (!isId(id)) return false;
+  const store = people.get(id);
+  if (!store) return false;
+  people.delete(id);
+  store.destroy();
+  return true;
 }

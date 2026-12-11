@@ -8,7 +8,8 @@ import { keepFocus } from "./dom.ts";
 import { wireEvents } from "./events.ts";
 import { rejectedMessage, showCarriedToast, toast } from "./feedback.ts";
 import { buildCsv, buildMarkdown } from "./harvest-export.ts";
-import { logStateFrom, renderInbox } from "./log.ts";
+import { mountHeaderLive } from "./header-live.ts";
+import { chooseLogTable, logStateFrom, renderInbox } from "./log.ts";
 import { loadPrefs, type HarvestOpts, type ViewId } from "./prefs.ts";
 import {
   announceStatus,
@@ -21,7 +22,7 @@ import {
   shellHtml,
 } from "./shell.ts";
 import { spState, spTableId, stackSpotlight, stopTicker } from "./spotlight.ts";
-import { SP_UI_BLANK, canWriteAny, ctx, isMounted, setCtx, type CompanionHost, type Ctx } from "./state.ts";
+import { SP_UI_BLANK, canWriteAny, ctx, isMounted, setCtx, tableById, type CompanionHost, type Ctx } from "./state.ts";
 
 // Every view registers its renderer on import.
 import "./setup.ts";
@@ -53,6 +54,8 @@ export interface CompanionApi {
 export interface CompanionHandle {
   readonly view: ViewId;
   setView(view: ViewId): void;
+  /** Open the Log on one table (a control room tile's link). Unknown tables are ignored. */
+  showLogTable(tableId: string): void;
   readonly api: CompanionApi;
   /** Stop listening, clear the timers, and empty the root. The store is not destroyed. */
   destroy(): void;
@@ -128,6 +131,7 @@ export function mountCompanion(
   );
 
   renderHeader();
+  c.offs.push(mountHeaderLive());
   const bar = document.getElementById("topbar");
   if (bar) document.documentElement.style.setProperty("--bar-h", `${bar.offsetHeight}px`);
   const first = view ?? defaultView(prefs.view);
@@ -144,6 +148,11 @@ export function mountCompanion(
     },
     setView(v: ViewId) {
       if (isMounted() && ctx() === c && c.view !== v) setView(v, { focus: true });
+    },
+    showLogTable(tableId: string) {
+      if (!isMounted() || ctx() !== c || !tableById(tableId)) return;
+      if (c.log.table !== tableId) chooseLogTable(tableId);
+      if (c.view !== "log") setView("log", { focus: true });
     },
     api: {
       workshop: () => JSON.parse(JSON.stringify(store.workshop)) as unknown,
@@ -166,6 +175,8 @@ export function mountCompanion(
       stopTicker();
       c.abort.abort();
       c.offs.splice(0).forEach((off) => off());
+      store.showSpotlight(null);
+      store.setPresenceView(null);
       for (const d of root.querySelectorAll("dialog")) if (d.open) d.close();
       root.innerHTML = "";
       setCtx(null);
