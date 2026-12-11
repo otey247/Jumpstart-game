@@ -86,6 +86,11 @@ export const isRealtimeAuthFailure = (reason: unknown): reason is RealtimeAuthFa
 
 /** Who a connection is, as the server knows it. The server writes it into every awareness state. */
 export interface AwarenessUser {
+  /**
+   * The same for every device of one person in this workshop, and opaque: it says nothing about the person's
+   * session. Presence counts people by it.
+   */
+  id: string;
   name: string;
   role: Role;
   /** A guest's table (a scribe's own, or the one a participant follows), a staff scribe's only table, or null. */
@@ -122,6 +127,7 @@ export const AWARENESS_VIEW_RE = /^[a-z0-9-]{1,32}$/;
 export function sanitizeAwarenessState(state: unknown, user: AwarenessUser): AwarenessState {
   const out: AwarenessState = {
     user: {
+      id: isId(user.id) ? user.id : "",
       name: cleanLine(user.name, LIMITS.name),
       role: user.role,
       tableId: isId(user.tableId) ? user.tableId : null,

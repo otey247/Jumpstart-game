@@ -1,6 +1,7 @@
 // Who may open which realtime document (docs/architecture.md, "Realtime"). The token says who is asking; the
 // database decides what they may do, every time a document is opened.
 
+import { createHash } from "node:crypto";
 import { docAccess, type DocRef, type Grant, type RealtimeAuthFailure, type Role } from "@gt/model";
 import { resolveGrant, type AdminAccessAuditor } from "../access.ts";
 import type { Principal } from "../auth/principal.ts";
@@ -24,6 +25,8 @@ export const isAuthFailure = (value: unknown): value is AuthFailure =>
 /** Who a document connection belongs to and what it may do, decided when it authenticates. */
 export interface Viewer {
   principalId: string;
+  /** The opaque per-person id other devices see in awareness (presenceIdOf). */
+  presenceId: string;
   sessionHandle: string;
   /** Set for staff, so a membership change finds their connections. */
   staffUserId: string | null;
@@ -40,6 +43,14 @@ export interface Viewer {
   workshopId: string;
   ref: DocRef;
   access: "read" | "write";
+}
+
+/**
+ * The id awareness shows for a person: a one-way digest of the principal id, so every device of one staff member
+ * shares it, while a guest's session handle never reaches other devices.
+ */
+export function presenceIdOf(principalId: string): string {
+  return `p_${createHash("sha256").update(principalId).digest("base64url").slice(0, 22)}`;
 }
 
 /** The revocation keys that end a viewer's connection, with what ending it means. */
@@ -165,6 +176,7 @@ export class RealtimeAuth {
       facts.grant.role === "scribe" ? facts.grant.tableIds.filter((id) => facts.tableIds.includes(id)) : [];
     return {
       principalId: principal.id,
+      presenceId: presenceIdOf(principal.id),
       sessionHandle: principal.sessionHandle,
       staffUserId: principal.kind === "staff" ? principal.userId : null,
       role: facts.grant.role,

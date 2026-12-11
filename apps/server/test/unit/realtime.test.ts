@@ -3,7 +3,14 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { FailedAttempts } from "../../src/http/security.ts";
 import { serializeError } from "../../src/logger.ts";
-import { authFailure, isAuthFailure, Revocations, revocationKeys, type Viewer } from "../../src/realtime/auth.ts";
+import {
+  authFailure,
+  isAuthFailure,
+  presenceIdOf,
+  Revocations,
+  revocationKeys,
+  type Viewer,
+} from "../../src/realtime/auth.ts";
 import { isDedupeOrigin } from "../../src/realtime/dedupe.ts";
 import { KeyedLocks, Lock } from "../../src/realtime/lock.ts";
 import { readEnvelope } from "../../src/realtime/protocol.ts";
@@ -140,9 +147,20 @@ describe("locks", () => {
   });
 });
 
+describe("presence ids", () => {
+  it("are the same for one person, differ between people, and do not reveal the session", () => {
+    const guest = "guest:abcdefghijklmnopqrstuvwx";
+    expect(presenceIdOf("staff:u_1")).toBe(presenceIdOf("staff:u_1"));
+    expect(presenceIdOf("staff:u_1")).not.toBe(presenceIdOf("staff:u_2"));
+    expect(presenceIdOf(guest)).toMatch(/^p_[A-Za-z0-9_-]{22}$/);
+    expect(presenceIdOf(guest)).not.toContain("abcdefghijklmnop");
+  });
+});
+
 describe("revocations", () => {
   const viewer = (fields: Partial<Viewer> = {}): Viewer => ({
     principalId: "staff:u_1",
+    presenceId: presenceIdOf("staff:u_1"),
     sessionHandle: "h1",
     staffUserId: "u_1",
     role: "scribe",

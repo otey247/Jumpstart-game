@@ -453,7 +453,12 @@ describe("awareness", () => {
     const clientId = provider.document.clientID;
     await until(() => watcher.provider(meta).awareness?.getStates().get(clientId)?.view === "notes");
     expect(watcher.provider(meta).awareness!.getStates().get(clientId)).toEqual({
-      user: { name: "Pat Participant", role: "participant", tableId: t1 },
+      user: {
+        id: expect.stringMatching(/^p_[A-Za-z0-9_-]{22}$/),
+        name: "Pat Participant",
+        role: "participant",
+        tableId: t1,
+      },
       color: "#12ab34",
       view: "notes",
       editing: null,
@@ -499,7 +504,12 @@ describe("awareness", () => {
     await barrier(attacker, watcher, meta);
 
     const states = watcher.provider(meta).awareness!.getStates();
-    expect(states.get(victimId)?.user).toEqual({ name: "Sam Scribe", role: "scribe", tableId: t0 });
+    expect(states.get(victimId)?.user).toEqual({
+      id: expect.stringMatching(/^p_[A-Za-z0-9_-]{22}$/),
+      name: "Sam Scribe",
+      role: "scribe",
+      tableId: t0,
+    });
     const attackers = [...states.values()].filter((s) => s.user?.name === "Pat Participant");
     expect(attackers).toHaveLength(4);
     expect(states.has(attacker.doc(meta).clientID)).toBe(true);

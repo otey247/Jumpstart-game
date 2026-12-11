@@ -46,10 +46,13 @@ describe("realtime close events", () => {
 });
 
 describe("sanitizeAwarenessState", () => {
-  const user: AwarenessUser = { name: "Dana", role: "scribe", tableId: "t_a" };
+  const user: AwarenessUser = { id: "p_dana", name: "Dana", role: "scribe", tableId: "t_a" };
 
   it("always carries the server's identity, whatever the device claimed", () => {
-    const claimed = { user: { name: "Facilitator", role: "facilitator", tableId: "t_b" }, name: "Mallory" };
+    const claimed = {
+      user: { id: "p_boss", name: "Facilitator", role: "facilitator", tableId: "t_b" },
+      name: "Mallory",
+    };
     expect(sanitizeAwarenessState(claimed, user)).toEqual({ user });
     expect(sanitizeAwarenessState(null, user)).toEqual({ user });
     expect(sanitizeAwarenessState("text", user)).toEqual({ user });
@@ -81,8 +84,18 @@ describe("sanitizeAwarenessState", () => {
   it("reads only the state's own fields and cleans the identity", () => {
     const inherited = Object.create({ color: "#000000", typing: true }) as Record<string, unknown>;
     expect(sanitizeAwarenessState(inherited, user)).toEqual({ user });
-    const odd: AwarenessUser = { name: "  Ana\u0007 \n Lee ", role: "participant", tableId: "not an id" };
-    expect(sanitizeAwarenessState({}, odd).user).toEqual({ name: "Ana Lee", role: "participant", tableId: null });
+    const odd: AwarenessUser = {
+      id: "not an id",
+      name: "  Ana\u0007 \n Lee ",
+      role: "participant",
+      tableId: "not an id",
+    };
+    expect(sanitizeAwarenessState({}, odd).user).toEqual({
+      id: "",
+      name: "Ana Lee",
+      role: "participant",
+      tableId: null,
+    });
   });
 });
 

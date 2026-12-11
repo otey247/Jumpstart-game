@@ -662,7 +662,7 @@ export class RealtimeServer {
     const viewer = context?.viewer;
     if (!connection || !viewer) return;
     const own = document.getClients(connection);
-    const user = { name: viewer.displayName, role: viewer.role, tableId: viewer.tableId };
+    const user = { id: viewer.presenceId, name: viewer.displayName, role: viewer.role, tableId: viewer.tableId };
     let added = 0;
     // The ids the server and the other connections speak for, gathered once, and only while this connection may
     // still take another id: a scan of every connection per listed id would make one message cost the server

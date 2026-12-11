@@ -240,6 +240,12 @@ export interface CompanionStore {
    * decides on the first two alone.
    */
   drivesSpotlight(tableId: string): boolean;
+  /**
+   * A participant picks the table they sit at (null to pick none): it sets principal.tableId, which the
+   * participant view follows and suggestions go to. Rejects with StoreError "forbidden" for any other role and
+   * "missing" for a table that is not in the workshop. A "change" follows.
+   */
+  setMyTable(tableId: string | null): Promise<void>;
 
   // ---------------------------------------------------------------- workshops
   /** The viewer's workshops for the switcher, this one included. */

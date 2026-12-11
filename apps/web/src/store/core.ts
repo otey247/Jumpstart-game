@@ -670,6 +670,19 @@ export abstract class StoreCore implements CompanionStore {
     this.shownSpotlight = tableId;
   }
 
+  /** Checks and applies a participant's table choice locally. RemoteStore tells the server first, then calls this. */
+  async setMyTable(tableId: string | null): Promise<void> {
+    if (this.principal.role !== "participant") {
+      throw new StoreError("forbidden", "Only participants pick their table here.");
+    }
+    if (tableId !== null && !(this.registryTables() ?? []).some((t) => t.id === tableId)) {
+      throw new StoreError("missing", "That table is no longer in the workshop.");
+    }
+    if (this.principal.tableId === tableId) return;
+    this.principal.tableId = tableId;
+    this.scheduleChange();
+  }
+
   /** On its own, a device drives every Spotlight it shows and may write. RemoteStore narrows it to one device. */
   drivesSpotlight(tableId: string): boolean {
     if (this.shownSpotlight !== tableId) return false;
