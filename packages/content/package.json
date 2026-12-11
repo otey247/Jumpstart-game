@@ -1,0 +1,20 @@
+{
+  "name": "@gt/content",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Ground Truth game content (vendored from the Jump Start knowledge base) and build-time card rendering.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./cards": "./src/cards.ts",
+    "./generated/*": "./generated/*"
+  },
+  "scripts": {
+    "build": "node scripts/build-content.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1"
+  }
+}

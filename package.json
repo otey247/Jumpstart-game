@@ -1,0 +1,46 @@
+{
+  "name": "ground-truth-live",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ground Truth, live: the multi-user companion for running the Ground Truth card game in Jump Start workshops.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0 <23",
+    "npm": ">=10"
+  },
+  "workspaces": [
+    "packages/content",
+    "packages/model",
+    "apps/server",
+    "apps/web",
+    "e2e"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run build -w @gt/content && npm run build -w @gt/web && npm run build -w @gt/server",
+    "start": "node apps/server/dist/server.js",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:e2e": "npm run test -w @gt/e2e",
+    "content:sync": "node scripts/sync-content.mjs",
+    "content:check": "node scripts/sync-content.mjs --check && npm run build -w @gt/content -- --check",
+    "check:ui": "node scripts/check-ui-anti-style.mjs --strict apps/web",
+    "db:migrate": "npm run migrate -w @gt/server",
+    "check": "npm run content:check && npm run lint && npm run typecheck && npm run check:ui && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.8",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@gt/model",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Ground Truth domain model: types, normalization, document layout, permissions, and the JSON-to-Yjs reconciler shared by server and web.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@gt/content": "1.0.0",
+    "yjs": "^13.6.33"
+  }
+}

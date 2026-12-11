@@ -1,0 +1,27 @@
+{
+  "upstream": {
+    "repository": "otey247/JSAIIP",
+    "path": "03-facilitate/workshop-games/ground-truth",
+    "commit": "822087063f6bd5bb068740f6fe0b62c58f7e0e2a",
+    "uncommittedChanges": false
+  },
+  "syncedAt": "2026-12-11T06:44:57.607Z",
+  "files": {
+    "ground-truth-cards.json": "fc508e4feb8459d75eb997de3901de976e83b7185be32e56bd6696d379b2f608",
+    "ground-truth-cards.schema.json": "6e61f1fb4e39fcd30b1c061d786b337163fbeb9aab2c0a9cd5d459fa5e577f52",
+    "generator/lib/brand.mjs": "36655b42e935a3e505155e87b23f1c8426cea1058dd1f522e2122e7aef5e39d8",
+    "generator/lib/data.mjs": "218fe672bdc78f9c7f6bb2d6bd9e2d222dc9e660d1fa67c7c77b12f9ce4ad864",
+    "assets/fonts/Ubuntu-300.woff2": "998fb9fd2f2845f623afa3fad936a4c832f7213cbb153450ff2908088ca418b4",
+    "assets/fonts/Ubuntu-400.woff2": "dabae363ac0ae6c3b2a137a32f7132b42520a8af252f87aa6c2198f2a79cf91c",
+    "assets/fonts/Ubuntu-500.woff2": "428ec293d3b79af16abdca704f630c6c951744f572eddbc80e970bc9a94a33d2",
+    "assets/fonts/Ubuntu-700.woff2": "3658a0717e347c1db8d80dd565584b9dc56769fbf87909c50a4a7740206ec5f7",
+    "assets/fonts/Ubuntu-700i.woff2": "c43326719ec42ca99c5f6ee1c6107ebe59f636812c4a0e93a58a2e7051db4930",
+    "assets/fonts/UFL.txt": "2f0015108d68627bd788d313f529c21ff4da2c2c42a5e1f3883acc83480f9002",
+    "assets/brand/sogeti-capgemini-lockup-white.png": "3b161238bef7c50ea610f0bf958ed5d0932944b74c0fde0194fef928cfb09a8f",
+    "assets/brand/sogeti-sail.svg": "13f34e83b249e37131faf88ba22cfbd2803d46ccbd24886ad08203d8232d846d",
+    "generator/render-app.mjs": "bf7d78944212fc5e71fc05466e22d6c4dc6ab1dcd9dc77387c1ea9bc1f2e6970",
+    "generator/templates/companion.html": "8ff05a232243bdc6d61b22d4c5b0eb755ed356781f11ed23385b9ef4a862dde9",
+    "tests/companion.test.mjs": "0af739e7ee434fb5b33b0fa145d8f477136d273a5f3dc3973d72f67c2f7c3eb1",
+    "ground-truth-harvest-guide.md": "4c55de538b578b239b9b9281c6c4aa0e38de11390899637ccfee406ea5ad2a54"
+  }
+}

@@ -1,0 +1,558 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "./ground-truth-cards.schema.json",
+  "title": "Ground Truth card game content",
+  "description": "Schema for ground-truth-cards.json, the content source of truth for the Ground Truth workshop card game. Card copy length budgets are enforced as maxLength so every card fits the printed poker-card layout (63.5 x 88.9 mm). Validate with: python3 -c \"import json,jsonschema; jsonschema.Draft202012Validator(json.load(open('ground-truth-cards.schema.json'))).validate(json.load(open('ground-truth-cards.json')))\"",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["game", "lenses", "actions", "specialCards", "rules", "sessionDecks", "harvest", "mat", "companion", "editorial", "designNotes"],
+  "properties": {
+    "game": { "$ref": "#/$defs/game" },
+    "lenses": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "items": { "$ref": "#/$defs/lens" }
+    },
+    "actions": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": { "$ref": "#/$defs/action" }
+    },
+    "specialCards": { "$ref": "#/$defs/specialCards" },
+    "rules": { "$ref": "#/$defs/rules" },
+    "sessionDecks": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/sessionDeck" }
+    },
+    "harvest": { "$ref": "#/$defs/harvest" },
+    "mat": { "$ref": "#/$defs/mat" },
+    "companion": { "$ref": "#/$defs/companion" },
+    "editorial": { "$ref": "#/$defs/stringList" },
+    "designNotes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["topic", "decision", "why"],
+        "properties": {
+          "topic": { "$ref": "#/$defs/text" },
+          "decision": { "$ref": "#/$defs/text" },
+          "why": { "$ref": "#/$defs/text" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "stringList": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+    "hexColor": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+    "positiveInt": { "type": "integer", "minimum": 1 },
+    "nonNegativeInt": { "type": "integer", "minimum": 0 },
+    "lensId": { "enum": ["workflow", "friction", "data", "people", "value", "opportunity"] },
+    "lensCode": { "enum": ["W", "F", "D", "P", "V", "O"] },
+    "lensGlyph": { "enum": ["path", "notch", "cylinder", "pair", "target", "branch"] },
+    "actionId": { "enum": ["switch-lens", "their-side", "park-it", "ask-why", "build-on-it"] },
+    "actionGlyph": { "enum": ["hexwedge", "halfcircle", "pause", "chevrons", "steps"] },
+    "actionKind": { "enum": ["wild", "reverse", "skip", "draw-two", "extra-turn"] },
+    "sessionId": { "enum": ["current-state", "use-cases", "deep-dive", "full"] },
+    "entryTypeId": { "enum": ["answer", "cause", "their-side", "new-angle", "parked", "find-out", "ground-truth"] },
+    "outcomeId": { "enum": ["answered", "name-it", "find-out"] },
+    "numberTagId": { "enum": ["measured", "guessed"] },
+    "cardCode": { "type": "string", "pattern": "^[WFDPVO]([1-9]|10)$" },
+    "deliverable": {
+      "enum": [
+        "Current-State Workflow or Experience Summary",
+        "Data, Content, and Integration Assumptions",
+        "Follow-On Proposal or Delivery Inputs",
+        "Functional Requirements",
+        "Human-in-the-Loop and Governance Model",
+        "In-Scope and Out-of-Scope Boundaries",
+        "Non-Functional Requirements",
+        "Pain Point and Opportunity Map",
+        "Prioritized Use Case or Pilot Recommendation",
+        "Risks, Dependencies, and Open Questions",
+        "Roadmap and High-Level Timeline",
+        "Target Architecture Recommendation",
+        "Target Workflow, Experience, or Operating Model",
+        "Workshop Summary and Decision Record"
+      ]
+    },
+    "deliverableList": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/deliverable" }
+    },
+    "sizeMm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "height"],
+      "properties": {
+        "width": { "type": "number", "exclusiveMinimum": 0 },
+        "height": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "minutesWhat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["minutes", "what"],
+      "properties": {
+        "minutes": { "$ref": "#/$defs/positiveInt" },
+        "what": { "$ref": "#/$defs/text" }
+      }
+    },
+    "idLabel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "label": { "$ref": "#/$defs/text" }
+      }
+    },
+    "game": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "tagline", "version", "language", "players", "tables", "agendaFit", "cardSize", "colorNote", "accessibility", "printRun"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "tagline": { "$ref": "#/$defs/text" },
+        "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+        "language": { "const": "en-US" },
+        "players": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["min", "max"],
+          "properties": {
+            "min": { "$ref": "#/$defs/positiveInt" },
+            "max": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "tables": { "$ref": "#/$defs/text" },
+        "agendaFit": { "$ref": "#/$defs/text" },
+        "cardSize": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["widthMm", "heightMm"],
+          "properties": {
+            "widthMm": { "const": 63.5 },
+            "heightMm": { "const": 88.9 }
+          }
+        },
+        "colorNote": { "$ref": "#/$defs/text" },
+        "accessibility": { "$ref": "#/$defs/stringList" },
+        "printRun": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["perTable", "pokerCards", "jumboCards", "jumboSizeMm"],
+          "properties": {
+            "perTable": { "$ref": "#/$defs/text" },
+            "pokerCards": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["numbered", "actions", "lensKey", "total", "sheetsOf9"],
+              "properties": {
+                "numbered": { "const": 60 },
+                "actions": { "$ref": "#/$defs/nonNegativeInt" },
+                "lensKey": { "$ref": "#/$defs/nonNegativeInt" },
+                "total": { "$ref": "#/$defs/positiveInt" },
+                "sheetsOf9": { "$ref": "#/$defs/positiveInt" }
+              }
+            },
+            "jumboCards": { "$ref": "#/$defs/stringList" },
+            "jumboSizeMm": { "$ref": "#/$defs/sizeMm" }
+          }
+        }
+      }
+    },
+    "numberedCard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["n", "title", "prompt", "mustName"],
+      "properties": {
+        "n": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "prompt": { "type": "string", "minLength": 1, "maxLength": 110 },
+        "mustName": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": { "type": "string", "minLength": 1, "maxLength": 22 }
+        },
+        "feeds": { "$ref": "#/$defs/deliverableList" }
+      }
+    },
+    "lens": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "code", "name", "question", "color", "ink", "glyph", "landsOn", "deliverables", "cards"],
+      "properties": {
+        "id": { "$ref": "#/$defs/lensId" },
+        "code": { "$ref": "#/$defs/lensCode" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 18 },
+        "question": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "color": { "$ref": "#/$defs/hexColor" },
+        "ink": { "enum": ["#FFFFFF", "#121A38"] },
+        "glyph": { "$ref": "#/$defs/lensGlyph" },
+        "landsOn": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "deliverables": { "$ref": "#/$defs/deliverableList" },
+        "cards": {
+          "type": "array",
+          "minItems": 10,
+          "maxItems": 10,
+          "items": { "$ref": "#/$defs/numberedCard" }
+        }
+      }
+    },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "kind", "effect", "move", "count", "glyph", "logsAs"],
+      "properties": {
+        "id": { "$ref": "#/$defs/actionId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 18 },
+        "kind": { "$ref": "#/$defs/actionKind" },
+        "effect": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "move": { "type": "string", "minLength": 1, "maxLength": 110 },
+        "count": { "$ref": "#/$defs/positiveInt" },
+        "glyph": { "$ref": "#/$defs/actionGlyph" },
+        "logsAs": { "$ref": "#/$defs/entryTypeId" }
+      }
+    },
+    "writeOnLine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 60, "pattern": "___" },
+        "hint": { "type": "string", "minLength": 1, "maxLength": 60 }
+      }
+    },
+    "specialCards": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["challenge", "rules", "lensKey", "back"],
+      "properties": {
+        "challenge": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["title", "printSizeMm", "lines", "guidance", "back", "hostGuidance"],
+          "properties": {
+            "title": { "type": "string", "minLength": 1, "maxLength": 24 },
+            "printSizeMm": { "$ref": "#/$defs/sizeMm" },
+            "lines": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/writeOnLine" } },
+            "guidance": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "back": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["title", "lines", "guidance"],
+              "properties": {
+                "title": { "type": "string", "minLength": 1, "maxLength": 24 },
+                "lines": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/writeOnLine" } },
+                "guidance": { "type": "string", "minLength": 1, "maxLength": 100 }
+              }
+            },
+            "hostGuidance": { "$ref": "#/$defs/stringList" }
+          }
+        },
+        "rules": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["title", "printSizeMm", "backSide", "note"],
+          "properties": {
+            "title": { "type": "string", "minLength": 1, "maxLength": 24 },
+            "printSizeMm": { "$ref": "#/$defs/sizeMm" },
+            "backSide": { "const": "lensKey" },
+            "note": { "$ref": "#/$defs/text" }
+          }
+        },
+        "lensKey": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["title", "intro", "footer", "pokerCopies"],
+          "properties": {
+            "title": { "type": "string", "minLength": 1, "maxLength": 40 },
+            "intro": { "type": "string", "minLength": 1, "maxLength": 160 },
+            "footer": { "type": "string", "minLength": 1, "maxLength": 60 },
+            "pokerCopies": { "$ref": "#/$defs/nonNegativeInt" }
+          }
+        },
+        "back": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["wordmark", "line"],
+          "properties": {
+            "wordmark": { "type": "string", "minLength": 1, "maxLength": 24 },
+            "line": { "type": "string", "minLength": 1, "maxLength": 60 }
+          }
+        }
+      }
+    },
+    "rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["setup", "card", "specific", "full", "edgeCases", "variants", "hostSignals"],
+      "properties": {
+        "setup": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "card": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 7,
+          "items": { "type": "string", "minLength": 1, "maxLength": 120 }
+        },
+        "specific": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["test", "kinds", "notes"],
+          "properties": {
+            "test": { "$ref": "#/$defs/text" },
+            "kinds": { "$ref": "#/$defs/stringList" },
+            "notes": { "$ref": "#/$defs/stringList" }
+          }
+        },
+        "full": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["heading", "text"],
+            "properties": {
+              "heading": { "$ref": "#/$defs/text" },
+              "text": { "$ref": "#/$defs/text" }
+            }
+          }
+        },
+        "edgeCases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["situation", "ruling"],
+            "properties": {
+              "situation": { "$ref": "#/$defs/text" },
+              "ruling": { "$ref": "#/$defs/text" }
+            }
+          }
+        },
+        "variants": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "kind", "when", "changes"],
+            "properties": {
+              "id": { "enum": ["common-ground", "spotlight", "lightning"] },
+              "name": { "$ref": "#/$defs/text" },
+              "kind": { "enum": ["cooperative", "remote", "short"] },
+              "when": { "$ref": "#/$defs/text" },
+              "changes": { "$ref": "#/$defs/stringList" },
+              "settings": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "readSeconds": { "$ref": "#/$defs/positiveInt" },
+                  "answerSeconds": { "$ref": "#/$defs/positiveInt" }
+                }
+              }
+            }
+          }
+        },
+        "hostSignals": { "$ref": "#/$defs/stringList" }
+      }
+    },
+    "sessionDeck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "when", "lenses", "includeActions", "actionCounts", "handSize", "teachMinutes", "roundMinutes", "callTimeAtMinute", "harvestMinutes", "bar", "challengeNote", "followWith", "anchors", "runOfShow"],
+      "properties": {
+        "id": { "$ref": "#/$defs/sessionId" },
+        "name": { "$ref": "#/$defs/text" },
+        "when": { "$ref": "#/$defs/text" },
+        "lenses": { "type": "array", "minItems": 1, "maxItems": 6, "uniqueItems": true, "items": { "$ref": "#/$defs/lensId" } },
+        "includeActions": { "type": "boolean" },
+        "actionCounts": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/actionId" },
+          "additionalProperties": { "$ref": "#/$defs/nonNegativeInt" }
+        },
+        "handSize": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["minPlayers", "maxPlayers", "cards"],
+            "properties": {
+              "minPlayers": { "$ref": "#/$defs/positiveInt" },
+              "maxPlayers": { "$ref": "#/$defs/positiveInt" },
+              "cards": { "$ref": "#/$defs/positiveInt" }
+            }
+          }
+        },
+        "teachMinutes": { "$ref": "#/$defs/nonNegativeInt" },
+        "roundMinutes": { "$ref": "#/$defs/positiveInt" },
+        "callTimeAtMinute": { "$ref": "#/$defs/positiveInt" },
+        "harvestMinutes": { "$ref": "#/$defs/nonNegativeInt" },
+        "games": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "lenses", "minutes", "callTimeAtMinute"],
+            "properties": {
+              "name": { "$ref": "#/$defs/text" },
+              "lenses": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/lensId" } },
+              "minutes": { "$ref": "#/$defs/positiveInt" },
+              "callTimeAtMinute": { "$ref": "#/$defs/positiveInt" }
+            }
+          }
+        },
+        "bar": { "$ref": "#/$defs/text" },
+        "challengeNote": { "$ref": "#/$defs/text" },
+        "followWith": { "$ref": "#/$defs/text" },
+        "anchors": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/cardCode" } },
+        "runOfShow": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/minutesWhat" } },
+        "timingNote": { "$ref": "#/$defs/text" }
+      }
+    },
+    "harvestBucket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "what", "becomes", "deliverables"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "glyph": { "enum": ["dashsquare", "pause", "flag"] },
+        "stickyColor": { "$ref": "#/$defs/text" },
+        "what": { "$ref": "#/$defs/text" },
+        "becomes": { "$ref": "#/$defs/text" },
+        "deliverables": { "$ref": "#/$defs/deliverableList" }
+      }
+    },
+    "harvest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["findOut", "groundTruths", "parkingLot", "answers", "mapping", "tableRitual", "day1Summary"],
+      "properties": {
+        "findOut": { "$ref": "#/$defs/harvestBucket", "required": ["glyph"] },
+        "groundTruths": { "$ref": "#/$defs/harvestBucket" },
+        "parkingLot": { "$ref": "#/$defs/harvestBucket", "required": ["glyph"] },
+        "answers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["stickyColor", "what"],
+          "properties": {
+            "stickyColor": { "$ref": "#/$defs/text" },
+            "what": { "$ref": "#/$defs/text" }
+          }
+        },
+        "mapping": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["lens", "deliverables", "howToUse"],
+            "properties": {
+              "lens": {
+                "anyOf": [
+                  { "$ref": "#/$defs/lensId" },
+                  { "enum": ["findOut", "groundTruths", "parkingLot", "theirSide", "newAngle"] }
+                ]
+              },
+              "deliverables": { "$ref": "#/$defs/deliverableList" },
+              "howToUse": { "$ref": "#/$defs/text" }
+            }
+          }
+        },
+        "tableRitual": { "$ref": "#/$defs/stringList" },
+        "day1Summary": { "type": "array", "items": { "$ref": "#/$defs/minutesWhat" } }
+      }
+    },
+    "zone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "question"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "question": { "type": "string", "minLength": 1, "maxLength": 60 }
+      }
+    },
+    "mat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "challengeLabel", "slots", "feedsLabel", "zones", "wallHeader"],
+      "properties": {
+        "title": { "$ref": "#/$defs/text" },
+        "challengeLabel": { "$ref": "#/$defs/text" },
+        "slots": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["challenge", "draw", "play"],
+          "properties": {
+            "challenge": { "$ref": "#/$defs/text" },
+            "draw": { "$ref": "#/$defs/text" },
+            "play": { "$ref": "#/$defs/text" }
+          }
+        },
+        "feedsLabel": { "$ref": "#/$defs/text" },
+        "zones": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["findOut", "groundTruths", "parkingLot"],
+          "properties": {
+            "findOut": { "$ref": "#/$defs/zone" },
+            "groundTruths": { "$ref": "#/$defs/zone" },
+            "parkingLot": { "$ref": "#/$defs/zone" }
+          }
+        },
+        "wallHeader": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["goodAnswersLabel", "feedsLabel"],
+          "properties": {
+            "goodAnswersLabel": { "$ref": "#/$defs/text" },
+            "feedsLabel": { "$ref": "#/$defs/text" }
+          }
+        }
+      }
+    },
+    "companion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["labels", "outcomes", "entryTypes", "spotlight", "numberTags"],
+      "properties": {
+        "labels": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/text" }
+        },
+        "outcomes": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/idLabel", "properties": { "id": { "$ref": "#/$defs/outcomeId" } } }
+        },
+        "entryTypes": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/idLabel", "properties": { "id": { "$ref": "#/$defs/entryTypeId" } } }
+        },
+        "spotlight": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["readSeconds", "answerSeconds"],
+          "properties": {
+            "readSeconds": { "$ref": "#/$defs/positiveInt" },
+            "answerSeconds": { "$ref": "#/$defs/positiveInt" }
+          }
+        },
+        "numberTags": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/idLabel", "properties": { "id": { "$ref": "#/$defs/numberTagId" } } }
+        }
+      }
+    }
+  }
+}

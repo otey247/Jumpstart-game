@@ -1,0 +1,3018 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="generator" content="Ground Truth companion @@GT_VERSION@@">
+<title>Ground Truth companion</title>
+<!--
+  Ground Truth companion: SOURCE TEMPLATE.
+  generator/render-app.mjs fills the @@GT_*@@ placeholders (fonts, shared card CSS, game content,
+  pre-rendered cards, glyphs, client preset) and writes app/ground-truth-companion.html.
+  Edit this file, never the generated app.
+-->
+<style>/*@@GT_FONT_CSS@@*/</style>
+<style>/*@@GT_CARD_CSS@@*/</style>
+<style>
+:root{
+  --ink:#121A38;--ink-2:#26304F;--muted:#4A5270;--faint:#626A85;--on-dark-muted:#BEC2CF;
+  --canvas:#F5F5F7;--surface:#FFFFFF;--fill:#ECECEF;--fill-2:#DDDDE2;--line:#DDDDE2;--line-2:#C5C5CD;
+  --blue:#0058AB;--blue-h:#004B92;--blue-a:#003E78;--light:#1DB8F2;--red:#F53B53;--red-h:#E02C45;--red-a:#C92038;
+  --r-sm:8px;--r:10px;--r-lg:14px;
+  --shadow-sm:0 1px 3px rgba(18,26,56,.08),0 1px 2px rgba(18,26,56,.06);
+  --shadow-md:0 4px 12px rgba(18,26,56,.10);
+  --shadow-lg:0 12px 32px rgba(18,26,56,.14);
+  --shadow-xl:0 24px 56px rgba(18,26,56,.18);
+  --font:Ubuntu,"Segoe UI",Arial,sans-serif;
+  --bar-h:60px;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;font:400 15px/1.45 var(--font);color:var(--ink);background:var(--canvas);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+h1,h2,h3,h4,p,ol,ul,figure,fieldset{margin:0}
+ol,ul{padding:0;list-style:none}
+fieldset{border:0;padding:0;min-width:0}
+legend{padding:0}
+button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
+button{cursor:pointer}
+[hidden]{display:none !important}
+.sr-only{position:absolute !important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+:focus{outline:none}
+:focus-visible{outline:3px solid var(--light);outline-offset:2px}
+/* view headings take focus on a view switch so screen readers land there; they are not controls */
+h1[tabindex="-1"]:focus-visible,main:focus-visible{outline:none}
+.ic{display:block;flex:none}
+.muted{color:var(--muted)}
+.tnum{font-variant-numeric:tabular-nums}
+kbd{display:inline-block;font:500 12px/1.3 var(--font);padding:1px 6px;border:1px solid var(--line-2);border-radius:4px;background:var(--surface);color:var(--muted);white-space:nowrap}
+.skip{position:absolute;left:12px;top:-80px;z-index:100;background:var(--ink);color:#fff;padding:12px 16px;border-radius:var(--r-sm);font-weight:500;text-decoration:none}
+.skip:focus{top:12px}
+
+/* ---------- top bar ---------- */
+.topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:20px;min-height:60px;padding:0 20px;background:var(--ink);color:#fff}
+.wordmark{font-weight:700;font-size:21px;line-height:1;letter-spacing:-.015em;white-space:nowrap}
+.wordmark .stop{color:var(--red)}
+.ws-switch{position:relative;min-width:0}
+.ws-btn{display:flex;align-items:center;gap:10px;min-height:44px;max-width:320px;padding:4px 10px;border:0;border-radius:var(--r-sm);background:var(--ink);color:#fff;text-align:left}
+.ws-btn:hover{background:var(--ink-2)}
+.ws-btn-text{display:flex;flex-direction:column;min-width:0}
+.ws-name{font-weight:700;font-size:15px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ws-sub{font-size:12.5px;line-height:1.25;color:var(--on-dark-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tabs{display:flex;align-self:stretch;gap:2px;margin-left:auto}
+.tab{display:flex;align-items:center;min-height:44px;padding:0 15px;border:0;background:var(--ink);color:var(--on-dark-muted);font-weight:500;font-size:15px;white-space:nowrap}
+.tab:hover{color:#fff}
+.tab[aria-current="page"]{color:#fff;font-weight:700;box-shadow:inset 0 -2px 0 var(--light)}
+.bar-end{display:flex;align-items:center;gap:6px}
+.save-status{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--on-dark-muted);white-space:nowrap}
+.save-status.is-off{color:#fff;font-weight:700}
+.bar-icon{display:flex;align-items:center;justify-content:center;width:44px;height:44px;border:0;border-radius:var(--r-sm);background:var(--ink);color:#fff}
+.bar-icon:hover{background:var(--ink-2)}
+
+.menu{position:absolute;left:0;top:calc(100% + 8px);z-index:40;width:340px;max-height:70vh;overflow:auto;padding:8px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-lg)}
+.menu-label{padding:8px 10px 6px;font:500 12px/1 var(--font);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.menu-item{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:8px 10px;border:0;border-radius:var(--r-sm);background:var(--surface);text-align:left}
+.menu-item:hover,.menu-item:focus-visible{background:var(--canvas)}
+.menu-item[aria-checked="true"] .mi-title{font-weight:700}
+.mi-text{display:flex;flex-direction:column;min-width:0;flex:1}
+.mi-title{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mi-sub{font-size:13px;color:var(--muted)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:6px 0}
+
+/* ---------- layout ---------- */
+.view{padding:24px 28px 56px;max-width:1720px;margin:0 auto}
+.vhead{display:flex;align-items:flex-end;justify-content:space-between;gap:20px 28px;flex-wrap:wrap;margin-bottom:22px}
+.vhead h1{font-size:30px;line-height:1.12;font-weight:700;letter-spacing:-.018em}
+.vhead .lead{margin-top:6px;font-weight:300;font-size:18px;line-height:1.35;color:var(--muted);max-width:760px}
+.vhead-actions{display:flex;flex-wrap:wrap;gap:10px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:22px}
+.panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:16px}
+.panel h2,.h2{font-size:18px;line-height:1.25;font-weight:700;letter-spacing:-.005em}
+.panel .sub{margin-top:4px;color:var(--muted);font-size:14px}
+.eyebrow{font:500 12px/1.2 var(--font);letter-spacing:.11em;text-transform:uppercase;color:var(--muted)}
+.stack{display:flex;flex-direction:column;gap:16px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.empty{padding:18px 4px;color:var(--muted)}
+.empty b{color:var(--ink)}
+
+/* ---------- controls ---------- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border:0;border-radius:var(--r-sm);font-weight:500;font-size:15px;line-height:1.1;white-space:nowrap;text-decoration:none;transition:background-color .15s ease}
+.btn-primary{background:var(--blue);color:#fff}
+.btn-primary:hover{background:var(--blue-h)}
+.btn-primary:active{background:var(--blue-a)}
+.btn-secondary{background:var(--fill);color:var(--ink)}
+.btn-secondary:hover{background:var(--fill-2)}
+.btn-secondary:active{background:var(--line-2)}
+.btn-ghost{background:var(--surface);color:var(--ink)}
+.btn-ghost:hover{background:var(--canvas)}
+.btn-dark{background:var(--ink);color:#fff}
+.btn-dark:hover{background:var(--ink-2)}
+.btn-accent{background:var(--red);color:#fff;font-weight:700;font-size:21px;min-height:64px;padding:0 30px;border-radius:var(--r)}
+.btn-accent:hover{background:var(--red-h)}
+.btn-accent:active{background:var(--red-a)}
+.btn[disabled],.btn[aria-disabled="true"]{opacity:.45;cursor:not-allowed}
+.btn-primary kbd{background:var(--blue-h);color:#fff;border-color:var(--blue-h)}
+.btn-accent kbd{background:var(--red-a);color:#fff;border-color:var(--red-a);font-size:13px}
+.btn-wide{width:100%}
+.icon-btn{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;flex:none;padding:0;border:0;border-radius:var(--r-sm);background:var(--surface);color:var(--ink)}
+.icon-btn:hover{background:var(--canvas)}
+.icon-btn[disabled]{opacity:.4;cursor:not-allowed}
+.icon-btn[aria-pressed="true"]{color:var(--ink)}
+
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.label{font-weight:500;font-size:13.5px;line-height:1.3;color:var(--ink)}
+.label .lbl-note{font-weight:400;color:var(--muted)}
+.hint{font-size:13px;line-height:1.35;color:var(--muted)}
+.input{width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--surface);color:var(--ink);font-size:15px;line-height:1.4}
+.input:hover{border-color:#9A9AA6}
+.input:focus{outline:3px solid var(--light);outline-offset:1px;border-color:var(--ink)}
+textarea.input{resize:vertical;min-height:96px}
+select.input{appearance:none;padding-right:38px;background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23121A38' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") right 10px center/18px no-repeat}
+::placeholder{color:var(--faint);opacity:1}
+.grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.check{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;font-weight:500}
+.check input{width:20px;height:20px;margin:0;accent-color:var(--ink)}
+.error{font-weight:500;font-size:14px;color:var(--ink)}
+.error:not(:empty)::before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:var(--red);vertical-align:1px}
+
+/* segmented radio group: solid selection, neutral surfaces */
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg [role="radio"],.seg [aria-pressed]{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid var(--line-2);border-radius:var(--r-sm);background:var(--surface);color:var(--ink);font-weight:500;font-size:14.5px;white-space:nowrap}
+.seg [role="radio"]:hover,.seg [aria-pressed]:hover{background:var(--canvas)}
+.seg [aria-checked="true"],.seg [aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+.seg [aria-checked="true"]:hover,.seg [aria-pressed="true"]:hover{background:var(--ink-2);border-color:var(--ink-2)}
+.seg kbd{background:var(--surface)}
+.seg [aria-checked="true"] kbd{background:var(--ink-2);border-color:var(--ink-2);color:#fff}
+.seg--fill{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+.seg--fill [role="radio"]{justify-content:center}
+
+/* glyph tiles: solid lens color, glyph in the lens ink */
+.tile{display:inline-flex;align-items:center;justify-content:center;flex:none;border-radius:6px}
+.tile .gt-glyph{width:60%;height:60%}
+.tile--dark{background:var(--ink);color:#fff}
+
+/* shared card renderer at screen size */
+.cardzoom{flex:none;line-height:0}
+.cardzoom .gt-card{line-height:normal;box-shadow:var(--shadow-md)}
+.cardzoom--flat .gt-card{box-shadow:none;border:1px solid var(--line)}
+
+/* ---------- Setup ---------- */
+.setup-grid{display:grid;grid-template-columns:270px minmax(0,1fr);gap:24px;align-items:start}
+.setup-main{display:flex;flex-direction:column;gap:20px;min-width:0}
+.ws-list{position:sticky;top:calc(var(--bar-h) + 20px);display:flex;flex-direction:column;gap:14px;padding:18px}
+.ws-items{display:flex;flex-direction:column;gap:4px}
+.ws-item{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;min-height:56px;padding:9px 12px;border:0;border-radius:var(--r);background:var(--surface);text-align:left}
+.ws-item:hover{background:var(--canvas)}
+.ws-item[aria-current="true"]{background:var(--ink);color:#fff}
+.ws-item[aria-current="true"] .s{color:#C9CDDA}
+.ws-item .t{font-weight:700;line-height:1.25;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ws-item .s{font-size:13px;color:var(--muted)}
+.ws-list .btn{width:100%}
+.decks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.deck{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:16px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);text-align:left;min-height:44px}
+.deck:hover{background:var(--canvas)}
+.deck[aria-checked="true"]{box-shadow:inset 0 0 0 2px var(--ink);border-color:var(--ink)}
+.deck-name{display:flex;align-items:center;justify-content:space-between;width:100%;gap:10px;font-weight:700;font-size:17px}
+.deck-radio{width:20px;height:20px;border-radius:50%;border:2px solid var(--line-2);flex:none;display:flex;align-items:center;justify-content:center}
+.deck[aria-checked="true"] .deck-radio{border-color:var(--blue)}
+.deck[aria-checked="true"] .deck-radio::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--blue)}
+.deck-when{font-size:13.5px;color:var(--muted);line-height:1.35}
+.deck-lenses{display:flex;flex-wrap:wrap;gap:6px 12px}
+.deck-lens{display:flex;align-items:center;gap:6px;font-size:13.5px;font-weight:500}
+.deck-meta{font-size:13px;color:var(--muted)}
+.chal{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:28px;align-items:start}
+.chal-lines{display:flex;flex-direction:column;gap:14px}
+.cl{display:flex;flex-direction:column;gap:4px}
+.cl-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-weight:500;font-size:15.5px}
+.cl-row .input{flex:1 1 180px;width:auto}
+.cl-row .t{white-space:nowrap}
+.chal-preview{display:flex;flex-direction:column;gap:10px;position:sticky;top:calc(var(--bar-h) + 20px)}
+.preview-frame{line-height:0}
+.preview-note{font-size:13px;color:var(--muted)}
+.preview-note.is-over{color:var(--ink);font-weight:500}
+.tables{display:flex;flex-direction:column;gap:10px}
+.trow{display:grid;grid-template-columns:200px minmax(0,1fr) 44px;gap:12px;align-items:end}
+.guidance{font-weight:300;font-size:16px;line-height:1.4;color:var(--muted);margin-bottom:18px}
+
+/* ---------- Log ---------- */
+.log-grid{display:grid;grid-template-columns:340px minmax(0,1fr) 340px;gap:20px;align-items:start}
+.picker{display:flex;flex-direction:column;gap:18px;padding:18px}
+.picker-cols{display:flex;flex-direction:column;gap:18px}
+.pick-block{display:flex;flex-direction:column;gap:8px}
+.lens-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.lens-btn{display:flex;align-items:center;gap:12px;min-height:48px;padding:5px 14px 5px 5px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);text-align:left;font-weight:500;line-height:1.2}
+.lens-btn:hover{background:var(--canvas)}
+.lens-btn[aria-checked="true"]{box-shadow:inset 0 0 0 2px var(--ink);border-color:var(--ink);font-weight:700}
+.lens-btn .code{margin-left:auto;font-size:13px;color:var(--muted);font-weight:500}
+.num-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.num-btn{position:relative;min-height:48px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface);font-weight:700;font-size:18px;font-variant-numeric:tabular-nums}
+.num-btn:hover{background:var(--canvas)}
+.num-btn[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+.num-btn[disabled]{opacity:.4;cursor:not-allowed}
+.num-btn .cnt{position:absolute;top:3px;right:5px;font-weight:500;font-size:11px;line-height:1;color:var(--muted)}
+.num-btn[aria-pressed="true"] .cnt{color:#fff}
+.act-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.act-btn{display:flex;align-items:center;gap:9px;min-height:48px;padding:6px 8px 6px 6px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);text-align:left;font-weight:500;font-size:14.5px;line-height:1.15}
+.act-btn:hover{background:var(--canvas)}
+.act-btn[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--ink);border-color:var(--ink);font-weight:700}
+.combo{position:relative}
+.combo-list{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:25;max-height:340px;overflow:auto;padding:6px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow-lg)}
+.opt{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 8px;border-radius:var(--r-sm);cursor:pointer}
+.opt[aria-selected="true"]{background:var(--fill)}
+.opt .oc{font-weight:700;min-width:32px}
+.opt .ot{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.opt .on{font-size:12.5px;color:var(--muted)}
+.compose-panel{padding:0}
+.compose{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-areas:"card fields" "foot foot";gap:20px 24px;align-items:start;padding:20px}
+.compose-card{grid-area:card}
+.compose-form{grid-area:fields}
+.compose-foot{grid-area:foot;display:flex;flex-direction:column;gap:14px;padding-top:18px;border-top:1px solid var(--line)}
+.foot-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px 22px}
+.foot-row .check{min-height:44px}
+.foot-row .save-row{margin-left:auto;display:flex;align-items:center;gap:14px;flex-wrap:wrap;justify-content:flex-end}
+.foot-row .save-row .error:empty{display:none}
+.compose-card{display:flex;flex-direction:column;align-items:center;gap:12px;width:242px}
+.compose-cap{font-size:13px;color:var(--muted);text-align:center;line-height:1.35}
+.compose-cap b{color:var(--ink)}
+.compose-form{display:flex;flex-direction:column;gap:16px;min-width:0}
+.compose-title{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.compose-title .code{font-weight:700;font-size:22px;letter-spacing:-.01em}
+.compose-title .ttl{font-weight:700;font-size:18px}
+.compose-title .ln{font-size:14px;color:var(--muted)}
+.save-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.recent{padding:18px;display:flex;flex-direction:column;gap:12px}
+.recent-list{display:flex;flex-direction:column;max-height:calc(100vh - var(--bar-h) - 160px);overflow:auto;margin:0 -6px;padding:0 6px}
+.ri{display:flex;align-items:flex-start;gap:4px;border-top:1px solid var(--line)}
+.ri:first-child{border-top:0}
+.ri-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;padding:10px 6px;border:0;border-radius:var(--r-sm);background:var(--surface);text-align:left}
+.ri-main:hover{background:var(--canvas)}
+.ri-top{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.ri-top b{color:var(--ink);font-size:14px}
+.ri-top .tm{margin-left:auto}
+.ri-text{font-size:14.5px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ri-meta{font-size:12.5px;color:var(--muted)}
+.ri .icon-btn{margin-top:4px}
+
+/* ---------- Spotlight ---------- */
+.sp-grid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:28px;align-items:start}
+.sp-stage{display:flex;flex-direction:column;align-items:center;gap:14px;position:sticky;top:calc(var(--bar-h) + 20px)}
+.sp-deckline{font-size:14px;color:var(--muted)}
+.sp-deckline b{color:var(--ink)}
+.sp-side{display:flex;flex-direction:column;gap:18px;min-width:0}
+.sp-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+.sp-turn{display:flex;flex-direction:column;gap:6px}
+.sp-player{font-weight:700;font-size:44px;line-height:1.05;letter-spacing:-.02em;overflow-wrap:anywhere}
+.sp-next{font-size:17px;color:var(--muted)}
+.sp-next b{color:var(--ink)}
+.sp-order{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.sp-order li{padding:6px 10px;border-radius:var(--r-sm);font-size:14px;font-weight:500;color:var(--muted)}
+.sp-order li.is-now{background:var(--ink);color:#fff;font-weight:700}
+.sp-clock-wrap{display:flex;flex-direction:column;gap:8px}
+.sp-phase{font-weight:700;font-size:15px;letter-spacing:.08em;text-transform:uppercase}
+.sp-clock{font-weight:700;font-size:84px;line-height:.95;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.sp-clock.is-time{color:var(--ink)}
+.sp-clock-wrap.is-action .sp-clock,.sp-clock-wrap.is-action .sp-bar,.sp-clock-wrap.is-action .sp-ctrl{display:none}
+.sp-noclock{display:none;font-size:17px;line-height:1.4;color:var(--muted);max-width:34ch}
+.sp-clock-wrap.is-action .sp-noclock{display:block}
+.sp-adj{display:inline-flex;gap:6px}
+.sp-adj .btn{min-width:52px;padding:0 10px;font-variant-numeric:tabular-nums}
+.sp-bar{height:8px;border-radius:4px;background:var(--fill);overflow:hidden}
+.sp-bar span{display:block;height:100%;width:100%;background:var(--ink);border-radius:4px;transition:width .2s linear}
+.sp-ctrl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sp-draw-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.sp-effect{display:flex;gap:14px;align-items:flex-start}
+.sp-effect h3{font-size:20px;line-height:1.2}
+.sp-effect p{font-size:16px;line-height:1.4}
+.sp-outcomes{display:flex;flex-wrap:wrap;gap:10px}
+.sp-meta{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px 22px}
+.sp-meta>.field:first-child{flex:1 1 240px}
+.tally{display:flex;flex-direction:column;gap:10px}
+.tally li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center}
+.tally .n{font-weight:700;font-size:22px;font-variant-numeric:tabular-nums}
+.tally .of{font-size:14px;color:var(--muted);font-weight:400}
+.tally .met{display:inline-flex;vertical-align:-2px;margin-right:8px}
+.tally .met svg{width:18px;height:18px}
+.tally .nm{font-weight:500}
+.tally-done{font-weight:700}
+.chal-text{display:flex;flex-direction:column;gap:6px;font-size:15.5px;line-height:1.4}
+.chal-text b{font-weight:700}
+.chal-text .blank{color:var(--muted)}
+
+/* ---------- Board ---------- */
+.view--board{max-width:none;display:flex;flex-direction:column;height:calc(100dvh - var(--bar-h));padding-bottom:20px}
+.filters{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end}
+.filters .field{min-width:150px}
+.checks-wrap{margin-bottom:18px;padding:0 20px}
+.checks-sum{display:flex;align-items:center;gap:14px;min-height:48px;cursor:pointer;list-style:none}
+.checks-sum::-webkit-details-marker{display:none}
+.checks-sum::before{content:"";width:8px;height:8px;border-right:2px solid var(--ink);border-bottom:2px solid var(--ink);transform:rotate(-45deg);margin:0 2px 0 2px;flex:none}
+.checks-wrap[open] .checks-sum::before{transform:rotate(45deg);margin-top:-4px}
+.checks-sum .h{font-weight:700;font-size:15px}
+.checks-sum .muted{font-size:14px}
+.checks{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px 28px;padding:2px 0 16px}
+.checks h2{font-size:15px;margin-bottom:8px}
+.anchors{display:flex;flex-wrap:wrap;gap:6px 18px}
+.anchor{display:flex;align-items:center;gap:8px;font-size:14px;min-height:32px}
+.anchor .mk{width:22px;height:22px;border-radius:5px;display:flex;align-items:center;justify-content:center;border:2px solid var(--line-2);flex:none}
+.anchor.is-done .mk{background:var(--ink);border-color:var(--ink);color:#fff}
+.anchor.is-done .mk .ic{width:16px;height:16px}
+.anchor .c{font-weight:700}
+.anchor .ct{color:var(--muted);font-size:13px}
+.signals{display:flex;flex-direction:column;gap:8px;font-size:14px;line-height:1.4}
+.signals b{font-weight:700}
+.board{position:relative;flex:1;min-height:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(208px,1fr);gap:14px;overflow-x:auto;padding-bottom:6px}
+.col{display:flex;flex-direction:column;min-height:0;min-width:0}
+.col-head{display:flex;flex-direction:column;gap:4px;padding:0 2px 12px}
+.col-title{display:flex;align-items:center;gap:10px;min-height:36px}
+.col-title h2{flex:1;min-width:0;font-size:16px;line-height:1.2}
+.col-n{font-weight:700;font-size:28px;line-height:1;font-variant-numeric:tabular-nums}
+.col-q{font-size:13px;line-height:1.3;color:var(--muted);margin-top:2px}
+.col-sub{font-size:12.5px;line-height:1.3;color:var(--muted);font-weight:500}
+.col-notes{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:2px}
+.note{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:10px 8px 10px 12px}
+.note.is-dim{background:var(--canvas)}
+.note-top{display:flex;align-items:center;gap:6px;min-height:32px}
+.note-id{flex:1;min-width:0;display:flex;align-items:baseline;gap:8px;white-space:nowrap;overflow:hidden}
+.note-id .note-type{overflow:hidden;text-overflow:ellipsis}
+.note-code{font-weight:700;font-size:14px}
+.note-type{font-size:13px;color:var(--muted);font-weight:500}
+.note-conf{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;font-weight:500}
+.note-conf .ic{width:15px;height:15px}
+.note-actions{margin-left:auto;display:flex;gap:0;flex:none}
+.note-actions .icon-btn{width:44px;height:44px;margin:-6px 0}
+.note-text{font-size:15px;line-height:1.4;margin:2px 0 0;padding-right:6px;overflow-wrap:anywhere}
+.note-meta{font-size:13px;line-height:1.35;color:var(--muted);margin-top:6px;padding-right:6px}
+.note-kids{display:flex;flex-direction:column;gap:8px;margin:10px 0 0}
+.note-kids .note{padding-left:10px}
+.note-kids .note-kid-label{flex:none}
+.note-kid-label{display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:600;color:var(--muted);align-self:center}
+.note-kid-label .ic{width:15px;height:15px}
+.star-on{color:var(--ink)}
+
+/* ---------- Harvest ---------- */
+.harvest-grid{display:grid;grid-template-columns:330px minmax(0,1fr);gap:24px;align-items:start}
+.export{position:sticky;top:calc(var(--bar-h) + 20px);display:flex;flex-direction:column;gap:16px}
+.export .btn{justify-content:flex-start;width:100%}
+.export-note{font-size:13.5px;color:var(--muted);line-height:1.4}
+.harvest-main{display:flex;flex-direction:column;gap:20px;min-width:0}
+.nowrap{white-space:nowrap}
+.sp-set-sum{cursor:pointer;padding:10px 0;line-height:24px;width:max-content}
+.reg-how{margin:-4px 0 14px}
+.reg-how summary{display:list-item;padding:12px 0;line-height:20px;font-weight:600;font-size:14px;cursor:pointer;width:max-content}
+.reg-how p{font-size:14px;line-height:1.5;color:var(--muted);max-width:80ch}
+.reg{display:flex;flex-direction:column}
+.reg-item{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 0;border-top:1px solid var(--line)}
+.reg-item:first-child{border-top:0;padding-top:4px}
+.reg-q{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.reg-q b{font-weight:700}
+.reg-q .q{font-size:15.5px;font-weight:500}
+.reg-q .w{font-size:13.5px;color:var(--muted)}
+.reg-fields{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,.9fr);gap:10px}
+.reg-fields--2{grid-template-columns:minmax(0,1.2fr) minmax(0,1.9fr)}
+.doc{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:40px 48px 48px;font-size:15px;line-height:1.5}
+.doc>*{max-width:860px}
+.doc h1{font-size:28px;line-height:1.15;letter-spacing:-.015em;margin-bottom:12px}
+.doc h2{font-size:20px;line-height:1.25;margin:30px 0 10px;padding-top:20px;border-top:1px solid var(--line)}
+.doc h3{font-size:16px;margin:18px 0 6px}
+.doc p{margin:8px 0}
+.doc ul{list-style:disc;padding-left:22px;margin:6px 0}
+.doc ul ul{list-style:circle;margin:4px 0}
+.doc li{margin:4px 0}
+.doc .table-wrap{overflow-x:auto;margin:10px 0}
+.doc table{border-collapse:collapse;width:100%;font-size:14px}
+.doc th,.doc td{text-align:left;vertical-align:top;padding:7px 10px 7px 0;border-bottom:1px solid var(--line)}
+.doc th{font-weight:700}
+.doc em{font-style:normal;color:var(--muted)}
+
+/* ---------- overlays ---------- */
+dialog{color:var(--ink);font:inherit}
+dialog::backdrop{background:transparent}
+.drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(500px,100vw);height:100dvh;max-height:none;max-width:none;padding:0;border:0;border-left:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow-xl)}
+.drawer-inner{display:flex;flex-direction:column;height:100%}
+.drawer-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 20px;border-bottom:1px solid var(--line)}
+.drawer-head h2{font-size:19px}
+.drawer-body{flex:1;overflow:auto;padding:20px;display:flex;flex-direction:column;gap:16px}
+.drawer-foot{display:flex;gap:10px;align-items:center;padding:16px 20px;border-top:1px solid var(--line)}
+.drawer-foot .spacer{flex:1}
+.modal{width:min(480px,calc(100vw - 32px));padding:0;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface);box-shadow:var(--shadow-xl)}
+.modal--wide{width:min(1040px,calc(100vw - 32px));max-height:calc(100dvh - 48px)}
+.modal-inner{display:flex;flex-direction:column;gap:14px;padding:24px}
+.modal h2{font-size:21px;line-height:1.25}
+.modal p{color:var(--muted);line-height:1.45}
+.modal-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;margin-top:6px}
+.help-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+.keys{width:100%;border-collapse:collapse;font-size:14px}
+.keys th{text-align:left;font-weight:700;padding:14px 0 6px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.keys td{padding:7px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.keys td:last-child{text-align:right;white-space:nowrap;padding-left:12px}
+.help-cards{display:flex;gap:16px;flex-wrap:wrap}
+.toasts{position:fixed;right:24px;bottom:24px;z-index:60;display:flex;flex-direction:column;align-items:flex-end;gap:8px;pointer-events:none}
+.toast{pointer-events:auto;display:flex;align-items:center;gap:14px;min-height:52px;padding:8px 8px 8px 18px;border-radius:var(--r);background:var(--ink);color:#fff;box-shadow:var(--shadow-lg);font-size:15px;font-weight:500;max-width:calc(100vw - 32px)}
+.toast button{min-height:40px;padding:0 12px;border:0;border-radius:var(--r-sm);background:var(--ink);color:var(--light);font-weight:700;font-size:15px}
+.toast button:hover{background:var(--ink-2)}
+
+/* ---------- responsive ---------- */
+@media (max-width:1359px){
+  .log-grid{grid-template-columns:320px minmax(0,1fr)}
+  .recent{grid-column:2}
+  .sp-top{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:1179px){
+  .ws-sub,.save-label{display:none}
+  .tab{padding:0 11px}
+  .setup-grid{grid-template-columns:minmax(0,1fr)}
+  .ws-list{position:static}
+  .ws-items{flex-direction:row;flex-wrap:wrap}
+  .ws-item{width:auto;min-width:200px}
+  .ws-list .btn{width:auto}
+  .ws-list-actions{flex-direction:row}
+  .chal{grid-template-columns:minmax(0,1fr) 300px}
+  .harvest-grid{grid-template-columns:290px minmax(0,1fr)}
+  .doc{padding:32px 32px 40px}
+  .checks{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:959px){
+  .topbar{flex-wrap:wrap;gap:4px 14px;padding:6px 14px 0}
+  .tabs{order:5;width:100%;margin:0 -14px;padding:0 6px;overflow-x:auto;border-top:1px solid var(--ink-2)}
+  .tab{flex:1;justify-content:center}
+  .bar-end{margin-left:auto}
+  .log-grid{grid-template-columns:minmax(0,1fr)}
+  .recent{grid-column:auto}
+  .lens-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .num-grid{grid-template-columns:repeat(10,minmax(0,1fr))}
+  .act-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .picker-cols{display:flex;flex-direction:column;gap:18px}
+  .picker-cols>.stack:first-child{display:grid;grid-template-columns:auto minmax(0,1fr);gap:18px;align-items:start}
+  .recent-list{max-height:none}
+  .sp-grid{grid-template-columns:minmax(0,1fr)}
+  .sp-stage{position:static}
+  .sp-top{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .chal{grid-template-columns:minmax(0,1fr)}
+  .chal-preview{position:static;align-items:center}
+  .harvest-grid{grid-template-columns:minmax(0,1fr)}
+  .export{position:static}
+  .export-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .trow{grid-template-columns:160px minmax(0,1fr) 44px}
+  .view{padding:20px 20px 48px}
+  .help-grid{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:699px){
+  .decks,.grid-2,.reg-fields{grid-template-columns:minmax(0,1fr)}
+  .compose{grid-template-columns:minmax(0,1fr);grid-template-areas:"card" "fields" "foot"}
+  .compose-card{width:auto}
+  .picker-cols>.stack:first-child{grid-template-columns:minmax(0,1fr)}
+  .lens-grid{grid-template-columns:minmax(0,1fr)}
+  .num-grid{grid-template-columns:repeat(5,minmax(0,1fr))}
+  .act-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sp-top{grid-template-columns:minmax(0,1fr)}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition:none !important;animation:none !important;scroll-behavior:auto !important}
+}
+@page{margin:16mm 16mm 18mm}
+@media print{
+  body{background:#fff}
+  .topbar,.view:not(#view-harvest),.toasts,dialog,.skip,#view-harvest > :not(.harvest-grid),.harvest-grid > :not(.harvest-main),.harvest-main > :not(#harvest-doc){display:none !important}
+  #view-harvest{display:block !important;padding:0;max-width:none}
+  .harvest-grid{display:block}
+  .doc{border:0;padding:0;max-width:none;font-size:11pt}
+  .doc>*{max-width:none}
+  .doc h3{break-after:avoid}
+  .doc h2{break-after:avoid}
+  .doc li,.doc tr{break-inside:avoid}
+  .doc .table-wrap{overflow:visible}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar" id="topbar">
+  <span class="wordmark" aria-label="Ground Truth">Ground Truth<span class="stop" aria-hidden="true">.</span></span>
+  <div class="ws-switch">
+    <button type="button" class="ws-btn" id="ws-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="ws-menu" data-act="ws-menu">
+      <span class="ws-btn-text"><span class="ws-name" id="ws-name"></span><span class="ws-sub" id="ws-sub"></span></span>
+      <span id="ws-chev"></span>
+    </button>
+    <div class="menu" id="ws-menu" role="menu" aria-label="Workshops" hidden></div>
+  </div>
+  <nav class="tabs" aria-label="Views">
+    <button type="button" class="tab" data-act="view" data-view="setup" title="Setup (G then S)">Setup</button>
+    <button type="button" class="tab" data-act="view" data-view="log" title="Log (G then L)">Log</button>
+    <button type="button" class="tab" data-act="view" data-view="spotlight" title="Spotlight (G then P)">Spotlight</button>
+    <button type="button" class="tab" data-act="view" data-view="board" title="Board (G then B)">Board</button>
+    <button type="button" class="tab" data-act="view" data-view="harvest" title="Harvest (G then H)">Harvest</button>
+  </nav>
+  <div class="bar-end">
+    <span class="save-status" id="save-status"></span>
+    <button type="button" class="bar-icon" data-act="help" aria-label="Help and keyboard shortcuts" title="Help and keyboard shortcuts (?)" id="help-btn"></button>
+  </div>
+</header>
+<main id="main" tabindex="-1">
+  <section class="view" id="view-setup" data-view="setup" aria-labelledby="setup-h" hidden></section>
+  <section class="view" id="view-log" data-view="log" aria-labelledby="log-h" hidden></section>
+  <section class="view" id="view-spotlight" data-view="spotlight" aria-labelledby="spot-h" hidden></section>
+  <section class="view view--board" id="view-board" data-view="board" aria-labelledby="board-h" hidden></section>
+  <section class="view" id="view-harvest" data-view="harvest" aria-labelledby="harvest-h" hidden></section>
+</main>
+<div class="toasts" id="toasts"></div>
+<div class="sr-only" id="sr-status" aria-live="polite" aria-atomic="true"></div>
+<div class="sr-only" id="sr-timer" aria-live="assertive" aria-atomic="true"></div>
+<dialog class="drawer" id="drawer" aria-labelledby="drawer-title"></dialog>
+<dialog class="modal" id="modal" aria-labelledby="modal-title"></dialog>
+<dialog class="modal modal--wide" id="help" aria-labelledby="help-title"></dialog>
+<input type="file" id="import-file" accept=".json,application/json" hidden aria-hidden="true" tabindex="-1">
+<datalist id="players-dl"></datalist>
+
+<!-- sogeti-design:allow-line lens colors in the game data are solid fields and tiles, never text on white -->
+<script type="application/json" id="gt-data">@@GT_DATA@@</script>
+<script type="application/json" id="gt-cards">@@GT_CARDS@@</script>
+<script type="application/json" id="gt-glyphs">@@GT_GLYPHS@@</script>
+<script type="application/json" id="gt-preset">@@GT_PRESET@@</script>
+<script>
+(() => {
+"use strict";
+
+// =====================================================================================
+// Content, shared renderer output, and helpers
+// =====================================================================================
+const readJson = (id) => JSON.parse(document.getElementById(id).textContent);
+const GAME = readJson("gt-data");
+const CARDS = readJson("gt-cards");
+const GLYPHS = readJson("gt-glyphs");
+const PRESET = readJson("gt-preset");
+const measureOverflow = /*@@GT_MEASURE@@*/null;
+const FIT_STEPS = /*@@GT_FIT_STEPS@@*/0;
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const str = (v) => (typeof v === "string" ? v : v == null ? "" : String(v)).trim();
+const uid = (p) => `${p}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+/** An id read from storage or a backup: kept only if it is a plain token, so it is safe inside HTML attributes. */
+const safeId = (v, p) => { const s = str(v); return ID_RE.test(s) ? s : uid(p); };
+const num = (v, d) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+const nowIso = () => new Date().toISOString();
+const pad2 = (n) => String(n).padStart(2, "0");
+const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+const isoDate = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(str(v)) ? str(v) : "");
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || "");
+const ALT = isMac ? "Option" : "Alt";
+const MOD = isMac ? "Cmd" : "Ctrl";
+/** Same typographic pass as the print renderer, for text typed in the app. */
+const typeset = (s) => String(s ?? "").replace(/\.\.\./g, "…").replace(/(^|[\s(—-])"/g, "$1“").replace(/"/g, "”").replace(/'/g, "’");
+
+function fmtDate(iso, long = false) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
+  if (!m) return "";
+  return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-US", long ? { weekday: "long", month: "long", day: "numeric", year: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
+}
+const fmtTime = (iso) => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); };
+
+const LENSES = GAME.lenses;
+const LENS = Object.fromEntries(LENSES.map((l) => [l.id, l]));
+const LENS_BY_CODE = Object.fromEntries(LENSES.map((l) => [l.code, l]));
+const ACTIONS = GAME.actions;
+const ACTION = Object.fromEntries(ACTIONS.map((a) => [a.id, a]));
+const SESSIONS = GAME.sessionDecks;
+const SESSION = Object.fromEntries(SESSIONS.map((s) => [s.id, s]));
+const TYPES = GAME.companion.entryTypes;
+const TYPE = Object.fromEntries(TYPES.map((t) => [t.id, t]));
+const OUTCOMES = GAME.companion.outcomes;
+const OUTCOME = Object.fromEntries(OUTCOMES.map((o) => [o.id, o]));
+const TAGS = GAME.companion.numberTags;
+const TAG = Object.fromEntries(TAGS.map((t) => [t.id, t]));
+const LABELS = GAME.companion.labels || {};
+const MAPPING = Object.fromEntries(GAME.harvest.mapping.map((m) => [m.lens, m]));
+const CHALLENGE = GAME.specialCards.challenge;
+const SPOT = (GAME.rules.variants || []).find((v) => v.id === "spotlight") || { changes: [] };
+const SPOT_SECONDS = {
+  read: GAME.companion.spotlight?.readSeconds ?? SPOT.settings?.readSeconds ?? 15,
+  answer: GAME.companion.spotlight?.answerSeconds ?? SPOT.settings?.answerSeconds ?? 45,
+};
+const SPOT_TARGET = 3; // "at least three answers in every lens of the session deck"
+const ZONES = {
+  findOut: { id: "findOut", name: GAME.harvest.findOut.name, glyph: GAME.harvest.findOut.glyph || "dashsquare", question: GAME.mat.zones.findOut.question, h: GAME.harvest.findOut },
+  parkingLot: { id: "parkingLot", name: GAME.harvest.parkingLot.name, glyph: GAME.harvest.parkingLot.glyph || "pause", question: GAME.mat.zones.parkingLot.question, h: GAME.harvest.parkingLot },
+  groundTruths: { id: "groundTruths", name: GAME.harvest.groundTruths.name, glyph: GAME.harvest.groundTruths.glyph || "flag", question: GAME.mat.zones.groundTruths.question, h: GAME.harvest.groundTruths },
+};
+const FIND_GROUPS = [
+  { id: "tonight", label: "Tonight" },
+  { id: "before-commit", label: "Before we commit" },
+  { id: "parking-lot", label: "Parking lot" },
+];
+const LENS_TYPES = new Set(["answer", "cause", "their-side", "new-angle"]);
+const HOST_SIGNAL = (re) => (GAME.rules.hostSignals || []).find((s) => re.test(s)) || "";
+/** "Condition: advice." -> "Advice." */
+const signalAdvice = (s) => str(s).replace(/^[^:]*:\s*/, "").replace(/^./, (c) => c.toUpperCase());
+
+function cardOf(code) {
+  const m = /^([A-Z])(\d{1,2})$/.exec(str(code).toUpperCase());
+  if (!m) return null;
+  const lens = LENS_BY_CODE[m[1]];
+  const card = lens && lens.cards.find((c) => c.n === +m[2]);
+  return card ? { lens, card, code: lens.code + card.n } : null;
+}
+const actionIdOf = (key) => str(key).split("#")[0];
+const isActionKey = (key) => !!ACTION[actionIdOf(key)];
+const sessionCodes = (sid) => SESSION[sid].lenses.flatMap((id) => LENS[id].cards.map((c) => LENS[id].code + c.n));
+const deckSize = (s) => s.lenses.length * 10 + (s.includeActions ? Object.values(s.actionCounts || {}).reduce((a, b) => a + b, 0) : 0);
+
+// ---------- icons (UI only; game glyphs come from the shared glyph set) ----------
+const svg = (d) => `<svg class="ic" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const STAR = "M12 3.6l2.55 5.25 5.75.8-4.2 4.03 1.02 5.72L12 16.68l-5.12 2.72 1.02-5.72-4.2-4.03 5.75-.8z";
+const IC = {
+  star: svg(`<path d="${STAR}"/>`),
+  starOn: svg(`<path d="${STAR}" fill="currentColor"/>`),
+  edit: svg('<path d="M4 20h4L19.5 8.5l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>'),
+  trash: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
+  undo: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'),
+  download: svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'),
+  upload: svg('<path d="M12 15V4M7 9l5-5 5 5M5 20h14"/>'),
+  copy: svg('<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v9.5a1 1 0 0 0 1 1h3.5"/>'),
+  print: svg('<path d="M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2"/><path d="M7 14h10v6H7z"/>'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  chev: svg('<path d="M6 9l6 6 6-6"/>'),
+  help: svg('<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.4 2.4c-.6.3-1 .8-1 1.5v.7"/><path d="M12 17.3v.2"/>'),
+  close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+  check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
+  lock: svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
+  pause: svg('<path d="M9 5v14M15 5v14"/>'),
+  play: svg('<path d="M7 5l12 7-12 7z"/>'),
+  skip: svg('<path d="M5 5l10 7-10 7z"/><path d="M19 5v14"/>'),
+  reset: svg('<path d="M4 4v6h6"/><path d="M5.6 15a7 7 0 1 0 1.6-7.3L4 10"/>'),
+  reply: svg('<path d="M8 5v7a3 3 0 0 0 3 3h8"/><path d="M15 11l4 4-4 4"/>'),
+  shuffle: svg('<path d="M4 7h3.5c4.5 0 5.5 10 10 10H20M4 17h3.5c1.6 0 2.7-1.3 3.6-3M14 9.5c.8-1.4 1.9-2.5 3.5-2.5H20"/><path d="M17.5 4.5L20 7l-2.5 2.5M17.5 14.5L20 17l-2.5 2.5"/>'),
+  back: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h16"/>'),
+};
+
+const glyph = (id) => GLYPHS[id] || GLYPHS.dashsquare;
+function lensTile(lens, px) {
+  return `<span class="tile" style="width:${px}px;height:${px}px;background:${lens.color};color:${lens.ink}">${glyph(lens.glyph)}</span>`;
+}
+const darkTile = (gid, px) => `<span class="tile tile--dark" style="width:${px}px;height:${px}px">${glyph(gid)}</span>`;
+function zoneTile(zoneId, px) {
+  if (LENS[zoneId]) return lensTile(LENS[zoneId], px);
+  return darkTile(ZONES[zoneId] ? ZONES[zoneId].glyph : "dashsquare", px);
+}
+const zoneName = (zoneId) => (LENS[zoneId] ? LENS[zoneId].name : ZONES[zoneId] ? ZONES[zoneId].name : "");
+function cardHtml(key, zoom, flat) {
+  const html = CARDS[isActionKey(key) ? actionIdOf(key) : key] || CARDS.back;
+  return `<div class="cardzoom${flat ? " cardzoom--flat" : ""}" style="zoom:${zoom}">${html}</div>`;
+}
+
+// =====================================================================================
+// Storage: one versioned localStorage key, saved on every change, never sent anywhere
+// =====================================================================================
+const STORE_KEY = "ground-truth-companion:v1";
+const FORMAT = "ground-truth-companion";
+let storageOK = true;
+let lastSavedAt = null;
+let staleTab = false; // another tab saved after this one loaded: stop writing until reload
+
+const blanksIn = (text) => text.split("___").length - 1;
+function fitLines(lines, vals) {
+  return lines.map((line, i) => {
+    const n = blanksIn(line.text);
+    const raw = Array.isArray(vals) ? vals[i] : undefined;
+    const v = Array.isArray(raw) ? raw : raw == null || raw === "" ? [] : [raw];
+    return Array.from({ length: n }, (_, k) => (typeof v[k] === "string" ? v[k] : ""));
+  });
+}
+function normalizeTable(t, i) {
+  return {
+    id: safeId(t && t.id, "t"),
+    name: str(t && t.name) || `Table ${i + 1}`,
+    players: Array.isArray(t && t.players) ? t.players.map(str).filter(Boolean) : [],
+    useCase: fitLines(CHALLENGE.back.lines, t && t.useCase),
+  };
+}
+function normalizeEntry(e) {
+  if (!e || typeof e !== "object") return null;
+  const c = cardOf(e.card);
+  const type = TYPE[e.type] ? e.type : "answer";
+  return {
+    id: safeId(e.id, "e"),
+    at: str(e.at) || nowIso(),
+    session: SESSION[e.session] ? e.session : SESSIONS[0].id,
+    table: ID_RE.test(str(e.table)) ? str(e.table) : "",
+    card: c ? c.code : null,
+    action: ACTION[e.action] ? e.action : null,
+    lens: LENS[e.lens] ? e.lens : c && LENS_TYPES.has(type) ? c.lens.id : null,
+    type,
+    fromType: TYPE[e.fromType] ? e.fromType : null,
+    outcome: OUTCOME[e.outcome] ? e.outcome : "answered",
+    text: str(e.text),
+    who: str(e.who),
+    tag: TAG[e.tag] ? e.tag : null,
+    confidential: !!e.confidential,
+    starred: !!e.starred,
+    link: ID_RE.test(str(e.link)) ? str(e.link) : null,
+    askWho: str(e.askWho),
+    owner: str(e.owner),
+    due: str(e.due),
+    group: FIND_GROUPS.some((g) => g.id === e.group) ? e.group : "",
+    how: str(e.how),
+    result: str(e.result),
+    source: e.source === "spotlight" ? "spotlight" : "log",
+  };
+}
+/** A Spotlight card key: a numbered card code (W1) or an action copy (park-it#2). */
+const validSpKey = (k) => typeof k === "string" && (cardOf(k) ? cardOf(k).code === k : /^[a-z-]{1,32}#\d{1,2}$/.test(k) && isActionKey(k));
+/** A saved or imported Spotlight state, rebuilt field by field so nothing unexpected reaches the page. */
+function normalizeSpotlight(sp) {
+  if (!sp || typeof sp !== "object" || !Array.isArray(sp.order) || !sp.order.every(validSpKey)) return null;
+  const order = sp.order.slice();
+  const cur = sp.current && typeof sp.current === "object" && validSpKey(sp.current.key)
+    ? { key: sp.current.key, turn: Math.trunc(num(sp.current.turn, 0)), at: str(sp.current.at) || nowIso() }
+    : null;
+  return {
+    session: SESSION[sp.session] ? sp.session : null,
+    table: ID_RE.test(str(sp.table)) ? str(sp.table) : null,
+    game: Math.max(0, Math.trunc(num(sp.game, 0))),
+    seed: num(sp.seed, 0) >>> 0,
+    order,
+    pos: Math.max(0, Math.min(order.length, Math.trunc(num(sp.pos, 0)))),
+    turn: Math.trunc(num(sp.turn, 0)),
+    dir: num(sp.dir, 1) < 0 ? -1 : 1,
+    current: cur,
+    phase: cur && ["read", "answer", "time", "action"].includes(sp.phase) ? sp.phase : "idle",
+    running: false,
+    endsAt: 0,
+    remaining: Math.max(0, num(sp.remaining, 0)),
+    total: Math.max(0, num(sp.total, 0)),
+    readSeconds: Math.max(0, Math.min(300, num(sp.readSeconds, SPOT_SECONDS.read))),
+    answerSeconds: Math.max(5, Math.min(600, num(sp.answerSeconds, SPOT_SECONDS.answer))),
+    nextLens: typeof sp.nextLens === "string" && LENS[sp.nextLens] ? sp.nextLens : null,
+    buildOn: !!sp.buildOn,
+    drawn: Math.max(0, Math.trunc(num(sp.drawn, 0))),
+  };
+}
+function normalizeWorkshop(w) {
+  const src = w && typeof w === "object" ? w : {};
+  const tables = (Array.isArray(src.tables) && src.tables.length ? src.tables : [{}]).map(normalizeTable);
+  const entries = (Array.isArray(src.entries) ? src.entries : []).map(normalizeEntry).filter(Boolean);
+  entries.forEach((e) => { if (!e.table) e.table = tables[0].id; });
+  return {
+    id: safeId(src.id, "ws"),
+    client: str(src.client),
+    date: isoDate(src.date) || todayIso(),
+    session: SESSION[src.session] ? src.session : SESSIONS[0].id,
+    challenge: { front: fitLines(CHALLENGE.lines, src.challenge && src.challenge.front) },
+    tables,
+    entries,
+    spotlight: normalizeSpotlight(src.spotlight),
+    ui: src.ui && typeof src.ui === "object" ? src.ui : {},
+    createdAt: str(src.createdAt) || nowIso(),
+    updatedAt: str(src.updatedAt) || nowIso(),
+  };
+}
+function loadDb() {
+  let raw = null;
+  try { raw = localStorage.getItem(STORE_KEY); } catch { storageOK = false; }
+  if (raw) {
+    try {
+      const d = JSON.parse(raw);
+      if (d && d.version === 1 && Array.isArray(d.workshops)) {
+        return {
+          version: 1,
+          activeId: str(d.activeId),
+          view: str(d.view) || "log",
+          workshops: d.workshops.map(normalizeWorkshop),
+          seeded: Array.isArray(d.seeded) ? d.seeded.map(str) : [],
+        };
+      }
+    } catch { /* fall through and keep the unreadable copy */ }
+    try { localStorage.setItem(`${STORE_KEY}:unreadable:${Date.now()}`, raw); } catch { /* ignore */ }
+  }
+  return { version: 1, activeId: "", view: "setup", workshops: [], seeded: [] };
+}
+let db = loadDb();
+function persist() {
+  if (staleTab) { renderSaveStatus(); return; }
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(db));
+    storageOK = true;
+    lastSavedAt = new Date();
+  } catch { storageOK = false; }
+  renderSaveStatus();
+}
+function touch() {
+  const w = ws();
+  if (w) w.updatedAt = nowIso();
+  persist();
+}
+const ws = () => db.workshops.find((w) => w.id === db.activeId) || db.workshops[0] || null;
+const tableById = (id) => ws().tables.find((t) => t.id === id) || null;
+const tableName = (id) => (tableById(id) || { name: "Removed table" }).name;
+const entryById = (id) => ws().entries.find((e) => e.id === id) || null;
+
+function newWorkshop(seed) {
+  return normalizeWorkshop({ id: uid("ws"), createdAt: nowIso(), updatedAt: nowIso(), ...(seed || {}) });
+}
+function presetWorkshop() {
+  if (!PRESET) return null;
+  const front = PRESET.challenge && PRESET.challenge.front;
+  const back = PRESET.challenge && PRESET.challenge.back;
+  return newWorkshop({
+    client: PRESET.clientName || "",
+    date: PRESET.date || todayIso(),
+    challenge: { front: fitLines(CHALLENGE.lines, front) },
+    tables: [{ name: "Table 1", useCase: back ? fitLines(CHALLENGE.back.lines, back) : undefined }],
+  });
+}
+function boot() {
+  if (PRESET && PRESET.id && !db.seeded.includes(PRESET.id)) {
+    const w = presetWorkshop();
+    db.workshops.unshift(w);
+    db.seeded.push(PRESET.id);
+    db.activeId = w.id;
+    db.view = "setup";
+  }
+  if (!db.workshops.length) {
+    const w = newWorkshop();
+    db.workshops.push(w);
+    db.activeId = w.id;
+    db.view = "setup";
+  }
+  if (!db.workshops.some((w) => w.id === db.activeId)) db.activeId = db.workshops[0].id;
+  persist();
+}
+
+// =====================================================================================
+// Announcements, toasts, undo
+// =====================================================================================
+function announce(msg, el = "sr-status") {
+  const box = document.getElementById(el);
+  box.textContent = "";
+  setTimeout(() => { box.textContent = msg; }, 30);
+}
+function toast(msg, action) {
+  const box = $("#toasts");
+  // Only the newest Undo toast stays: an older one would undo a different change than it names.
+  if (action) $$(".toast.has-action", box).forEach((x) => x.remove());
+  const t = document.createElement("div");
+  t.className = action ? "toast has-action" : "toast";
+  if (action && action.rec) t.undoRec = action.rec;
+  t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button type="button">${esc(action.label)}</button>` : ""}`;
+  if (action) t.querySelector("button").addEventListener("click", () => { action.fn(); t.remove(); });
+  box.appendChild(t);
+  while (box.children.length > 3) box.firstElementChild.remove();
+  announce(action ? `${msg}. ${action.label} is available.` : msg);
+  setTimeout(() => t.remove(), action ? 6500 : 3200);
+}
+const undoStack = [];
+/** A toast whose Undo reverses exactly the change just made, or says it is already undone. */
+function undoToast(msg) {
+  const rec = undoStack[undoStack.length - 1];
+  toast(msg, { label: "Undo", rec, fn: () => { if (rec && undoStack[undoStack.length - 1] === rec) undoLast(); else toast("Already undone"); } });
+}
+function pushUndo(label, fn) {
+  undoStack.push({ label, fn, ws: db.activeId });
+  if (undoStack.length > 50) undoStack.shift();
+  updateUndoButtons();
+}
+function undoLast() {
+  const top = undoStack[undoStack.length - 1];
+  if (!top) { toast("Nothing to undo"); return; }
+  // Keep another workshop's undo record for when that workshop is active again.
+  if (top.ws !== db.activeId) { toast("Nothing to undo in this workshop"); return; }
+  const u = undoStack.pop();
+  updateUndoButtons();
+  $$(".toast", $("#toasts")).forEach((x) => { if (x.undoRec === u) x.remove(); });
+  u.fn();
+  touch();
+  rerender();
+  toast(`Undone: ${u.label}`);
+}
+function updateUndoButtons() {
+  const top = undoStack[undoStack.length - 1];
+  $$("[data-act='undo']").forEach((b) => {
+    b.disabled = !top || top.ws !== db.activeId;
+    b.title = top ? `Undo: ${top.label} (${MOD}+Z)` : "Nothing to undo";
+  });
+}
+
+// =====================================================================================
+// Entries
+// =====================================================================================
+function zoneOf(e) {
+  if (e.type === "find-out") return "findOut";
+  if (e.type === "parked") return "parkingLot";
+  if (e.type === "ground-truth") return "groundTruths";
+  return e.lens || "findOut";
+}
+const isLensNote = (e) => LENS_TYPES.has(e.type) && !!e.lens;
+function entryCode(e) {
+  if (e.card) return e.card;
+  if (e.action) return ACTION[e.action].name;
+  return "";
+}
+function typeLabel(e) {
+  const t = TYPE[e.type] ? TYPE[e.type].label : "";
+  const parts = [];
+  if (e.type !== "answer") parts.push(t);
+  if (e.action === "build-on-it") parts.push(ACTION["build-on-it"].name);
+  return parts.join(" · ");
+}
+function addEntry(fields) {
+  const w = ws();
+  const e = normalizeEntry({ id: uid("e"), at: nowIso(), session: w.session, ...fields });
+  w.entries.push(e);
+  const code = entryCode(e);
+  const tl = TYPE[e.type].label;
+  pushUndo(!code ? tl : code === tl ? code : `${code} ${tl.toLowerCase()}`, () => {
+    const i = ws().entries.findIndex((x) => x.id === e.id);
+    if (i >= 0) ws().entries.splice(i, 1);
+  });
+  touch();
+  return e;
+}
+function deleteEntry(id) {
+  const w = ws();
+  const i = w.entries.findIndex((e) => e.id === id);
+  if (i < 0) return;
+  const [e] = w.entries.splice(i, 1);
+  const restore = () => { if (!entryById(e.id)) ws().entries.splice(Math.min(i, ws().entries.length), 0, e); };
+  pushUndo(`delete ${entryCode(e) || TYPE[e.type].label}`, restore);
+  touch();
+  rerender();
+  undoToast(`Deleted ${entryCode(e) || TYPE[e.type].label.toLowerCase()} note`);
+}
+function toggleStar(id) {
+  const e = entryById(id);
+  if (!e) return;
+  e.starred = !e.starred;
+  touch();
+  rerender();
+  announce(e.starred ? "Starred" : "Star removed");
+}
+/** Notes a cause or Their side note can respond to: lens-zone notes, newest first. */
+function linkCandidates(tableId, session) {
+  return ws().entries
+    .filter((e) => isLensNote(e) && e.outcome === "answered" && (!tableId || e.table === tableId) && (!session || e.session === session))
+    .sort((a, b) => (a.at < b.at ? 1 : -1));
+}
+function shortText(s, n = 64) {
+  const t = str(s).replace(/\s+/g, " ");
+  return t.length > n ? t.slice(0, n - 1) + "…" : t;
+}
+function linkLabel(e) {
+  return `${entryCode(e) || zoneName(zoneOf(e))}: ${shortText(e.text, 70)}`;
+}
+function answersIn(entries, lensId) {
+  return entries.filter((e) => e.lens === lensId && e.type === "answer" && e.outcome === "answered").length;
+}
+
+// =====================================================================================
+// View switching and header
+// =====================================================================================
+const VIEWS = ["setup", "log", "spotlight", "board", "harvest"];
+const RENDER = {};
+function setView(v, { focus = false } = {}) {
+  if (!VIEWS.includes(v)) v = "log";
+  db.view = v;
+  persist();
+  $$(".view").forEach((s) => { s.hidden = s.dataset.view !== v; });
+  $$(".tab").forEach((b) => (b.dataset.view === v ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
+  RENDER[v]();
+  if (focus) {
+    const h = $(`#view-${v} h1`);
+    if (h) { h.setAttribute("tabindex", "-1"); h.focus({ preventScroll: true }); }
+  }
+  window.scrollTo(0, 0);
+}
+function rerender() {
+  renderHeader();
+  keepFocus(() => RENDER[db.view]());
+  updateUndoButtons();
+}
+function keepFocus(fn) {
+  const a = document.activeElement;
+  const key = a && a.dataset ? a.dataset.fk : null;
+  const sel = a && typeof a.selectionStart === "number" ? [a.selectionStart, a.selectionEnd] : null;
+  fn();
+  if (key) {
+    const el = document.querySelector(`[data-fk="${CSS.escape(key)}"]`);
+    if (el && el !== document.activeElement) {
+      el.focus({ preventScroll: true });
+      if (sel && typeof el.setSelectionRange === "function") { try { el.setSelectionRange(sel[0], sel[1]); } catch { /* ignore */ } }
+    }
+  }
+}
+function renderHeader() {
+  const w = ws();
+  $("#ws-name").textContent = w.client || "Untitled workshop";
+  $("#ws-sub").textContent = [fmtDate(w.date), SESSION[w.session].name].filter(Boolean).join(" · ");
+  $("#ws-btn").setAttribute("aria-label", `Workshop: ${w.client || "Untitled workshop"}, ${SESSION[w.session].name}. Switch workshop`);
+  renderSaveStatus();
+  const dl = $("#players-dl");
+  const t = tableById(logState.table) || w.tables[0];
+  dl.innerHTML = (t ? t.players : []).map((p) => `<option value="${esc(p)}"></option>`).join("");
+}
+function renderSaveStatus() {
+  const el = $("#save-status");
+  if (!el) return;
+  if (staleTab) {
+    el.className = "save-status is-off";
+    el.innerHTML = `<span>Not saving: this workshop changed in another tab. Reload to continue.</span>`;
+    el.setAttribute("aria-label", "Not saving: this workshop changed in another tab. Reload to continue.");
+    return;
+  }
+  if (!storageOK) {
+    el.className = "save-status is-off";
+    el.innerHTML = `<span>Not saving: browser storage is off. Export a backup.</span>`;
+    return;
+  }
+  el.className = "save-status";
+  el.innerHTML = lastSavedAt ? `${IC.check}<span class="save-label">Saved ${esc(fmtTime(lastSavedAt.toISOString()))}</span>` : "";
+  el.setAttribute("aria-label", lastSavedAt ? `Saved at ${fmtTime(lastSavedAt.toISOString())}` : "");
+}
+function wsSummary(w) {
+  return [fmtDate(w.date), SESSION[w.session].name, plural(w.entries.length, "note")].filter(Boolean).join(" · ");
+}
+function wsSummaryHtml(w) {
+  return `${esc([fmtDate(w.date), SESSION[w.session].name].filter(Boolean).join(" · "))}<br>${esc(plural(w.entries.length, "note"))}`;
+}
+function openWsMenu() {
+  const m = $("#ws-menu");
+  const items = [...db.workshops].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+  m.innerHTML =
+    `<div class="menu-label">Workshops on this device</div>` +
+    items.map((w) => `<button type="button" class="menu-item" role="menuitemradio" aria-checked="${w.id === db.activeId}" data-act="switch-ws" data-id="${esc(w.id)}"><span class="mi-text"><span class="mi-title">${esc(w.client || "Untitled workshop")}</span><span class="mi-sub">${esc(wsSummary(w))}</span></span>${w.id === db.activeId ? IC.check : ""}</button>`).join("") +
+    `<hr><button type="button" class="menu-item" role="menuitem" data-act="new-ws">${IC.plus}<span class="mi-text"><span class="mi-title">New workshop</span></span></button>` +
+    `<button type="button" class="menu-item" role="menuitem" data-act="import">${IC.upload}<span class="mi-text"><span class="mi-title">Import a backup</span></span></button>` +
+    `<button type="button" class="menu-item" role="menuitem" data-act="manage-ws">${IC.edit}<span class="mi-text"><span class="mi-title">Manage workshops</span></span></button>`;
+  m.hidden = false;
+  $("#ws-btn").setAttribute("aria-expanded", "true");
+  (m.querySelector("[aria-checked='true']") || m.querySelector(".menu-item")).focus();
+}
+function closeWsMenu(focusBtn) {
+  const m = $("#ws-menu");
+  if (m.hidden) return;
+  m.hidden = true;
+  $("#ws-btn").setAttribute("aria-expanded", "false");
+  if (focusBtn) $("#ws-btn").focus();
+}
+function switchWorkshop(id) {
+  if (!db.workshops.some((w) => w.id === id)) return;
+  db.activeId = id;
+  logReset(true);
+  stopTicker();
+  persist();
+  rerender();
+  toast(`Opened ${ws().client || "Untitled workshop"}`);
+}
+
+// =====================================================================================
+// Setup
+// =====================================================================================
+function challengeLinesHtml(lines, values, bind, extra = "") {
+  return lines.map((line, i) => {
+    const parts = line.text.split("___");
+    const row = [];
+    parts.forEach((p, k) => {
+      if (p.trim()) row.push(`<span class="t">${esc(typeset(p.trim()))}</span>`);
+      if (k < parts.length - 1) {
+        const label = `${line.text.replace(/___/g, "blank")}${parts.length > 2 ? `, blank ${k + 1} of ${parts.length - 1}` : ""}${line.hint ? ` (${line.hint})` : ""}`;
+        row.push(`<input class="input" type="text" data-bind="${bind}" ${extra} data-line="${i}" data-blank="${k}" aria-label="${esc(label)}" value="${esc(values[i][k] || "")}" autocomplete="off">`);
+      }
+    });
+    return `<div class="cl"><div class="cl-row">${row.join("")}</div>${line.hint ? `<p class="hint">${esc(typeset(line.hint))}</p>` : ""}</div>`;
+  }).join("");
+}
+function challengeCardHtml(side, values, client, fitStep = 0) {
+  const key = `challenge-${side}${client ? "-named" : ""}`;
+  const box = document.createElement("div");
+  box.innerHTML = CARDS[key];
+  if (client) { const eb = box.querySelector(".gt-jeyebrow"); if (eb) eb.textContent = client; }
+  if (fitStep) { const root = box.querySelector(".gt-card"); if (root) root.classList.add(`gt-fill-${fitStep}`); }
+  box.querySelectorAll(".gt-wline").forEach((li, i) => {
+    const vals = (values && values[i]) || [];
+    let any = false;
+    li.querySelectorAll(".gt-blank").forEach((b, k) => {
+      const v = str(vals[k]);
+      b.textContent = typeset(v);
+      if (v) any = true;
+    });
+    if (any) {
+      li.classList.add("gt-wline--filled");
+      const hint = li.querySelector(".gt-hint");
+      if (hint) hint.remove();
+    }
+  });
+  return box.innerHTML;
+}
+function renderChallengePreview(side) {
+  const w = ws();
+  const host = $(`#preview-${side}`);
+  if (!host) return;
+  let values = w.challenge.front;
+  if (side === "back") {
+    const t = tableById(setupState.useCaseTable) || w.tables[0];
+    values = t.useCase;
+  }
+  const width = Math.max(220, host.clientWidth || 300);
+  const zoom = +(width / 480).toFixed(3);
+  // Same text-size steps the print build uses for a client edition: take the largest size at which nothing overflows.
+  let step = 0;
+  let over = [];
+  for (; step <= FIT_STEPS; step++) {
+    host.innerHTML = `<div class="cardzoom" style="zoom:${zoom}">${challengeCardHtml(side, values, w.client, step)}</div>`;
+    over = measureOverflow ? measureOverflow(host) : [];
+    if (!over.length || step === FIT_STEPS) break;
+  }
+  const note = $(`#preview-${side}-note`);
+  if (note) {
+    note.classList.toggle("is-over", over.length > 0);
+    let msg = "This is how the printed card reads.";
+    if (over.length) {
+      const tpl = side === "back" ? CHALLENGE.back.lines : CHALLENGE.lines;
+      const longest = tpl
+        .map((l, i) => ({ label: l.text.split("___")[0].replace(/[\s,:]+$/, "").trim() || l.hint, len: ((values && values[i]) || []).join(" ").length }))
+        .filter((l) => l.len)
+        .sort((a, b) => b.len - a.len)
+        .slice(0, 2)
+        .map((l) => `“${l.label}”`);
+      msg = `Too long to print, even in smaller type.${longest.length ? ` Shorten ${longest.join(" or ")},` : " Shorten the wording,"} or print the card blank and write it by hand.`;
+    } else if (step) msg = "This is how the printed card reads. The wording prints in slightly smaller type so it fits.";
+    note.textContent = msg;
+  }
+}
+const setupState = { useCaseTable: null };
+function renderSetup() {
+  const w = ws();
+  const s = SESSION[w.session];
+  const items = [...db.workshops].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+  if (!tableById(setupState.useCaseTable)) setupState.useCaseTable = w.tables[0].id;
+  const ucTable = tableById(setupState.useCaseTable);
+  const decks = SESSIONS.map((d) => `
+    <button type="button" class="deck" role="radio" aria-checked="${d.id === w.session}" tabindex="${d.id === w.session ? 0 : -1}" data-act="session" data-id="${d.id}" data-fk="deck-${d.id}">
+      <span class="deck-name"><span>${esc(d.name)}</span><span class="deck-radio" aria-hidden="true"></span></span>
+      <span class="deck-when">${esc(d.when)}</span>
+      <span class="deck-lenses">${d.lenses.map((id) => `<span class="deck-lens">${lensTile(LENS[id], 22)}${esc(LENS[id].name)}</span>`).join("")}</span>
+      <span class="deck-meta">${deckSize(d)} cards · ${d.games ? `${d.games.length} games of ${d.games[0].minutes} minutes` : `${d.roundMinutes}-minute round`}</span>
+    </button>`).join("");
+  const tables = w.tables.map((t, i) => `
+    <div class="trow">
+      <div class="field"><label class="label" for="tn-${esc(t.id)}">Table name</label><input class="input" id="tn-${esc(t.id)}" data-bind="table-name" data-table="${esc(t.id)}" value="${esc(t.name)}" autocomplete="off"></div>
+      <div class="field"><label class="label" for="tp-${esc(t.id)}">Players in turn order <span class="lbl-note">(optional, comma separated)</span></label><input class="input" id="tp-${esc(t.id)}" data-bind="table-players" data-table="${esc(t.id)}" value="${esc(t.players.join(", "))}" autocomplete="off" placeholder="Used by Spotlight to name the next player"></div>
+      <button type="button" class="icon-btn" data-act="remove-table" data-id="${esc(t.id)}" aria-label="Remove ${esc(t.name)}" ${w.tables.length < 2 ? "disabled" : ""} data-fk="rt-${i}">${IC.trash}</button>
+    </div>`).join("");
+  $("#view-setup").innerHTML = `
+    <div class="vhead">
+      <div><h1 id="setup-h">Set up the workshop</h1><p class="lead">The client, today’s session deck, the Challenge card, and the tables.</p></div>
+      <div class="vhead-actions">
+        <button type="button" class="btn btn-secondary" data-act="dup-ws" title="Copies the client, Challenge card, and tables, without notes">${IC.copy}Duplicate setup</button>
+        <button type="button" class="btn btn-ghost" data-act="del-ws">${IC.trash}Delete workshop</button>
+      </div>
+    </div>
+    <div class="setup-grid">
+      <aside class="panel ws-list" aria-labelledby="wsl-h">
+        <h2 id="wsl-h">Workshops</h2>
+        <div class="ws-items">${items.map((x) => `<button type="button" class="ws-item" data-act="switch-ws" data-id="${esc(x.id)}" aria-current="${x.id === w.id}"><span class="t">${esc(x.client || "Untitled workshop")}</span><span class="s">${wsSummaryHtml(x)}</span></button>`).join("")}</div>
+        <div class="stack ws-list-actions" style="gap:8px">
+          <button type="button" class="btn btn-primary" data-act="new-ws">${IC.plus}New workshop</button>
+          <button type="button" class="btn btn-secondary" data-act="import">${IC.upload}Import a backup</button>
+        </div>
+      </aside>
+      <div class="setup-main">
+        <section class="panel" aria-labelledby="ws-h">
+          <div class="panel-head"><h2 id="ws-h">Workshop</h2></div>
+          <div class="grid-2">
+            <div class="field"><label class="label" for="f-client">Client name</label><input class="input" id="f-client" data-bind="client" value="${esc(w.client)}" autocomplete="off" placeholder="For example, Contoso"></div>
+            <div class="field"><label class="label" for="f-date">Workshop date</label><input class="input" id="f-date" type="date" data-bind="date" value="${esc(w.date)}"></div>
+          </div>
+        </section>
+        <section class="panel" aria-labelledby="deck-h">
+          <div class="panel-head"><div><h2 id="deck-h">Session deck</h2><p class="sub">Log, Spotlight, and Board follow the session you choose. Notes keep the session they were logged in.</p></div></div>
+          <div class="decks" role="radiogroup" aria-labelledby="deck-h">${decks}</div>
+        </section>
+        <section class="panel" aria-labelledby="chal-h">
+          <div class="panel-head"><h2 id="chal-h">${esc(CHALLENGE.title)}</h2></div>
+          <div class="chal">
+            <div><p class="guidance">${esc(typeset(CHALLENGE.guidance))}</p><div class="chal-lines">${challengeLinesHtml(CHALLENGE.lines, w.challenge.front, "front")}</div></div>
+            <div class="chal-preview"><div class="preview-frame" id="preview-front"></div><p class="preview-note" id="preview-front-note" aria-live="polite"></p></div>
+          </div>
+        </section>
+        ${w.session === "deep-dive" ? `
+        <section class="panel" aria-labelledby="uc-h">
+          <div class="panel-head"><div><h2 id="uc-h">${esc(CHALLENGE.back.title)}</h2><p class="sub">${esc(typeset(s.challengeNote))}</p></div></div>
+          ${w.tables.length > 1 ? `<div class="seg" role="radiogroup" aria-label="Table" style="margin-bottom:18px">${w.tables.map((t) => `<button type="button" role="radio" aria-checked="${t.id === ucTable.id}" tabindex="${t.id === ucTable.id ? 0 : -1}" data-act="uc-table" data-id="${esc(t.id)}" data-fk="uc-${esc(t.id)}">${esc(t.name)}</button>`).join("")}</div>` : ""}
+          <div class="chal">
+            <div><p class="guidance">${esc(typeset(CHALLENGE.back.guidance))}</p><div class="chal-lines">${challengeLinesHtml(CHALLENGE.back.lines, ucTable.useCase, "usecase", `data-table="${ucTable.id}"`)}</div></div>
+            <div class="chal-preview"><div class="preview-frame" id="preview-back"></div><p class="preview-note" id="preview-back-note" aria-live="polite"></p></div>
+          </div>
+        </section>` : ""}
+        <section class="panel" aria-labelledby="tables-h">
+          <div class="panel-head"><div><h2 id="tables-h">Tables</h2><p class="sub">One scribe usually logs one table. Add every table you log on this device.</p></div><button type="button" class="btn btn-secondary" data-act="add-table">${IC.plus}Add table</button></div>
+          <div class="tables">${tables}</div>
+        </section>
+      </div>
+    </div>`;
+  renderChallengePreview("front");
+  if (w.session === "deep-dive") renderChallengePreview("back");
+}
+RENDER.setup = renderSetup;
+
+function onSetupInput(el) {
+  const w = ws();
+  const bind = el.dataset.bind;
+  if (bind === "client") {
+    w.client = el.value;
+    renderHeader();
+    const item = document.querySelector(`.ws-item[data-id="${CSS.escape(w.id)}"] .t`);
+    if (item) item.textContent = w.client || "Untitled workshop";
+    renderChallengePreview("front");
+    renderChallengePreview("back");
+  }
+  else if (bind === "date") { w.date = isoDate(el.value) || w.date; renderHeader(); }
+  else if (bind === "front") { w.challenge.front[+el.dataset.line][+el.dataset.blank] = el.value; renderChallengePreview("front"); }
+  else if (bind === "usecase") { const t = tableById(el.dataset.table); if (t) { t.useCase[+el.dataset.line][+el.dataset.blank] = el.value; renderChallengePreview("back"); } }
+  else if (bind === "table-name") { const t = tableById(el.dataset.table); if (t) t.name = el.value; }
+  else if (bind === "table-players") { const t = tableById(el.dataset.table); if (t) t.players = el.value.split(",").map(str).filter(Boolean); }
+  else return false;
+  touch();
+  return true;
+}
+
+async function deleteWorkshop() {
+  const w = ws();
+  const ok = await confirmDialog({
+    title: `Delete ${w.client || "this workshop"}?`,
+    body: `This removes the workshop and its ${plural(w.entries.length, "note")} from this browser. Download a backup first if you might need them.`,
+    confirm: "Delete workshop",
+  });
+  if (!ok) return;
+  db.workshops = db.workshops.filter((x) => x.id !== w.id);
+  if (!db.workshops.length) db.workshops.push(newWorkshop());
+  db.activeId = db.workshops[0].id;
+  persist();
+  rerender();
+  toast("Workshop deleted");
+}
+function duplicateWorkshop() {
+  const w = ws();
+  const copy = newWorkshop({
+    client: w.client ? `${w.client} (copy)` : "",
+    date: w.date,
+    session: w.session,
+    challenge: JSON.parse(JSON.stringify(w.challenge)),
+    tables: w.tables.map((t) => ({ name: t.name, players: [...t.players], useCase: JSON.parse(JSON.stringify(t.useCase)) })),
+  });
+  db.workshops.unshift(copy);
+  db.activeId = copy.id;
+  persist();
+  rerender();
+  toast("Setup duplicated without notes");
+}
+async function removeTable(id) {
+  const w = ws();
+  const t = tableById(id);
+  if (!t || w.tables.length < 2) return;
+  const n = w.entries.filter((e) => e.table === id).length;
+  if (n) {
+    const ok = await confirmDialog({ title: `Remove ${t.name}?`, body: `${plural(n, "note")} logged at ${t.name} will be removed with it.`, confirm: "Remove table and notes" });
+    if (!ok) return;
+  }
+  w.tables = w.tables.filter((x) => x.id !== id);
+  w.entries = w.entries.filter((e) => e.table !== id);
+  touch();
+  rerender();
+}
+
+// =====================================================================================
+// Log (in-room scribe)
+// =====================================================================================
+const DRAFT_FIELDS = ["#f-text", "#f-who", "#f-ask", "#f-how"];
+const logState = { table: null, lens: null, card: null, action: null, type: "answer", outcome: "answered", tag: null, conf: false, link: "", zoneLens: null, query: "", active: 0, error: "" };
+function logReset(full) {
+  Object.assign(logState, { card: null, action: null, type: "answer", outcome: "answered", tag: null, conf: false, link: "", zoneLens: null, error: "", query: "" });
+  if (full) { logState.lens = null; logState.table = null; DRAFT_FIELDS.forEach((sel) => { const el = $(sel); if (el) el.value = ""; }); }
+  const q = document.getElementById("card-q");
+  if (q) q.value = "";
+}
+function sessionLenses() { return SESSION[ws().session].lenses.map((id) => LENS[id]); }
+function logTable() {
+  const w = ws();
+  if (!tableById(logState.table)) logState.table = (w.ui.logTable && tableById(w.ui.logTable) ? w.ui.logTable : w.tables[0].id);
+  return tableById(logState.table);
+}
+function suggestions(q) {
+  const w = ws();
+  const codes = sessionCodes(w.session);
+  const query = str(q).toLowerCase();
+  const out = [];
+  if (!query) return out;
+  const exact = cardOf(query);
+  if (exact) out.push({ kind: "card", key: exact.code, inDeck: codes.includes(exact.code) });
+  codes.forEach((code) => {
+    const c = cardOf(code);
+    if (exact && code === exact.code) return;
+    const hay = `${code} ${c.card.title} ${c.lens.name}`.toLowerCase();
+    if (code.toLowerCase().startsWith(query) || hay.includes(query)) out.push({ kind: "card", key: code, inDeck: true });
+  });
+  ACTIONS.forEach((a) => { if (`${a.name} ${a.id}`.toLowerCase().includes(query)) out.push({ kind: "action", key: a.id, inDeck: true }); });
+  if ("ground truth".includes(query) && query.length > 1) out.push({ kind: "type", key: "ground-truth", inDeck: true });
+  return out.slice(0, 12);
+}
+function optionHtml(s, i) {
+  const sel = i === logState.active;
+  if (s.kind === "card") {
+    const c = cardOf(s.key);
+    return `<li class="opt" role="option" id="opt-${i}" aria-selected="${sel}" data-pick="card" data-key="${s.key}">${lensTile(c.lens, 26)}<span class="oc">${s.key}</span><span class="ot">${esc(typeset(c.card.title))}</span>${s.inDeck ? "" : `<span class="on">Not in this deck</span>`}</li>`;
+  }
+  if (s.kind === "action") {
+    const a = ACTION[s.key];
+    return `<li class="opt" role="option" id="opt-${i}" aria-selected="${sel}" data-pick="action" data-key="${s.key}">${darkTile(a.glyph, 26)}<span class="ot"><b>${esc(a.name)}</b></span><span class="on">Action</span></li>`;
+  }
+  return `<li class="opt" role="option" id="opt-${i}" aria-selected="${sel}" data-pick="type" data-key="${s.key}">${darkTile(ZONES.groundTruths.glyph, 26)}<span class="ot"><b>${esc(TYPE[s.key].label)}</b></span><span class="on">No card</span></li>`;
+}
+function renderCombo() {
+  const list = $("#card-list");
+  const input = $("#card-q");
+  if (!list || !input) return;
+  const sug = suggestions(logState.query);
+  if (logState.active >= sug.length) logState.active = 0;
+  list.innerHTML = sug.map(optionHtml).join("");
+  const open = sug.length > 0 && document.activeElement === input;
+  list.hidden = !open;
+  input.setAttribute("aria-expanded", String(open));
+  if (open) input.setAttribute("aria-activedescendant", `opt-${logState.active}`);
+  else input.removeAttribute("aria-activedescendant");
+}
+function pickFromCombo(i) {
+  const sug = suggestions(logState.query)[i];
+  if (!sug) {
+    logState.error = logState.query ? `No card matches “${logState.query}”. Type a code such as ${sessionCodes(ws().session)[3]}.` : "";
+    syncCompose();
+    return;
+  }
+  logState.query = "";
+  $("#card-q").value = "";
+  if (sug.kind === "card") selectCard(sug.key);
+  else if (sug.kind === "action") selectAction(sug.key);
+  else selectType(sug.key);
+  const ta = $("#f-text");
+  if (ta) ta.focus();
+}
+function selectCard(code) {
+  const c = cardOf(code);
+  if (!c) return;
+  logState.card = c.code;
+  logState.lens = c.lens.id;
+  if (logState.action && logState.action !== "build-on-it") logState.action = null;
+  if (!logState.action) logState.type = "answer";
+  logState.error = "";
+  renderLogDynamic();
+}
+function selectAction(id) {
+  const a = ACTION[id];
+  if (!a) return;
+  logState.action = id;
+  logState.card = null;
+  logState.type = a.logsAs;
+  logState.link = defaultLink(a.logsAs);
+  logState.zoneLens = null;
+  logState.error = "";
+  renderLogDynamic();
+}
+function selectType(type) {
+  logState.type = type;
+  if (type === "cause" || type === "their-side") logState.link = logState.link || defaultLink(type);
+  if (type === "find-out" || type === "ground-truth" || type === "parked") logState.outcome = "answered";
+  logState.error = "";
+  renderLogDynamic();
+}
+/**
+ * The note an action most likely responds to, for Log and Spotlight alike. Their side: the last
+ * answer. Ask why: the newest pain (a Friction answer), else a tagged number, else any number.
+ * Never a confidential note by default: Spotlight runs on a shared screen.
+ */
+function defaultLinkFor(type, tableId) {
+  const c = linkCandidates(tableId, ws().session).filter((e) => !e.confidential);
+  if (type === "their-side") return c[0] ? c[0].id : "";
+  if (type === "cause") {
+    const pain = c.find((e) => e.lens === "friction" && e.type === "answer") || c.find((e) => e.tag) || c.find((e) => /\d/.test(e.text.replace(/\b[A-Z]+\/?\d+[A-Z]*\b/g, "")));
+    return (pain || c.find((e) => e.type === "answer") || c[0] || { id: "" }).id;
+  }
+  return "";
+}
+const defaultLink = (type) => defaultLinkFor(type, logState.table);
+function renderLog() {
+  const w = ws();
+  const t = logTable();
+  // Rebuilding the view must not wipe what the scribe is typing.
+  const draft = DRAFT_FIELDS.map((sel) => ($(sel) ? $(sel).value : ""));
+  $("#view-log").innerHTML = `
+    <h1 class="sr-only" id="log-h">Log answers</h1>
+    <div class="log-grid">
+      <section class="panel picker" aria-label="Pick a card">
+        <div class="picker-cols">
+          <div class="stack">
+            <div class="pick-block" id="log-tables"></div>
+            <div class="pick-block combo">
+              <label class="label" for="card-q">Card</label>
+              <input class="input" id="card-q" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="card-list" autocomplete="off" spellcheck="false" placeholder="Type a code like F4, a title, or an action" data-fk="card-q">
+              <ul class="combo-list" id="card-list" role="listbox" aria-label="Matching cards" tabindex="-1" hidden></ul>
+            </div>
+          </div>
+          <div class="stack" id="log-pick"></div>
+        </div>
+      </section>
+      <section class="panel compose-panel" aria-label="Log an entry">
+        <form class="compose" id="compose-form" novalidate>
+        <div class="compose-card" id="compose-card"></div>
+        <div class="compose-form">
+          <div class="compose-title" id="compose-title"></div>
+          <fieldset class="field"><legend class="label" id="type-l">Entry type</legend><div class="seg" role="radiogroup" aria-labelledby="type-l" id="f-type"></div></fieldset>
+          <div class="field" id="f-link-wrap" hidden><label class="label" for="f-link" id="f-link-label">Responds to</label><select class="input" id="f-link" data-fk="f-link"></select></div>
+          <fieldset class="field" id="f-zone-wrap" hidden><legend class="label" id="f-zone-label">Lens chosen</legend><div class="seg" role="radiogroup" aria-labelledby="f-zone-label" id="f-zone"></div></fieldset>
+          <div class="field"><label class="label" for="f-text" id="f-text-label">Answer, in the speaker’s words</label><textarea class="input" id="f-text" rows="3" data-fk="f-text" aria-describedby="f-text-hint"></textarea><p class="hint" id="f-text-hint"></p></div>
+          <div class="grid-2">
+            <div class="field"><label class="label" for="f-who" id="f-who-label">Who answered <span class="lbl-note">(optional)</span></label><input class="input" id="f-who" list="players-dl" autocomplete="off" data-fk="f-who"></div>
+            <div class="field" id="f-ask-wrap" hidden><label class="label" for="f-ask">Who would know</label><input class="input" id="f-ask" autocomplete="off" data-fk="f-ask" placeholder="A name or a role"></div>
+            <div class="field" id="f-how-wrap" hidden><label class="label" for="f-how">How the table knows</label><input class="input" id="f-how" autocomplete="off" data-fk="f-how" placeholder="Who does the work, which report, which system"></div>
+          </div>
+        </div>
+        <div class="compose-foot">
+          <fieldset class="field" id="f-outcome-wrap"><legend class="label" id="outcome-l">Outcome</legend><div class="seg" role="radiogroup" aria-labelledby="outcome-l" id="f-outcome"></div></fieldset>
+          <div class="foot-row">
+            <fieldset class="field"><legend class="label" id="tag-l">Number</legend><div class="seg" role="radiogroup" aria-labelledby="tag-l" id="f-tag"></div></fieldset>
+            <label class="check"><input type="checkbox" id="f-conf" data-fk="f-conf"> Confidential</label>
+            <div class="save-row">
+              <p class="error" id="f-error" role="alert"></p>
+              <button type="submit" class="btn btn-primary" id="f-save" data-fk="f-save">Save <kbd>Enter</kbd></button>
+            </div>
+          </div>
+        </div>
+        </form>
+      </section>
+      <section class="panel recent" aria-labelledby="recent-h">
+        <div class="panel-head" style="margin:0"><h2 id="recent-h">${esc(t.name)}: latest</h2><button type="button" class="btn btn-secondary" data-act="undo" data-fk="undo-log">${IC.undo}Undo last</button></div>
+        <ol class="recent-list" id="recent-list"></ol>
+      </section>
+    </div>`;
+  DRAFT_FIELDS.forEach((sel, i) => { const el = $(sel); if (el) el.value = draft[i]; });
+  $("#card-q").value = logState.query;
+  renderLogDynamic();
+  updateUndoButtons();
+}
+RENDER.log = renderLog;
+
+function renderLogDynamic() {
+  if (db.view !== "log" || !$("#log-pick")) return;
+  keepFocus(() => {
+    renderLogTables();
+    renderPicker();
+    renderComposeCard();
+    syncCompose();
+    renderRecent();
+    renderCombo();
+  });
+}
+function renderLogTables() {
+  const w = ws();
+  const t = logTable();
+  $("#log-tables").innerHTML = w.tables.length > 1
+    ? `<span class="label" id="lt-l">Table</span><div class="seg" role="radiogroup" aria-labelledby="lt-l">${w.tables.map((x) => `<button type="button" role="radio" aria-checked="${x.id === t.id}" tabindex="${x.id === t.id ? 0 : -1}" data-act="log-table" data-id="${esc(x.id)}" data-fk="lt-${esc(x.id)}">${esc(x.name)}</button>`).join("")}</div>`
+    : `<span class="label">Table</span><p style="font-weight:700;font-size:17px">${esc(t.name)}</p>`;
+  const h = $("#recent-h");
+  if (h) h.textContent = `${t.name}: latest`;
+}
+function renderPicker() {
+  const w = ws();
+  const lenses = sessionLenses();
+  if (!logState.lens || !lenses.some((l) => l.id === logState.lens)) logState.lens = lenses[0].id;
+  const lens = LENS[logState.lens];
+  const counts = {};
+  w.entries.filter((e) => e.table === logState.table && e.session === w.session && e.card && e.outcome === "answered").forEach((e) => { counts[e.card] = (counts[e.card] || 0) + 1; });
+  $("#log-pick").innerHTML = `
+    <div class="pick-block"><span class="label" id="lens-l">${esc(LABELS.lensPicker || "Choose a lens")}</span>
+      <div class="lens-grid" role="radiogroup" aria-labelledby="lens-l">${lenses.map((l) => `<button type="button" class="lens-btn" role="radio" aria-checked="${l.id === lens.id}" tabindex="${l.id === lens.id ? 0 : -1}" data-act="pick-lens" data-id="${l.id}" data-fk="pl-${l.id}">${lensTile(l, 38)}<span>${esc(l.name)}</span><span class="code">${l.code}</span></button>`).join("")}</div>
+    </div>
+    <div class="pick-block"><span class="label" id="num-l">${esc(lens.name)} cards</span>
+      <div class="num-grid" role="group" aria-labelledby="num-l">${lens.cards.map((c) => { const code = lens.code + c.n; const n = counts[code] || 0; return `<button type="button" class="num-btn" aria-pressed="${logState.card === code}" data-act="pick-card" data-id="${code}" data-fk="pc-${code}" aria-label="${code} ${esc(c.title)}${n ? `, ${plural(n, "answer")} logged` : ""}" title="${code} ${esc(typeset(c.title))}">${c.n}${n ? `<span class="cnt" aria-hidden="true">${n}</span>` : ""}</button>`; }).join("")}</div>
+    </div>
+    <div class="pick-block"><span class="label" id="act-l">Action cards</span>
+      <div class="act-grid" role="group" aria-labelledby="act-l">${ACTIONS.map((a) => `<button type="button" class="act-btn" aria-pressed="${logState.action === a.id}" data-act="pick-action" data-id="${a.id}" data-fk="pa-${a.id}" title="${esc(typeset(a.effect))}">${darkTile(a.glyph, 34)}<span>${esc(a.name)}</span></button>`).join("")}</div>
+    </div>`;
+}
+function renderComposeCard() {
+  const box = $("#compose-card");
+  if (!box) return;
+  let key = null;
+  let cap = "";
+  if (logState.card) {
+    key = logState.card;
+    const c = cardOf(key);
+    cap = logState.action === "build-on-it" ? `Played with <b>${esc(ACTION["build-on-it"].name)}</b>` : sessionCodes(ws().session).includes(c.code) ? "" : `Not in the ${esc(SESSION[ws().session].name)} deck`;
+  } else if (logState.action) {
+    key = logState.action;
+    cap = logState.action === "build-on-it" ? `Now pick the numbered card played with it.` : `<b>${esc(ACTION[logState.action].effect)}</b>`;
+  } else {
+    cap = logState.type === "ground-truth" ? "Ground truths are logged without a card." : "Pick a card, or type its code.";
+  }
+  const z = window.innerWidth < 1360 && window.innerWidth >= 700 ? 0.8 : 1;
+  box.style.width = window.innerWidth >= 700 ? `${Math.round(242 * z)}px` : "";
+  box.innerHTML = (key ? cardHtml(key, z) : cardHtml("back", z)) + (cap ? `<p class="compose-cap">${cap}</p>` : "");
+}
+function textLabels() {
+  const o = logState.outcome;
+  const t = logState.type;
+  if (t === "find-out" || o === "find-out") return ["Question for Find out", "The question the table couldn’t answer."];
+  if (t === "ground-truth") return ["What the table now knows", "One thing the table now knows, said in one sentence."];
+  if (t === "cause") return ["Cause", "The cause behind the pain or number, one the team could change."];
+  if (t === "their-side") return ["Their side", "A real group the last answer affects, and one thing they see or do because of it."];
+  if (t === "new-angle") return ["New angle", "The part of the challenge the table has said least about."];
+  if (t === "parked") return ["Parking lot", "A fix or idea that belongs later."];
+  if (o === "name-it") return ["Answer (optional)", "The answer that was sent back, if you want to keep it."];
+  return ["Answer, in the speaker’s words", `Tag any number ${TAGS.map((x) => x.label.toLowerCase()).join(" or ")}.`];
+}
+function syncCompose() {
+  const form = $("#compose-form");
+  if (!form) return;
+  const w = ws();
+  const t = logState.type;
+  // title line
+  let title = "";
+  if (logState.card) {
+    const c = cardOf(logState.card);
+    title = `<span class="code">${c.code}</span><span class="ttl">${esc(typeset(c.card.title))}</span><span class="ln">${esc(c.lens.name)}${sessionCodes(w.session).includes(c.code) ? "" : " · not in this session’s deck"}</span>`;
+  } else if (logState.action) {
+    title = `<span class="code">${esc(ACTION[logState.action].name)}</span><span class="ln">Action card</span>`;
+  } else {
+    title = `<span class="ttl">No card selected</span>`;
+  }
+  if (logState.card || logState.action) title += `<button type="button" class="btn btn-ghost" data-act="clear-card" style="margin-left:auto;padding:0 10px">Clear <kbd>Esc</kbd></button>`;
+  $("#compose-title").innerHTML = title;
+  // entry type
+  $("#f-type").innerHTML = TYPES.map((x) => `<button type="button" role="radio" aria-checked="${x.id === t}" tabindex="${x.id === t ? 0 : -1}" data-act="type" data-id="${esc(x.id)}" data-fk="ty-${esc(x.id)}">${esc(x.label)}</button>`).join("");
+  // link
+  const needsLink = t === "cause" || t === "their-side" || (t === "answer" && logState.action === "build-on-it");
+  $("#f-link-wrap").hidden = !needsLink;
+  if (needsLink) {
+    const cands = linkCandidates(logState.table, w.session).slice(0, 40);
+    $("#f-link-label").textContent = t === "answer" ? "Builds on" : t === "cause" ? "Explains (the pain or number read out)" : "Responds to (the last answer)";
+    const none = t === "answer" ? "Not linked" : "A note not in the log";
+    $("#f-link").innerHTML = `<option value="">${none}</option>` + cands.map((e) => `<option value="${esc(e.id)}" ${e.id === logState.link ? "selected" : ""}>${esc(linkLabel(e))}</option>`).join("");
+    if (!cands.some((e) => e.id === logState.link)) logState.link = "";
+  }
+  // lens zone (new angle, or a cause/their side with nothing to hang it under)
+  const linked = logState.link ? entryById(logState.link) : null;
+  const needsZone = t === "new-angle" || ((t === "cause" || t === "their-side") && !linked && !logState.card) || (t === "answer" && !logState.card);
+  $("#f-zone-wrap").hidden = !needsZone;
+  if (needsZone) {
+    $("#f-zone-label").textContent = t === "new-angle" ? "Lens chosen" : "Lens zone";
+    $("#f-zone").innerHTML = sessionLenses().map((l) => `<button type="button" role="radio" aria-checked="${l.id === logState.zoneLens}" tabindex="${l.id === logState.zoneLens || (!logState.zoneLens && l === sessionLenses()[0]) ? 0 : -1}" data-act="zone" data-id="${l.id}" data-fk="zn-${l.id}">${lensTile(l, 22)}${esc(l.name)}</button>`).join("");
+  }
+  // text labels
+  const [label, hint] = textLabels();
+  $("#f-text-label").textContent = label;
+  $("#f-text-hint").textContent = hint;
+  const isFind = t === "find-out" || logState.outcome === "find-out";
+  $("#f-ask-wrap").hidden = !isFind;
+  $("#f-how-wrap").hidden = t !== "ground-truth";
+  $("#f-who-label").innerHTML = `${t === "cause" && logState.action === "ask-why" ? "Who named the cause" : t === "ground-truth" ? "Who said it" : "Who answered"} <span class="lbl-note">(optional)</span>`;
+  // outcome
+  const showOutcome = t !== "find-out";
+  $("#f-outcome-wrap").hidden = !showOutcome;
+  $("#f-outcome").innerHTML = OUTCOMES.map((o, i) => `<button type="button" role="radio" aria-checked="${o.id === logState.outcome}" tabindex="${o.id === logState.outcome ? 0 : -1}" data-act="outcome" data-id="${o.id}" data-fk="oc-${o.id}" aria-keyshortcuts="Alt+${i + 1}">${esc(o.label)} <kbd>${ALT}+${i + 1}</kbd></button>`).join("");
+  // number tag
+  const tagOpts = [{ id: "", label: "None" }, ...TAGS];
+  $("#f-tag").innerHTML = tagOpts.map((o) => `<button type="button" role="radio" aria-checked="${(logState.tag || "") === o.id}" tabindex="${(logState.tag || "") === o.id ? 0 : -1}" data-act="tag" data-id="${o.id}" data-fk="tg-${o.id || "none"}" ${o.id ? `title="${ALT}+${o.label[0]}"` : ""}>${esc(o.label)}</button>`).join("");
+  $("#f-conf").checked = logState.conf;
+  $("#f-error").textContent = logState.error;
+}
+function renderRecent() {
+  const list = $("#recent-list");
+  if (!list) return;
+  const w = ws();
+  const items = w.entries.filter((e) => e.table === logState.table && e.session === w.session).sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 40);
+  list.innerHTML = items.length
+    ? items.map((e) => recentItemHtml(e)).join("")
+    : `<li class="empty">Nothing logged at this table in ${esc(SESSION[w.session].name)} yet. Pick a card, type the answer, and press <b>Enter</b>.</li>`;
+}
+function metaBits(e, { table = false } = {}) {
+  const bits = [];
+  if (e.who) bits.push(esc(e.who));
+  if (table) bits.push(esc(tableName(e.table)));
+  if (e.tag) bits.push(esc(TAG[e.tag].label));
+  if (e.outcome !== "answered") bits.push(esc(OUTCOME[e.outcome].label));
+  if (e.type === "find-out" && e.askWho) bits.push(`Who would know: ${esc(e.askWho)}`);
+  if (e.type === "ground-truth" && e.how) bits.push(`How we know: ${esc(e.how)}`);
+  if (e.confidential) bits.push("Confidential");
+  return bits;
+}
+function recentItemHtml(e) {
+  const meta = metaBits(e);
+  const code = entryCode(e);
+  const typeText = typeLabel(e) || TYPE[e.type].label;
+  // An action note's code is the action name; don't repeat it as the type.
+  const kind = typeText === code ? "" : typeText;
+  return `<li class="ri"><button type="button" class="ri-main" data-act="edit" data-id="${esc(e.id)}" data-fk="ri-${esc(e.id)}" aria-label="Edit ${esc([code, kind].filter(Boolean).join(" "))}: ${esc(shortText(e.text, 80))}">
+    <span class="ri-top">${zoneTile(zoneOf(e), 20)}<b>${esc(code || kind)}</b>${code && kind ? `<span>${esc(kind)}</span>` : ""}<span class="tm">${esc(fmtTime(e.at))}</span></span>
+    <span class="ri-text">${e.text ? esc(e.text) : `<span class="muted">No text</span>`}</span>
+    ${meta.length ? `<span class="ri-meta">${meta.join(" · ")}</span>` : ""}
+  </button><button type="button" class="icon-btn" data-act="star" data-id="${esc(e.id)}" aria-pressed="${e.starred}" aria-label="${e.starred ? "Remove star" : "Star as a best answer"}" data-fk="rs-${esc(e.id)}">${e.starred ? IC.starOn : IC.star}</button></li>`;
+}
+function saveLog() {
+  const w = ws();
+  const t = logState.type;
+  const text = str($("#f-text").value);
+  const who = str($("#f-who").value);
+  const askWho = str($("#f-ask").value);
+  const how = str($("#f-how").value);
+  const outcome = t === "find-out" ? "answered" : logState.outcome;
+  const fail = (msg, focusSel) => { logState.error = msg; syncCompose(); if (focusSel) $(focusSel).focus(); };
+  if (!text && outcome !== "name-it") return fail(`Type the ${textLabels()[0].toLowerCase()} first.`, "#f-text");
+  if (t === "answer" && logState.action === "build-on-it" && !logState.card) return fail("Pick the numbered card played with Build on it.", "#card-q");
+  const linked = logState.link ? entryById(logState.link) : null;
+  let lens = null;
+  if (t === "answer") lens = logState.card ? cardOf(logState.card).lens.id : logState.zoneLens;
+  else if (t === "cause" || t === "their-side") lens = linked && LENS[zoneOf(linked)] ? zoneOf(linked) : logState.card ? cardOf(logState.card).lens.id : logState.zoneLens;
+  else if (t === "new-angle") lens = logState.zoneLens;
+  else lens = logState.card ? cardOf(logState.card).lens.id : null;
+  if (LENS_TYPES.has(t) && !lens) return fail(t === "new-angle" ? "Choose the lens the player chose." : "Choose the lens zone for this note.");
+  const isFind = t === "find-out" || outcome === "find-out";
+  const e = addEntry({
+    table: logState.table,
+    card: logState.card,
+    action: logState.action,
+    lens,
+    type: isFind ? "find-out" : t,
+    fromType: isFind && t !== "find-out" ? t : null,
+    outcome: isFind ? "answered" : outcome,
+    text, who,
+    tag: logState.tag,
+    confidential: logState.conf,
+    link: linked ? linked.id : null,
+    askWho: isFind ? askWho : "",
+    how: t === "ground-truth" ? how : "",
+    source: "log",
+  });
+  const where = zoneName(zoneOf(e));
+  const label = `${entryCode(e) ? entryCode(e) + " " : ""}${outcome === "name-it" ? "sent back with Name it" : `saved to ${where}`}`;
+  undoToast(label.charAt(0).toUpperCase() + label.slice(1));
+  // reset for the next turn
+  $("#f-text").value = "";
+  $("#f-who").value = "";
+  $("#f-ask").value = "";
+  $("#f-how").value = "";
+  logReset(false);
+  logState.query = "";
+  $("#card-q").value = "";
+  renderLogDynamic();
+  $("#card-q").focus();
+  return e;
+}
+
+// =====================================================================================
+// Spotlight (remote and hybrid)
+// =====================================================================================
+const SP_UI_BLANK = { text: "", askWho: "", link: "", lens: null, tag: null, conf: false, error: "" };
+let spUi = { ...SP_UI_BLANK };
+let ticker = null;
+function mulberry32(a) {
+  return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+/** Lenses in play: a session with games (Full game) plays one game's lenses at a time. */
+const spGames = (sid) => SESSION[sid].games || null;
+const spLenses = (sid, game) => { const g = spGames(sid); return g ? g[Math.min(game || 0, g.length - 1)].lenses : SESSION[sid].lenses; };
+function spDeckKeys(sid, game = 0) {
+  const s = SESSION[sid];
+  const keys = spLenses(sid, game).flatMap((id) => LENS[id].cards.map((c) => LENS[id].code + c.n));
+  if (s.includeActions) Object.entries(s.actionCounts || {}).forEach(([id, n]) => { for (let i = 1; i <= n; i++) keys.push(`${id}#${i}`); });
+  return keys;
+}
+function shuffle(arr, seed) {
+  const rnd = mulberry32(seed);
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+function spState() {
+  const w = ws();
+  let sp = w.spotlight;
+  if (!sp || sp.session !== w.session || !tableById(sp.table)) {
+    const prev = sp || {};
+    const seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0;
+    sp = w.spotlight = {
+      session: w.session,
+      table: tableById(prev.table) ? prev.table : (tableById(logState.table) ? logState.table : w.tables[0].id),
+      seed, game: 0, order: shuffle(spDeckKeys(w.session, 0), seed), pos: 0, turn: 0, dir: 1, current: null,
+      phase: "idle", running: false, endsAt: 0, remaining: 0, total: 0,
+      readSeconds: Number.isFinite(prev.readSeconds) ? prev.readSeconds : SPOT_SECONDS.read,
+      answerSeconds: Number.isFinite(prev.answerSeconds) ? prev.answerSeconds : SPOT_SECONDS.answer,
+      nextLens: null, buildOn: false, drawn: 0,
+    };
+  }
+  return sp;
+}
+const spPlayers = () => (tableById(spState().table) || ws().tables[0]).players;
+const mod = (n, m) => ((n % m) + m) % m;
+function spPlayerAt(turn) { const p = spPlayers(); return p.length ? p[mod(turn, p.length)] : ""; }
+function spNow() { const sp = spState(); return spPlayerAt(sp.current ? sp.current.turn : sp.turn); }
+function spNextTurn() { const sp = spState(); return (sp.current ? sp.current.turn : sp.turn) + sp.dir; }
+function spAdvance(steps) { const sp = spState(); const n = Math.max(1, spPlayers().length); sp.turn = mod((sp.current ? sp.current.turn : sp.turn) + sp.dir * steps, n); }
+// Build on it has no move of its own (the same player draws again), so it gets no timer.
+const SP_INSTANT = new Set(["build-on-it"]);
+function startPhase(phase) {
+  const sp = spState();
+  sp.phase = phase;
+  const secs = phase === "read" ? sp.readSeconds : phase === "answer" ? sp.answerSeconds : 0;
+  sp.total = secs * 1000;
+  sp.remaining = secs * 1000;
+  sp.running = phase === "read" || phase === "answer";
+  sp.endsAt = Date.now() + sp.remaining;
+  sp.warned = false;
+  if (phase === "read") announce(`${spNow() ? spNow() + ". " : ""}Read the card: ${secs} seconds.`, "sr-timer");
+  if (phase === "answer") announce(`Answer: ${secs} seconds.`, "sr-timer");
+  ensureTicker();
+}
+function ensureTicker() { if (!ticker) ticker = setInterval(spTick, 200); }
+function stopTicker() { if (ticker) { clearInterval(ticker); ticker = null; } }
+function spTick() {
+  const w = ws();
+  const sp = w && w.spotlight;
+  if (!sp) return;
+  if (sp.running) {
+    const rem = sp.endsAt - Date.now();
+    if (rem <= 0) {
+      if (sp.phase === "read") { startPhase("answer"); persist(); }
+      else { sp.phase = "time"; sp.running = false; sp.remaining = 0; announce("Time.", "sr-timer"); persist(); }
+    } else {
+      sp.remaining = rem;
+      if (sp.phase === "answer" && !sp.warned && rem <= 10000 && sp.total > 15000) { sp.warned = true; announce("10 seconds.", "sr-timer"); }
+    }
+  }
+  if (db.view === "spotlight") updateTimerUi();
+  if (!sp.running && sp.phase !== "read" && sp.phase !== "answer") stopTicker();
+}
+function fmtClock(ms) { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${pad2(s % 60)}`; }
+function updateTimerUi() {
+  const sp = spState();
+  const clock = $("#sp-clock");
+  if (!clock) return;
+  const phaseLabel = { idle: "Ready", read: "Read", answer: "Answer", time: "Time", action: "Action card · no timer" }[sp.phase] || "Ready";
+  const timed = sp.phase === "read" || sp.phase === "answer";
+  $("#sp-phase").textContent = sp.running || !timed ? phaseLabel : `${phaseLabel} · paused`;
+  clock.textContent = sp.phase === "idle" ? fmtClock(sp.readSeconds * 1000) : sp.phase === "action" ? fmtClock(0) : fmtClock(sp.remaining);
+  clock.classList.toggle("is-time", sp.phase === "time");
+  clock.closest(".sp-clock-wrap").classList.toggle("is-action", sp.phase === "action");
+  const pct = sp.phase === "idle" ? 100 : sp.total ? Math.max(0, Math.min(100, (sp.remaining / sp.total) * 100)) : 0;
+  $(".sp-bar span").style.width = `${pct}%`;
+  const sk = $("#sp-skip");
+  if (sk) sk.disabled = sp.phase !== "read";
+  const pb = $("#sp-pause");
+  if (pb) {
+    const canPause = sp.phase === "read" || sp.phase === "answer";
+    pb.disabled = !canPause;
+    pb.innerHTML = sp.running || !canPause ? `${IC.pause}Pause <kbd>P</kbd>` : `${IC.play}Resume <kbd>P</kbd>`;
+  }
+}
+function spPause() {
+  const sp = spState();
+  if (sp.phase !== "read" && sp.phase !== "answer") return;
+  if (sp.running) { sp.running = false; sp.remaining = Math.max(0, sp.endsAt - Date.now()); announce("Timer paused.", "sr-timer"); }
+  else { sp.running = true; sp.endsAt = Date.now() + sp.remaining; announce("Timer resumed.", "sr-timer"); ensureTicker(); }
+  persist();
+  updateTimerUi();
+}
+function spAdjust(deltaSec) {
+  const sp = spState();
+  if (sp.phase === "read" || sp.phase === "answer") {
+    const rem = Math.max(1000, (sp.running ? sp.endsAt - Date.now() : sp.remaining) + deltaSec * 1000);
+    sp.remaining = rem;
+    sp.total = Math.max(sp.total, rem);
+    if (sp.running) sp.endsAt = Date.now() + rem;
+    announce(`${fmtClock(rem)} left.`, "sr-timer");
+  } else if (sp.phase === "time" && sp.current && deltaSec > 0) {
+    // Time is up and the host gives a little more: the answer timer runs again.
+    sp.phase = "answer";
+    sp.total = sp.remaining = deltaSec * 1000;
+    sp.running = true;
+    sp.endsAt = Date.now() + sp.remaining;
+    sp.warned = true;
+    announce(`${deltaSec} more seconds.`, "sr-timer");
+    ensureTicker();
+  } else {
+    sp.answerSeconds = Math.max(5, Math.min(600, sp.answerSeconds + deltaSec));
+    toast(`Answer timer set to ${sp.answerSeconds} seconds`);
+  }
+  persist();
+  renderSpotlight();
+}
+function spDraw() {
+  const sp = spState();
+  if (!spPlayers().length) { spUi.error = "Add the players first, in turn order."; renderSpotlight(); const p = $("#sp-players"); if (p) p.focus(); return; }
+  if (sp.current) {
+    if (actionIdOf(sp.current.key) === "build-on-it") { sp.buildOn = true; sp.current = null; }
+    else return;
+  }
+  if (sp.pos >= sp.order.length) { spUi.error = spHasNextGame(sp) ? `${spGameName(sp)} is done. Start ${spGames(ws().session)[(sp.game || 0) + 1].name} to keep going.` : "The deck is empty. Shuffle a new deck to keep going."; renderSpotlight(); return; }
+  if (sp.nextLens) {
+    const code = LENS[sp.nextLens].code;
+    const idx = sp.order.findIndex((k, i) => i >= sp.pos && !isActionKey(k) && cardOf(k) && cardOf(k).lens.code === code);
+    if (idx > sp.pos) { const [k] = sp.order.splice(idx, 1); sp.order.splice(sp.pos, 0, k); }
+    sp.nextLens = null;
+  }
+  const key = sp.order[sp.pos++];
+  sp.current = { key, turn: sp.turn, at: nowIso() };
+  sp.drawn = (sp.drawn || 0) + 1;
+  const aid = isActionKey(key) ? actionIdOf(key) : null;
+  spUi = { ...SP_UI_BLANK };
+  if (aid === "their-side") spUi.link = defaultSpLink("their-side");
+  if (aid === "ask-why") spUi.link = defaultSpLink("cause");
+  startPhase(aid && SP_INSTANT.has(aid) ? "action" : "read");
+  persist();
+  renderSpotlight();
+  const ta = $("#sp-text");
+  if (ta) ta.focus({ preventScroll: true });
+  else { const d = $("#sp-draw"); if (d) d.focus({ preventScroll: true }); }
+}
+const defaultSpLink = (type) => defaultLinkFor(type, spState().table);
+const spHasNextGame = (sp) => { const g = spGames(ws().session); return !!g && (sp.game || 0) < g.length - 1; };
+const spGameName = (sp) => { const g = spGames(ws().session); return g ? g[Math.min(sp.game || 0, g.length - 1)].name : ""; };
+/** Put a drawn card back into the undrawn part of the deck, not on top. */
+function spReinsert(sp, key) {
+  const idx = sp.order.lastIndexOf(key, sp.pos - 1);
+  if (idx >= 0) { sp.order.splice(idx, 1); sp.pos -= 1; }
+  const left = sp.order.length - sp.pos;
+  const rnd = mulberry32((sp.seed + sp.pos * 7919 + left) >>> 0);
+  const at = left ? sp.pos + 1 + Math.floor(rnd() * left) : sp.pos;
+  sp.order.splice(at, 0, key);
+}
+/** Shuffle a fresh deck for a game, keeping the table and timer settings. */
+function spNewDeck(sp, game) {
+  ws().spotlight = null;
+  const n = spState();
+  n.table = sp.table; n.readSeconds = sp.readSeconds; n.answerSeconds = sp.answerSeconds;
+  n.game = game; n.order = shuffle(spDeckKeys(ws().session, game), n.seed);
+  spUi = { ...SP_UI_BLANK };
+  stopTicker(); touch(); renderSpotlight();
+}
+function spReturnCard() {
+  const sp = spState();
+  if (!sp.current) return;
+  spReinsert(sp, sp.current.key);
+  sp.current = null;
+  sp.phase = "idle";
+  sp.running = false;
+  persist();
+  renderSpotlight();
+  toast("Card returned to the deck");
+}
+function spResolve(outcome) {
+  const sp = spState();
+  const cur = sp.current;
+  if (!cur) return;
+  const w = ws();
+  const key = cur.key;
+  const aid = isActionKey(key) ? actionIdOf(key) : null;
+  const text = str(($("#sp-text") || { value: spUi.text }).value);
+  const askWho = str(($("#sp-ask") || { value: spUi.askWho }).value);
+  const player = spPlayerAt(cur.turn);
+  const nextPlayer = spPlayerAt(cur.turn + sp.dir);
+  const fail = (msg) => { spUi.error = msg; renderSpotlight(); const ta = $("#sp-text"); if (ta) ta.focus(); };
+  if (!text && outcome !== "name-it") return fail("Type the answer first, or mark it Name it.");
+  const before = JSON.parse(JSON.stringify(sp));
+  const uiBefore = { ...spUi, text, askWho, error: "" };
+  const isFind = outcome === "find-out";
+  let fields = { table: sp.table, outcome: isFind ? "answered" : outcome, text, source: "spotlight", askWho: isFind ? askWho : "", tag: spUi.tag, confidential: spUi.conf };
+  let steps = 1;
+  let returnCard = outcome === "name-it";
+  if (!aid) {
+    const c = cardOf(key);
+    fields = { ...fields, card: c.code, lens: c.lens.id, type: isFind ? "find-out" : "answer", fromType: isFind ? "answer" : null, who: player, action: sp.buildOn ? "build-on-it" : null, link: sp.buildOn ? spUi.link || null : null };
+  } else {
+    const linked = spUi.link ? entryById(spUi.link) : null;
+    const zoneLens = linked && LENS[zoneOf(linked)] ? zoneOf(linked) : spUi.lens;
+    if (aid === "their-side") {
+      if (!zoneLens && !isFind && outcome !== "name-it") return fail("Choose the note it responds to, or a lens zone.");
+      fields = { ...fields, action: aid, type: isFind ? "find-out" : "their-side", fromType: isFind ? "their-side" : null, lens: zoneLens, link: linked ? linked.id : null, who: player };
+      if (outcome !== "name-it") sp.dir = -sp.dir;
+    } else if (aid === "park-it") {
+      fields = { ...fields, action: aid, type: isFind ? "find-out" : "parked", fromType: isFind ? "parked" : null, who: player };
+      if (outcome !== "name-it") steps = 2;
+    } else if (aid === "ask-why") {
+      if (!zoneLens && !isFind && outcome !== "name-it") return fail("Choose the pain or number read out, or a lens zone.");
+      fields = { ...fields, action: aid, type: isFind ? "find-out" : "cause", fromType: isFind ? "cause" : null, lens: zoneLens, link: linked ? linked.id : null, who: nextPlayer };
+    } else if (aid === "switch-lens") {
+      if (!spUi.lens && outcome !== "name-it") return fail("Choose the lens for the next draw.");
+      fields = { ...fields, action: aid, type: isFind ? "find-out" : "new-angle", fromType: isFind ? "new-angle" : null, lens: spUi.lens, who: player };
+      if (outcome !== "name-it") sp.nextLens = spUi.lens;
+    } else {
+      return;
+    }
+  }
+  // Build on it covers only the next card drawn, numbered or action.
+  sp.buildOn = false;
+  if (returnCard) spReinsert(sp, key);
+  const e = addEntry(fields);
+  // Undo puts the card back on the stage with the same player, rotation, and draft.
+  const u = undoStack[undoStack.length - 1];
+  const removeEntry = u.fn;
+  const wsId = w.id;
+  u.fn = () => {
+    removeEntry();
+    const ww = db.workshops.find((x) => x.id === wsId);
+    if (ww) ww.spotlight = { ...before, phase: "idle", running: false, remaining: 0, total: 0 };
+    spUi = uiBefore;
+  };
+  spAdvance(steps);
+  sp.current = null;
+  sp.phase = "idle";
+  sp.running = false;
+  persist();
+  spUi = { ...SP_UI_BLANK };
+  renderSpotlight();
+  const next = spNow();
+  const what = outcome === "name-it" ? "Sent back with Name it" : `Saved to ${zoneName(zoneOf(e))}`;
+  undoToast(`${what}${next ? `. Next: ${next}` : ""}`);
+  const d = $("#sp-draw");
+  if (d) d.focus({ preventScroll: true });
+}
+function spTally() {
+  const w = ws();
+  const sp = spState();
+  const es = w.entries.filter((e) => e.session === w.session && e.table === sp.table);
+  return sessionLenses().map((l) => ({ lens: l, n: answersIn(es, l.id) }));
+}
+function composedChallenge(lines, values) {
+  return lines.map((line, i) => {
+    const parts = line.text.split("___");
+    let html = "";
+    let filled = false;
+    parts.forEach((p, k) => {
+      html += esc(typeset(p));
+      if (k < parts.length - 1) {
+        const v = str(values[i] && values[i][k]);
+        if (v) filled = true;
+        html += v ? `<b>${esc(typeset(v))}</b>` : `<span class="blank">___</span>`;
+      }
+    });
+    return { html, filled };
+  });
+}
+function spStageZoom() {
+  const narrow = window.innerWidth < 960;
+  const availH = narrow ? window.innerHeight * 0.52 : window.innerHeight - (document.getElementById("topbar").offsetHeight || 60) - 110;
+  const availW = narrow ? window.innerWidth - 60 : Math.max(260, (window.innerWidth - 56 - 28) * 0.42);
+  return +Math.max(0.9, Math.min(availH / 336, availW / 240, 2.3)).toFixed(3);
+}
+function renderSpotlight() {
+  const host = $("#view-spotlight");
+  if (db.view !== "spotlight" || !host) return;
+  const w = ws();
+  const sp = spState();
+  const s = SESSION[w.session];
+  const players = spPlayers();
+  const table = tableById(sp.table);
+  const cur = sp.current;
+  const aid = cur && isActionKey(cur.key) ? actionIdOf(cur.key) : null;
+  const zoom = spStageZoom();
+  const left = sp.order.length - sp.pos;
+  const nowName = spNow();
+  const nextName = players.length ? spPlayerAt(spNextTurn()) : "";
+  // Who draws after this card once its move is made: Their side reverses play, Park it skips one.
+  const afterName = !players.length ? "" : aid === "their-side" ? spPlayerAt(cur.turn - sp.dir) : aid === "park-it" ? spPlayerAt(cur.turn + 2 * sp.dir) : nextName;
+  const tally = spTally();
+  const allMet = tally.every((t) => t.n >= SPOT_TARGET);
+  const chal = composedChallenge(CHALLENGE.lines, w.challenge.front);
+  const anyChal = chal.some((c) => c.filled);
+
+  let capture = "";
+  if (!players.length) {
+    capture = `<section class="panel stack" aria-labelledby="spp-h"><h2 id="spp-h">Who is playing?</h2><p class="muted">Spotlight names each player in turn. Add the players at ${esc(table.name)}, in turn order.</p>
+      <div class="field"><label class="label" for="sp-players">Players in turn order <span class="lbl-note">(comma separated)</span></label><input class="input" id="sp-players" data-fk="sp-players" placeholder="For example: Priya, Sam, Jordan, Alex" autocomplete="off"></div>
+      <div><button type="button" class="btn btn-primary" data-act="sp-set-players">Save players</button></div></section>`;
+  } else if (cur) {
+    const outBtns = (labels) => `<div class="sp-outcomes">${OUTCOMES.map((o, i) => `<button type="button" class="btn ${i === 0 ? "btn-primary" : "btn-secondary"}" data-act="sp-outcome" data-id="${o.id}" data-fk="spo-${o.id}" aria-keyshortcuts="${i === 0 ? "Enter" : `Alt+${i + 1}`}">${esc(labels && labels[o.id] ? labels[o.id] : o.label)} <kbd>${i === 0 ? "Enter" : `${ALT}+${i + 1}`}</kbd></button>`).join("")}</div>`;
+    const askField = `<div class="field"><label class="label" for="sp-ask">Who would know <span class="lbl-note">(for Find out)</span></label><input class="input" id="sp-ask" data-fk="sp-ask" value="${esc(spUi.askWho)}" autocomplete="off" placeholder="A name or a role"></div>`;
+    const textField = (label, hint) => `<div class="field"><label class="label" for="sp-text">${esc(label)}</label><textarea class="input" id="sp-text" rows="3" data-fk="sp-text" aria-describedby="sp-text-hint">${esc(spUi.text)}</textarea><p class="hint" id="sp-text-hint">${esc(hint)}</p></div>`;
+    const linkSelect = (label) => {
+      const cands = linkCandidates(sp.table, w.session).slice(0, 40);
+      return `<div class="field"><label class="label" for="sp-link">${esc(label)}</label><select class="input" id="sp-link" data-fk="sp-link"><option value="">A note not in the log${aid === "ask-why" && anyChal ? " (or the Challenge card’s Today line)" : ""}</option>${cands.map((e) => `<option value="${esc(e.id)}" ${e.id === spUi.link ? "selected" : ""}>${esc(e.confidential ? `${entryCode(e) || zoneName(zoneOf(e))}: confidential note` : linkLabel(e))}</option>`).join("")}</select></div>`;
+    };
+    // Number tag and Confidential, as in Log: a shared screen still needs both before the note is saved.
+    const metaRow = `<div class="sp-meta">${askField}
+      <fieldset class="field"><legend class="label" id="sptag-l">Number</legend><div class="seg" role="radiogroup" aria-labelledby="sptag-l">${[{ id: "", label: "None" }, ...TAGS].map((o) => `<button type="button" role="radio" aria-checked="${(spUi.tag || "") === o.id}" tabindex="${(spUi.tag || "") === o.id ? 0 : -1}" data-act="sp-tag" data-id="${o.id}" data-fk="sptg-${o.id || "none"}" ${o.id ? `title="${ALT}+${o.label[0]}"` : ""}>${esc(o.label)}</button>`).join("")}</div></fieldset>
+      <label class="check"><input type="checkbox" id="sp-conf" data-fk="sp-conf" ${spUi.conf ? "checked" : ""}> Confidential</label></div>`;
+    const lensPick = (label, lenses = sessionLenses()) => `<fieldset class="field"><legend class="label" id="spl-l">${esc(label)}</legend><div class="seg" role="radiogroup" aria-labelledby="spl-l">${lenses.map((l) => `<button type="button" role="radio" aria-checked="${spUi.lens === l.id}" tabindex="${spUi.lens === l.id || (!spUi.lens && l === lenses[0]) ? 0 : -1}" data-act="sp-lens" data-id="${l.id}" data-fk="spl-${l.id}">${lensTile(l, 22)}${esc(l.name)}</button>`).join("")}</div></fieldset>`;
+    if (!aid) {
+      const c = cardOf(cur.key);
+      capture = `<section class="panel stack" aria-labelledby="spc-h"><h2 id="spc-h">${esc(nowName)}’s answer to ${c.code}${sp.buildOn ? ` · ${esc(ACTION["build-on-it"].name)}` : ""}</h2>
+        ${sp.buildOn ? linkSelect("Builds on") : ""}
+        ${textField("Answer, in the speaker’s words", "One sentence someone could check tomorrow. Say whether a number is measured or a guess.")}
+        ${metaRow}${outBtns()}<p class="error" role="alert">${esc(spUi.error)}</p></section>`;
+    } else {
+      const a = ACTION[aid];
+      const effects = {
+        "their-side": `Play now runs the other way. ${esc(nowName)} makes the move.`,
+        "park-it": `${esc(nextName)} is skipped. ${esc(nowName)} makes the move.`,
+        "ask-why": `${esc(nowName)} reads out a pain or number from the log. ${esc(nextName)} names a cause behind it, then draws as normal.`,
+        "build-on-it": `${esc(nowName)} draws again and answers by building on someone else’s answer.`,
+        "switch-lens": `${esc(nowName)} chooses the lens of the next draw.`,
+      };
+      let body = "";
+      if (aid === "their-side") body = linkSelect("Responds to (the last answer)") + (spUi.link ? "" : lensPick("Lens zone")) + textField("Their side", a.move) + metaRow + outBtns();
+      else if (aid === "park-it") body = textField("Parking lot", a.move) + metaRow + outBtns();
+      else if (aid === "ask-why") body = linkSelect("Pain or number read out") + (spUi.link ? "" : lensPick("Lens zone")) + textField(`Cause, named by ${nextName}`, a.move) + metaRow + outBtns();
+      else if (aid === "switch-lens") body = lensPick("Lens for the next draw", spLenses(ws().session, sp.game).map((id) => LENS[id])) + textField("New angle", a.move) + metaRow + outBtns();
+      else body = `<div class="sp-draw-row"><button type="button" class="btn btn-accent" id="sp-draw" data-act="sp-draw" data-fk="sp-draw">Draw again <kbd>Space</kbd></button></div>`;
+      capture = `<section class="panel stack" aria-labelledby="spc-h"><div class="sp-effect">${darkTile(a.glyph, 48)}<div><h3 id="spc-h">${esc(a.name)}: ${esc(a.effect)}</h3><p class="muted">${effects[aid] || ""}</p></div></div>${body}<p class="error" role="alert">${esc(spUi.error)}</p></section>`;
+    }
+  }
+  const drawDisabled = !!cur && aid !== "build-on-it";
+  host.innerHTML = `
+    <h1 class="sr-only" id="spot-h">Spotlight</h1>
+    <div class="sp-grid">
+      <div class="sp-stage" id="sp-stage">
+        ${cur ? cardHtml(cur.key, zoom) : cardHtml("back", zoom)}
+        <p class="sp-deckline"><b>${left}</b> of ${sp.order.length} cards left · ${spGames(ws().session) ? esc(spGameName(sp)) : `${esc(s.name)} deck`}</p>
+      </div>
+      <div class="sp-side">
+        <div class="sp-top">
+          <section class="panel sp-turn" aria-labelledby="turn-h">
+            <h2 class="eyebrow" id="turn-h">${cur ? "Now answering" : "Next to draw"}</h2>
+            <p class="sp-player">${players.length ? esc(cur && aid === "ask-why" ? `${nowName}, then ${nextName}` : nowName) : "Add players"}</p>
+            ${players.length ? `<p class="sp-next">${cur && aid === "ask-why" ? `<b>${esc(nextName)}</b> explains, then draws` : `Then <b>${esc(afterName)}</b>`}${(aid === "their-side" ? -sp.dir : sp.dir) < 0 ? " · play is reversed" : ""}</p>
+            <ol class="sp-order" aria-label="Turn order">${players.map((p, i) => `<li class="${i === mod(cur ? cur.turn : sp.turn, players.length) ? "is-now" : ""}">${esc(p)}</li>`).join("")}</ol>` : ""}
+          </section>
+          <section class="panel sp-clock-wrap" aria-labelledby="sp-phase">
+            <h2 class="sp-phase" id="sp-phase">Ready</h2>
+            <p class="sp-clock" id="sp-clock" role="timer" aria-live="off">0:00</p>
+            <p class="sp-noclock">The same player draws again. The timer starts with the next card.</p>
+            <div class="sp-bar" aria-hidden="true"><span></span></div>
+            <div class="sp-ctrl">
+              <button type="button" class="btn btn-secondary" id="sp-pause" data-act="sp-pause" data-fk="sp-pause">${IC.pause}Pause <kbd>P</kbd></button>
+              <button type="button" class="btn btn-secondary" id="sp-skip" data-act="sp-skip" data-fk="sp-skip" ${sp.phase === "read" ? "" : "disabled"}>${IC.skip}Answer now <kbd>S</kbd></button>
+              <span class="sp-adj"><button type="button" class="btn btn-secondary" data-act="sp-minus" aria-label="Take off 5 seconds" title="Take off 5 seconds (-)" data-fk="sp-minus">−5</button><button type="button" class="btn btn-secondary" data-act="sp-plus" aria-label="Add 5 seconds" title="Add 5 seconds (+)" data-fk="sp-plus">+5</button></span>
+            </div>
+          </section>
+        </div>
+        ${!cur && players.length && !left ? (spHasNextGame(sp) ? `<p class="error" role="alert">${esc(spGameName(sp))} is done. Start the next game to keep going.</p><div class="row"><button type="button" class="btn btn-accent" data-act="sp-next-game" data-fk="sp-next-game-empty">Start ${esc(spGames(ws().session)[(sp.game || 0) + 1].name)}</button></div>` : `<p class="error" role="alert">The deck is empty. Shuffle a new deck in Spotlight settings to keep going.</p>`) : ""}
+        ${!cur && players.length ? `<div class="sp-draw-row"><button type="button" class="btn btn-accent" id="sp-draw" data-act="sp-draw" data-fk="sp-draw" ${drawDisabled || !left ? "disabled" : ""}>${sp.drawn ? "Draw" : "Draw the first card"} <kbd>Space</kbd></button>${cur ? "" : `<p class="muted">${esc(s.bar)}</p>`}</div>${spUi.error ? `<p class="error" role="alert">${esc(spUi.error)}</p>` : ""}` : ""}
+        ${capture}
+        <div class="sp-top">
+          <section class="panel" aria-labelledby="tally-h">
+            <div class="panel-head"><h2 id="tally-h">Answers by lens</h2><span class="muted">${esc(table.name)}</span></div>
+            <ul class="tally">${tally.map((t) => `<li>${lensTile(t.lens, 30)}<span class="nm">${esc(t.lens.name)}</span><span class="n">${t.n >= SPOT_TARGET ? `<span class="met" aria-hidden="true">${IC.check}</span>` : ""}${t.n}<span class="of"> / ${SPOT_TARGET}</span></span></li>`).join("")}</ul>
+            <p class="${allMet ? "tally-done" : "muted"}" style="margin-top:12px;font-size:14px">${allMet ? "Every lens has three answers." : "The room aims for at least three answers in every lens."}</p>
+          </section>
+          <section class="panel" aria-labelledby="sch-h">
+            <div class="panel-head"><h2 id="sch-h">${esc(CHALLENGE.title)}</h2></div>
+            ${anyChal ? `<div class="chal-text">${chal.filter((c) => c.filled).map((c) => `<p>${c.html}</p>`).join("")}</div>` : `<p class="muted">Write the Challenge card in Setup so remote players can see it here.</p>`}
+          </section>
+        </div>
+        <details class="panel">
+          <summary class="h2 sp-set-sum">Spotlight settings</summary>
+          <div class="stack" style="margin-top:16px">
+            ${ws().tables.length > 1 ? `<div class="field"><span class="label" id="spt-l">Table</span><div class="seg" role="radiogroup" aria-labelledby="spt-l">${ws().tables.map((t) => `<button type="button" role="radio" aria-checked="${t.id === sp.table}" tabindex="${t.id === sp.table ? 0 : -1}" data-act="sp-table" data-id="${esc(t.id)}" data-fk="spt-${esc(t.id)}">${esc(t.name)}</button>`).join("")}</div></div>` : ""}
+            <div class="grid-2">
+              <div class="field"><label class="label" for="sp-read">Read time (seconds)</label><input class="input" id="sp-read" type="number" min="0" max="300" step="5" value="${esc(sp.readSeconds)}" data-bind="sp-read"></div>
+              <div class="field"><label class="label" for="sp-ans">Answer time (seconds)</label><input class="input" id="sp-ans" type="number" min="5" max="600" step="5" value="${esc(sp.answerSeconds)}" data-bind="sp-ans"></div>
+            </div>
+            ${players.length ? `<div class="field"><label class="label" for="sp-players-edit">Players in turn order</label><input class="input" id="sp-players-edit" data-bind="sp-players" value="${esc(players.join(", "))}" autocomplete="off"></div>` : ""}
+            <div class="row"><button type="button" class="btn btn-secondary" data-act="sp-shuffle">${IC.shuffle}Shuffle a new deck</button>${spHasNextGame(sp) ? `<button type="button" class="btn btn-secondary" data-act="sp-next-game" data-fk="sp-next-game">Start ${esc(spGames(ws().session)[(sp.game || 0) + 1].name)}</button>` : ""}${cur ? `<button type="button" class="btn btn-ghost" data-act="sp-return">${IC.back}Return this card to the deck</button>` : ""}</div>
+          </div>
+        </details>
+      </div>
+    </div>`;
+  updateTimerUi();
+  if (sp.running) ensureTicker();
+}
+RENDER.spotlight = renderSpotlight;
+
+// =====================================================================================
+// Board
+// =====================================================================================
+function boardOpts() {
+  const w = ws();
+  const o = (w.ui.board = { session: "current", table: "all", sort: "new", nameIt: false, q: "", checks: true, ...(w.ui.board || {}) });
+  if (o.table !== "all" && !tableById(o.table)) o.table = "all";
+  return o;
+}
+function boardEntries() {
+  const w = ws();
+  const o = boardOpts();
+  const q = str(o.q).toLowerCase();
+  return w.entries.filter((e) =>
+    (o.session === "all" || e.session === w.session) &&
+    (o.table === "all" || e.table === o.table) &&
+    (!q || `${e.text} ${e.who} ${e.card || ""} ${e.askWho} ${e.owner} ${e.how}`.toLowerCase().includes(q)));
+}
+function boardColumns(entries) {
+  const w = ws();
+  const o = boardOpts();
+  let lensIds = [...SESSION[w.session].lenses];
+  if (o.session === "all") {
+    const used = new Set(entries.filter(isLensNote).map((e) => e.lens));
+    lensIds = LENSES.map((l) => l.id).filter((id) => lensIds.includes(id) || used.has(id));
+  }
+  return [...lensIds, "findOut", "parkingLot", "groundTruths"];
+}
+function sortNotes(list) {
+  const o = boardOpts();
+  return [...list].sort((a, b) => {
+    if (a.starred !== b.starred) return a.starred ? -1 : 1;
+    if (o.sort === "card") {
+      const ca = cardOf(a.card), cb = cardOf(b.card);
+      const na = ca ? ca.card.n : 99, nb = cb ? cb.card.n : 99;
+      if (na !== nb) return na - nb;
+    }
+    return a.at < b.at ? 1 : -1;
+  });
+}
+function noteHtml(e, { kid = false, showTable = false } = {}) {
+  const meta = metaBits(e, { table: showTable });
+  if (e.type === "find-out") {
+    if (e.owner) meta.push(`Owner: ${esc(e.owner)}`);
+    if (e.due) meta.push(`Due: ${esc(e.due)}`);
+    if (e.group) meta.push(esc(FIND_GROUPS.find((g) => g.id === e.group).label));
+  }
+  const zone = zoneName(zoneOf(e)).toLowerCase();
+  const kidLabel = kid ? TYPE[e.type].label : "";
+  let code = entryCode(e);
+  let kind = kid ? "" : typeLabel(e);
+  if (kind && (kind === code || zone.startsWith(kind.toLowerCase()))) kind = "";
+  if (!e.card && e.action && kind) { code = kind; kind = ""; }
+  if (kid && code === kidLabel) code = "";
+  if (!code && kind) { code = kind; kind = ""; }
+  return `<li class="note${e.outcome === "name-it" ? " is-dim" : ""}" data-id="${esc(e.id)}">
+    <div class="note-top"><span class="note-id">${kid ? `<span class="note-kid-label">${IC.reply}${esc(kidLabel)}</span>` : ""}${code ? `<span class="note-code">${esc(code)}</span>` : ""}${kind ? `<span class="note-type">${esc(kind)}</span>` : ""}</span>${e.confidential ? `<span class="note-conf" title="Confidential">${IC.lock}<span class="sr-only">Confidential</span></span>` : ""}
+      <span class="note-actions">${kid ? "" : `<button type="button" class="icon-btn" data-act="star" data-id="${esc(e.id)}" aria-pressed="${e.starred}" aria-label="${e.starred ? "Remove star" : "Star"}: ${esc(shortText(e.text, 40))}" data-fk="bs-${esc(e.id)}">${e.starred ? `<span class="star-on">${IC.starOn}</span>` : IC.star}</button>`}<button type="button" class="icon-btn" data-act="edit" data-id="${esc(e.id)}" aria-label="Edit: ${esc(shortText(e.text, 40))}" data-fk="be-${esc(e.id)}">${IC.edit}</button></span></div>
+    <p class="note-text">${e.text ? esc(e.text) : `<span class="muted">No text</span>`}</p>
+    ${meta.length ? `<p class="note-meta">${meta.join(" · ")}</p>` : ""}
+  </li>`;
+}
+function anchorStatus(sessionId, entries) {
+  return SESSION[sessionId].anchors.map((code) => {
+    const n = entries.filter((e) => e.card === code && e.session === sessionId && e.outcome === "answered" && e.type !== "find-out").length;
+    const c = cardOf(code);
+    return { code, title: c ? c.card.title : "", n };
+  });
+}
+function hostSignals(entries) {
+  const plays = entries.filter((e) => e.card || e.action);
+  const out = [];
+  if (plays.length < 8) return out;
+  const nameIt = entries.filter((e) => e.outcome === "name-it").length;
+  const dontKnow = plays.filter((e) => e.type === "find-out").length;
+  const actions = entries.filter((e) => e.action && e.action !== "build-on-it").length;
+  const answers = entries.filter((e) => e.type === "answer").length;
+  if (nameIt === 0) out.push({ fact: `No Name it calls in ${plays.length} plays.`, text: HOST_SIGNAL(/Name it call per round/i) });
+  if (dontKnow / plays.length > 0.25) out.push({ fact: `${Math.round((dontKnow / plays.length) * 100)} percent of plays went to Find out.`, text: HOST_SIGNAL(/Don.t know on more than/i) });
+  if (actions > answers) out.push({ fact: `${actions} action plays and ${answers} answers.`, text: HOST_SIGNAL(/Action plays outnumbering/i) });
+  return out.filter((s) => s.text);
+}
+function renderBoard() {
+  const w = ws();
+  const o = boardOpts();
+  const entries = boardEntries();
+  const visible = o.nameIt ? entries : entries.filter((e) => e.outcome !== "name-it");
+  const cols = boardColumns(entries);
+  const showTable = o.table === "all" && w.tables.length > 1;
+  const sessionScoped = w.entries.filter((e) => e.session === w.session && (o.table === "all" || e.table === o.table));
+  const anchors = anchorStatus(w.session, sessionScoped);
+  const thin = SESSION[w.session].lenses.map((id) => ({ lens: LENS[id], n: answersIn(sessionScoped, id) })).filter((x) => x.n < 2);
+  const signals = hostSignals(sessionScoped);
+  const colHtml = cols.map((zid) => {
+    const inZone = visible.filter((e) => zoneOf(e) === zid);
+    const isLens = !!LENS[zid];
+    const ids = new Set(inZone.map((e) => e.id));
+    const kidsOf = {};
+    const tops = [];
+    inZone.forEach((e) => {
+      if (isLens && (e.type === "cause" || e.type === "their-side") && e.link && ids.has(e.link)) (kidsOf[e.link] = kidsOf[e.link] || []).push(e);
+      else tops.push(e);
+    });
+    const notes = sortNotes(tops).map((e) => {
+      const kids = (kidsOf[e.id] || []).sort((a, b) => (a.at < b.at ? -1 : 1));
+      return noteHtml(e, { showTable }).replace(/<\/li>$/, kids.length ? `<ol class="note-kids">${kids.map((k) => noteHtml(k, { kid: true, showTable })).join("")}</ol></li>` : "</li>");
+    }).join("");
+    const answers = isLens ? answersIn(inZone, zid) : inZone.filter((e) => e.outcome === "answered").length;
+    const others = isLens ? inZone.filter((e) => e.outcome === "answered").length - answers : 0;
+    const nameIt = isLens ? entries.filter((e) => e.lens === zid && e.outcome === "name-it").length : 0;
+    const unit = isLens ? (answers === 1 ? "answer" : "answers") : (answers === 1 ? "note" : "notes");
+    const sub = [others ? `${others} other ${others === 1 ? "note" : "notes"}` : "", nameIt ? `${nameIt} Name it` : ""].filter(Boolean);
+    const info = isLens ? LENS[zid].question : ZONES[zid].question;
+    return `<section class="col" aria-labelledby="col-${zid}">
+      <header class="col-head">
+        <div class="col-title">${zoneTile(zid, 32)}<h2 id="col-${zid}">${esc(zoneName(zid))}</h2><span class="col-n" title="${answers} ${unit}"><span aria-hidden="true">${answers}</span><span class="sr-only">${answers} ${unit}</span></span></div>
+        <p class="col-q">${esc(typeset(info))}</p>
+        ${sub.length ? `<p class="col-sub">Also ${sub.map((x) => esc(x)).join(" · ")}</p>` : ""}
+      </header>
+      <ol class="col-notes">${notes || `<li class="empty" style="padding:8px 2px">No notes yet.</li>`}</ol>
+    </section>`;
+  }).join("");
+  $("#view-board").innerHTML = `
+    <div class="vhead">
+      <div><h1 id="board-h">${esc(LABELS.answersView || "Answers by lens")}</h1><p class="lead">${esc(o.session === "all" ? "All sessions" : SESSION[w.session].name)} · ${plural(visible.length, "note")}${w.client ? ` · ${esc(w.client)}` : ""}</p></div>
+      <div class="filters">
+        <div class="field"><label class="label" for="bf-session">Session</label><select class="input" id="bf-session" data-bind="board-session" data-fk="bf-session"><option value="current" ${o.session !== "all" ? "selected" : ""}>${esc(SESSION[w.session].name)}</option><option value="all" ${o.session === "all" ? "selected" : ""}>All sessions</option></select></div>
+        ${w.tables.length > 1 ? `<div class="field"><label class="label" for="bf-table">Table</label><select class="input" id="bf-table" data-bind="board-table" data-fk="bf-table"><option value="all">All tables</option>${w.tables.map((t) => `<option value="${esc(t.id)}" ${o.table === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></div>` : ""}
+        <div class="field"><label class="label" for="bf-sort">Order</label><select class="input" id="bf-sort" data-bind="board-sort" data-fk="bf-sort"><option value="new" ${o.sort === "new" ? "selected" : ""}>Newest first</option><option value="card" ${o.sort === "card" ? "selected" : ""}>Card number</option></select></div>
+        <div class="field"><label class="label" for="bf-q">Search</label><input class="input" id="bf-q" type="search" data-bind="board-q" value="${esc(o.q)}" placeholder="Words, names, codes" data-fk="bf-q"></div>
+        <label class="check"><input type="checkbox" data-bind="board-nameit" data-fk="bf-nameit" ${o.nameIt ? "checked" : ""}> Show Name it attempts</label>
+      </div>
+    </div>
+    <details class="panel checks-wrap" id="board-checks" ${o.checks ? "open" : ""}>
+      <summary class="checks-sum"><span class="h">Host checklist</span><span class="muted">${anchors.filter((a) => a.n).length} of ${anchors.length} anchor cards answered${thin.length ? ` · ${plural(thin.length, "thin lens", "thin lenses")}` : ""}${signals.length ? ` · ${plural(signals.length, "signal")}` : ""}</span></summary>
+      <div class="checks">
+      <div><h2>Anchor cards: ${esc(SESSION[w.session].name)}</h2><ul class="anchors">${anchors.map((a) => `<li class="anchor ${a.n ? "is-done" : ""}"><span class="mk" aria-hidden="true">${a.n ? IC.check : ""}</span><span class="c">${a.code}</span><span>${esc(typeset(a.title))}</span><span class="ct">${a.n ? plural(a.n, "note") : "Not answered yet"}</span></li>`).join("")}</ul></div>
+      <div><h2>Thin lenses and signals</h2><div class="signals">${thin.length ? `<p><b>Fewer than two answers:</b> ${thin.map((t) => `${esc(t.lens.name)} (${t.n})`).join(", ")}. ${esc(signalAdvice(HOST_SIGNAL(/fewer than two answers/i)))}</p>` : `<p>Every lens in this session has at least two answers.</p>`}${signals.map((s) => `<p><b>${esc(s.fact)}</b> ${esc(signalAdvice(s.text))}</p>`).join("")}</div></div>
+    </div>
+    </details>
+    <div class="board" role="region" aria-label="Lens zones" tabindex="0">${colHtml}</div>`;
+}
+RENDER.board = renderBoard;
+
+// =====================================================================================
+// Harvest: Markdown, CSV, JSON, print
+// =====================================================================================
+function harvestOpts() {
+  const w = ws();
+  const o = (w.ui.harvest = { session: "all", table: "all", conf: false, ...(w.ui.harvest || {}) });
+  if (o.session !== "all" && !SESSION[o.session]) o.session = "all";
+  if (o.table !== "all" && !tableById(o.table)) o.table = "all";
+  return o;
+}
+function harvestScope(opts) {
+  const w = ws();
+  const o = { ...harvestOpts(), ...(opts || {}) };
+  const all = w.entries.filter((e) => (o.session === "all" || e.session === o.session) && (o.table === "all" || e.table === o.table));
+  const list = o.conf ? all : all.filter((e) => !e.confidential);
+  const sessions = o.session === "all" ? SESSIONS.map((s) => s.id).filter((id) => id === w.session || w.entries.some((e) => e.session === id)) : [o.session];
+  return { o, all, list, hidden: all.length - list.length, sessions };
+}
+const mdEsc = (s) => str(s).replace(/\s+/g, " ").replace(/([\\`*_[\]|<>#])/g, "\\$1");
+function mdChallenge(lines, values) {
+  return lines.map((line, i) => {
+    const parts = line.text.split("___");
+    const keepSpace = (p) => { const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(p); return (m[1] ? " " : "") + mdEsc(typeset(m[2])) + (m[3] ? " " : ""); };
+    return parts.map((p, k) => keepSpace(p) + (k < parts.length - 1 ? (str(values[i] && values[i][k]) ? `**${mdEsc(typeset(values[i][k]))}**` : "\\_\\_\\_") : "")).join("").replace(/\s+/g, " ").trim();
+  });
+}
+const anyFilled = (values) => values.some((l) => l.some((v) => str(v)));
+function buildMarkdown(opts) {
+  const w = ws();
+  const { o, all, list, hidden, sessions } = harvestScope(opts);
+  const L = [];
+  const tables = o.table === "all" ? w.tables : [tableById(o.table)];
+  const who = (e) => [e.who, w.tables.length > 1 && o.table === "all" ? tableName(e.table) : ""].filter(Boolean).map(mdEsc).join(", ");
+  // One parenthesis per note: number tag, confidential, who said it. No dashes.
+  const meta = (e, lead = "") => { const bits = [lead, e.tag ? TAG[e.tag].label.toLowerCase() : "", e.confidential ? "confidential" : "", who(e)].filter(Boolean); return bits.length ? ` (${bits.join("; ")})` : ""; };
+  const line = (e, prefix = "") => `${prefix}${e.card ? `**${e.card}** ` : ""}${mdEsc(e.text)}${meta(e)}`;
+  L.push(`# ${mdEsc(`${GAME.game.name} harvest${w.client ? `: ${w.client}` : ""}`)}`, "");
+  L.push(`**Workshop date:** ${mdEsc(fmtDate(w.date, true))}  `);
+  L.push(`**Sessions:** ${sessions.map((id) => mdEsc(SESSION[id].name)).join(", ")}  `);
+  L.push(`**Tables:** ${tables.map((t) => mdEsc(t.name)).join(", ")}  `);
+  L.push(`**Notes:** ${list.length}${hidden ? ` (${plural(hidden, "confidential note")} left out)` : ""}`, "");
+  L.push(`## ${mdEsc(CHALLENGE.title)}`, "");
+  if (anyFilled(w.challenge.front)) mdChallenge(CHALLENGE.lines, w.challenge.front).forEach((s, i, a) => L.push(s + (i < a.length - 1 ? "  " : "")));
+  else L.push("_Not written yet._");
+  L.push("");
+  tables.forEach((t) => {
+    if (!anyFilled(t.useCase)) return;
+    L.push(`## ${mdEsc(`${CHALLENGE.back.title}: ${t.name}`)}`, "");
+    mdChallenge(CHALLENGE.back.lines, t.useCase).forEach((s, i, a) => L.push(s + (i < a.length - 1 ? "  " : "")));
+    L.push("");
+  });
+  const lensIds = LENSES.map((l) => l.id).filter((id) => sessions.some((s) => SESSION[s].lenses.includes(id)) || all.some((e) => e.lens === id && isLensNote(e)));
+  lensIds.forEach((id) => {
+    const lens = LENS[id];
+    const m = MAPPING[id];
+    L.push(`## ${mdEsc(lens.name)} (${lens.code}1 to ${lens.code}10)`, "", `_${mdEsc(lens.question)}_`, "");
+    if (m) L.push(`**Feeds:** ${m.deliverables.map(mdEsc).join("; ")}`, "", `**How to use:** ${mdEsc(m.howToUse)}`, "");
+    const answers = list.filter((e) => e.lens === id && e.type === "answer" && e.outcome === "answered");
+    // Confidential answers count toward a thin lens even when the export leaves them out.
+    const answeredAll = answersIn(all, id);
+    const confLeftOut = answeredAll - answers.length;
+    const causes = list.filter((e) => e.lens === id && e.type === "cause" && e.outcome === "answered");
+    const kids = (a) => causes.filter((c) => c.link === a.id);
+    const byCard = (a, b) => ((cardOf(a.card) || { card: { n: 99 } }).card.n - (cardOf(b.card) || { card: { n: 99 } }).card.n) || (a.at < b.at ? -1 : 1);
+    const emit = (arr) => arr.sort(byCard).forEach((a) => { L.push(line(a, "- ")); kids(a).forEach((c) => L.push(line(c, `  - ${TYPE.cause.label}: `))); });
+    const starred = answers.filter((a) => a.starred);
+    const rest = answers.filter((a) => !a.starred);
+    if (starred.length) { L.push("### Best answers (starred)", ""); emit(starred); L.push(""); }
+    if (rest.length) { L.push(starred.length ? "### Other answers" : "### Answers", ""); emit(rest); L.push(""); }
+    const loose = causes.filter((c) => !answers.some((a) => a.id === c.link));
+    if (loose.length) { L.push("### Causes", ""); loose.forEach((c) => L.push(line(c, "- "))); L.push(""); }
+    if (confLeftOut) L.push(`_${plural(confLeftOut, "confidential answer")} left out._`, "");
+    else if (!answers.length) L.push("_No answers logged._", "");
+    const nameIt = list.filter((e) => e.lens === id && e.outcome === "name-it").length;
+    if (nameIt) L.push(`**Sent back with Name it:** ${plural(nameIt, "attempt")}`, "");
+    if (answeredAll < 2) L.push(`**Thin lens:** ${mdEsc(signalAdvice(HOST_SIGNAL(/fewer than two answers/i)) || "Fewer than two answers.")}`, "");
+  });
+  const section = (mapKey, title, entries, render) => {
+    const m = MAPPING[mapKey];
+    L.push(`## ${mdEsc(title)}`, "");
+    if (ZONES[mapKey]) L.push(`**Becomes:** ${mdEsc(ZONES[mapKey].h.becomes)}`, "");
+    if (m) L.push(`**Feeds:** ${m.deliverables.map(mdEsc).join("; ")}`, "", `**How to use:** ${mdEsc(m.howToUse)}`, "");
+    if (entries.length) render(entries); else L.push("_None logged._");
+    L.push("");
+  };
+  // A note left out as confidential is named by its code only, never quoted.
+  const shown = new Set(list.map((x) => x.id));
+  const ref = (e) => {
+    const t = e.link ? entryById(e.link) : null;
+    if (!t) return "";
+    const what = t.card ? t.card : zoneName(zoneOf(t));
+    return t.confidential && !shown.has(t.id) ? `responds to ${what}, a confidential note` : `responds to ${what}: “${mdEsc(shortText(t.text, 60))}”`;
+  };
+  section("theirSide", `${TYPE["their-side"].label} notes`, list.filter((e) => e.type === "their-side" && e.outcome === "answered"), (es) => es.forEach((e) => L.push(`- **${mdEsc(LENS[e.lens] ? LENS[e.lens].name : "")}** ${mdEsc(e.text)}${meta(e, ref(e))}`)));
+  section("newAngle", `${TYPE["new-angle"].label}s`, list.filter((e) => e.type === "new-angle" && e.outcome === "answered"), (es) => es.forEach((e) => L.push(`- **${mdEsc(LENS[e.lens] ? LENS[e.lens].name : "")}** ${mdEsc(e.text)}${meta(e)}`)));
+  section("findOut", ZONES.findOut.name, list.filter((e) => e.type === "find-out"), (es) => {
+    L.push("| Card | Question | Who would know | Owner in the room | Group | How we’ll check | Due | Result |", "| --- | --- | --- | --- | --- | --- | --- | --- |");
+    es.sort((a, b) => (a.at < b.at ? -1 : 1)).forEach((e) => L.push(`| ${e.card || (e.action ? mdEsc(ACTION[e.action].name) : "")} | ${mdEsc(e.text)}${e.confidential ? " (confidential)" : ""} | ${mdEsc(e.askWho)} | ${mdEsc(e.owner)} | ${e.group ? mdEsc(FIND_GROUPS.find((g) => g.id === e.group).label) : ""} | ${mdEsc(e.how)} | ${mdEsc(e.due)} | ${mdEsc(e.result)} |`));
+  });
+  section("parkingLot", ZONES.parkingLot.name, list.filter((e) => e.type === "parked" && e.outcome === "answered"), (es) => es.forEach((e) => L.push(line(e, "- "))));
+  section("groundTruths", ZONES.groundTruths.name, list.filter((e) => e.type === "ground-truth" && e.outcome === "answered"), (es) => es.forEach((e) => L.push(`- ${mdEsc(e.text)}${e.how ? ` _How the table knows: ${mdEsc(e.how)}_` : ""}${meta(e)}`)));
+  L.push("## Anchor cards", "");
+  sessions.forEach((sid) => {
+    L.push(`### ${mdEsc(SESSION[sid].name)}`, "");
+    const pub = anchorStatus(sid, list);
+    anchorStatus(sid, all).forEach((a, i) => {
+      const shown = pub[i].n, conf = a.n - shown;
+      const count = [shown ? plural(shown, "note") : "", conf ? plural(conf, "confidential note") : ""].filter(Boolean).join(", ");
+      L.push(`- [${a.n ? "x" : " "}] **${a.code}** ${mdEsc(a.title)}${a.n ? ` (${count})` : " (not answered)"}`);
+    });
+    L.push("");
+  });
+  return L.join("\n").replace(/\n{3,}/g, "\n\n").trim() + "\n";
+}
+/** Small Markdown renderer for exactly what buildMarkdown writes (preview and print). */
+function mdToHtml(md) {
+  const inline = (s) => {
+    const keep = [];
+    let t = s.replace(/\\([\\`*_[\]|<>#-])/g, (_, c) => { keep.push(c); return `\u0000${keep.length - 1}\u0000`; });
+    t = esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/(^|[\s(])_(.+?)_(?=$|[\s).,])/g, "$1<em>$2</em>");
+    return t.replace(/\u0000(\d+)\u0000/g, (_, i) => esc(keep[+i]));
+  };
+  const out = [];
+  const lines = md.split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    const l = lines[i];
+    if (!l.trim()) { i++; continue; }
+    let m;
+    if ((m = /^(#{1,3}) (.*)$/.exec(l))) { out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); i++; continue; }
+    if (l.startsWith("|")) {
+      const rows = [];
+      while (i < lines.length && lines[i].startsWith("|")) { rows.push(lines[i]); i++; }
+      const cells = (r) => r.replace(/^\|/, "").replace(/\|\s*$/, "").split(/(?<!\\)\|/).map((c) => inline(c.trim()));
+      const [head, , ...body] = rows;
+      out.push(`<div class="table-wrap"><table><thead><tr>${cells(head).map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${body.map((r) => `<tr>${cells(r).map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+      continue;
+    }
+    if (/^- /.test(l)) {
+      let html = "<ul>";
+      while (i < lines.length && /^(\s{2})?- /.test(lines[i])) {
+        let item = inline(lines[i].replace(/^- /, "").replace(/^\[( |x)\] /, (_, x) => (x === "x" ? "✓ " : "□ ")));
+        i++;
+        const sub = [];
+        while (i < lines.length && /^\s{2}- /.test(lines[i])) { sub.push(`<li>${inline(lines[i].replace(/^\s{2}- /, ""))}</li>`); i++; }
+        html += `<li>${item}${sub.length ? `<ul>${sub.join("")}</ul>` : ""}</li>`;
+      }
+      out.push(html + "</ul>");
+      continue;
+    }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,3} |\||- )/.test(lines[i])) { para.push(inline(lines[i].replace(/\s{2}$/, ""))); i++; }
+    out.push(`<p>${para.join("<br>")}</p>`);
+  }
+  return out.join("\n");
+}
+function csvCell(v) {
+  let s = v == null ? "" : String(v);
+  if (/^[=+\-@]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+}
+function buildCsv(opts) {
+  const { o, list } = harvestScope(opts);
+  // Never quote a confidential note in another note's row unless confidential notes are included.
+  const linkText = (link) => (link.confidential && !o.conf ? "confidential note" : shortText(link.text, 60));
+  const head =["Entry ID", "Logged at", "Session", "Table", "Card", "Lens", "Zone", "Type", "Outcome", "Text", "Who", "Number", "Confidential", "Starred", "Action card", "Responds to", "Who would know", "Owner", "Group", "Due", "How we know or will check", "Result", "Source"];
+  const rows = [...list].sort((a, b) => (a.at < b.at ? -1 : 1)).map((e) => {
+    const link = e.link ? entryById(e.link) : null;
+    return [e.id, e.at, SESSION[e.session].name, tableName(e.table), e.card || "", LENS[e.lens] ? LENS[e.lens].name : "", zoneName(zoneOf(e)), TYPE[e.type].label, OUTCOME[e.outcome].label, e.text, e.who, e.tag ? TAG[e.tag].label : "", e.confidential ? "Yes" : "", e.starred ? "Yes" : "", e.action ? ACTION[e.action].name : "", link ? `${entryCode(link)} ${linkText(link)}`.trim() : "", e.askWho, e.owner, e.group ? FIND_GROUPS.find((g) => g.id === e.group).label : "", e.due, e.how, e.result, e.source];
+  });
+  return [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
+function exportPayload() {
+  return { format: FORMAT, version: 1, game: { name: GAME.game.name, version: GAME.game.version }, exportedAt: nowIso(), workshop: ws() };
+}
+function slug(s) { return str(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "workshop"; }
+function fileBase() { const w = ws(); return `ground-truth-${slug(w.client)}-${w.date}`; }
+function download(name, text, mime) {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  toast(`Downloaded ${name}`);
+}
+async function copyText(text) {
+  let ok = false;
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); ok = true; } } catch { ok = false; }
+  if (!ok) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    ta.remove();
+  }
+  toast(ok ? "Markdown copied" : "Copy failed. Download the Markdown file instead.");
+}
+function renderHarvestDoc() {
+  const doc = $("#harvest-doc");
+  if (doc) doc.innerHTML = mdToHtml(buildMarkdown());
+}
+function renderHarvest() {
+  const w = ws();
+  const o = harvestOpts();
+  const { list, hidden, sessions, all } = harvestScope();
+  const finds = list.filter((e) => e.type === "find-out").sort((a, b) => (a.at < b.at ? -1 : 1));
+  $("#view-harvest").innerHTML = `
+    <div class="vhead"><div><h1 id="harvest-h">Harvest</h1><p class="lead">Answers grouped by lens, with the deliverables each lens feeds, ready to paste into the working drafts.</p></div></div>
+    <div class="harvest-grid">
+      <aside class="panel export" aria-labelledby="exp-h">
+        <h2 id="exp-h">${esc(LABELS.export || "Export answers")}</h2>
+        <div class="field"><label class="label" for="hv-session">Sessions</label><select class="input" id="hv-session" data-bind="hv-session" data-fk="hv-session"><option value="all">All sessions</option>${SESSIONS.map((s) => `<option value="${s.id}" ${o.session === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></div>
+        ${w.tables.length > 1 ? `<div class="field"><label class="label" for="hv-table">Tables</label><select class="input" id="hv-table" data-bind="hv-table" data-fk="hv-table"><option value="all">All tables</option>${w.tables.map((t) => `<option value="${esc(t.id)}" ${o.table === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></div>` : ""}
+        <div><label class="check"><input type="checkbox" id="hv-conf" data-bind="hv-conf" data-fk="hv-conf" ${o.conf ? "checked" : ""}> Include confidential notes</label>
+        <p class="export-note">${hidden ? `${plural(hidden, "confidential note")} left out of Markdown and CSV.` : o.conf && all.some((e) => e.confidential) ? "Confidential notes are included. Check the export before it leaves the room." : "Markdown and CSV leave confidential notes out unless you include them."}</p></div>
+        <div class="stack export-buttons" style="gap:8px">
+          <button type="button" class="btn btn-primary" data-act="dl-md">${IC.download}Download Markdown</button>
+          <button type="button" class="btn btn-secondary" data-act="copy-md">${IC.copy}Copy Markdown</button>
+          <button type="button" class="btn btn-secondary" data-act="dl-csv">${IC.download}Download CSV</button>
+          <button type="button" class="btn btn-secondary" data-act="print">${IC.print}Print</button>
+        </div>
+        <div class="stack" style="gap:8px;border-top:1px solid var(--line);padding-top:16px">
+          <h2 class="h2" style="font-size:16px">Backup</h2>
+          <p class="export-note">The full workshop, confidential notes included, for another device or a lead facilitator.</p>
+          <button type="button" class="btn btn-secondary" data-act="dl-json">${IC.download}Download backup (JSON)</button>
+          <button type="button" class="btn btn-secondary" data-act="import">${IC.upload}Import a backup</button>
+        </div>
+      </aside>
+      <div class="harvest-main">
+        <section class="panel" aria-labelledby="reg-h">
+          <div class="panel-head"><div><h2 id="reg-h">${esc(ZONES.findOut.name)} register</h2><p class="sub">Give every question an owner in the room, a group, and when it is due. Changes flow into the export.</p></div><span class="muted tnum nowrap">${plural(finds.length, "item")}</span></div>
+          <details class="reg-how"><summary>How the three groups work</summary><p>${esc(typeset(ZONES.findOut.h.becomes))}</p></details>
+          <div class="reg">${finds.length ? finds.map((e) => `
+            <div class="reg-item">
+              <div class="reg-q">${e.card ? `<b>${e.card}</b>` : e.action ? `<b>${esc(ACTION[e.action].name)}</b>` : ""}<span class="q">${esc(e.text)}</span>${e.askWho ? `<span class="w">Who would know: ${esc(e.askWho)}</span>` : ""}${e.confidential ? `<span class="w">Confidential</span>` : ""}</div>
+              <div class="reg-fields">
+                <div class="field"><label class="label" for="ro-${esc(e.id)}">Owner in the room</label><input class="input" id="ro-${esc(e.id)}" data-bind="reg-owner" data-id="${esc(e.id)}" value="${esc(e.owner)}" autocomplete="off"></div>
+                <div class="field"><label class="label" for="rg-${esc(e.id)}">Group</label><select class="input" id="rg-${esc(e.id)}" data-bind="reg-group" data-id="${esc(e.id)}"><option value="">Not sorted</option>${FIND_GROUPS.map((g) => `<option value="${g.id}" ${e.group === g.id ? "selected" : ""}>${esc(g.label)}</option>`).join("")}</select></div>
+                <div class="field"><label class="label" for="rd-${esc(e.id)}">Due</label><input class="input" id="rd-${esc(e.id)}" data-bind="reg-due" data-id="${esc(e.id)}" value="${esc(e.due)}" autocomplete="off" placeholder="For example, Day 2 opening"></div>
+              </div>
+              <div class="reg-fields reg-fields--2">
+                <div class="field"><label class="label" for="rh-${esc(e.id)}">How we’ll check</label><input class="input" id="rh-${esc(e.id)}" data-bind="reg-how" data-id="${esc(e.id)}" value="${esc(e.how)}" autocomplete="off" placeholder="A report, a system, or a person to ask"></div>
+                <div class="field"><label class="label" for="rr-${esc(e.id)}">Result</label><input class="input" id="rr-${esc(e.id)}" data-bind="reg-result" data-id="${esc(e.id)}" value="${esc(e.result)}" autocomplete="off" placeholder="What the check found"></div>
+              </div>
+            </div>`).join("") : `<p class="empty">No Find out notes${o.session === "all" ? "" : " in this session"} yet.</p>`}</div>
+        </section>
+        <article class="doc" id="harvest-doc" aria-label="Harvest preview"></article>
+      </div>
+    </div>`;
+  renderHarvestDoc();
+}
+RENDER.harvest = renderHarvest;
+
+// =====================================================================================
+// Import
+// =====================================================================================
+function parseImport(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error("That file isn’t valid JSON."); }
+  const raw = data && data.format === FORMAT && data.workshop ? data.workshop : data;
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.entries) || !Array.isArray(raw.tables)) throw new Error("That file isn’t a Ground Truth companion backup.");
+  return normalizeWorkshop(raw);
+}
+function importWorkshop(w, mode) {
+  if (mode === "replace") {
+    const i = db.workshops.findIndex((x) => x.id === w.id);
+    if (i >= 0) db.workshops[i] = w; else db.workshops.unshift(w);
+    db.activeId = w.id;
+  } else if (mode === "merge") {
+    const cur = ws();
+    const tableMap = {};
+    w.tables.forEach((t) => {
+      const match = cur.tables.find((x) => x.id === t.id) || cur.tables.find((x) => x.name.toLowerCase() === t.name.toLowerCase());
+      if (match) tableMap[t.id] = match.id;
+      else { cur.tables.push(t); tableMap[t.id] = t.id; }
+    });
+    let added = 0;
+    w.entries.forEach((e) => {
+      if (cur.entries.some((x) => x.id === e.id)) return;
+      cur.entries.push({ ...e, table: tableMap[e.table] || e.table });
+      added++;
+    });
+    touch();
+    rerender();
+    toast(`Merged ${plural(added, "note")} into ${cur.client || "this workshop"}`);
+    return cur;
+  } else {
+    if (db.workshops.some((x) => x.id === w.id)) w.id = uid("ws");
+    // An untouched blank workshop (the one a fresh install starts with) gives way to the import.
+    const cur = ws();
+    if (cur && !cur.client && !cur.entries.length && !anyFilled(cur.challenge.front) && cur.tables.length === 1 && !cur.tables[0].players.length && !anyFilled(cur.tables[0].useCase)) db.workshops = db.workshops.filter((x) => x.id !== cur.id);
+    db.workshops.unshift(w);
+    db.activeId = w.id;
+  }
+  logReset(true);
+  persist();
+  rerender();
+  toast(`Imported ${w.client || "workshop"} with ${plural(w.entries.length, "note")}`);
+  return w;
+}
+async function handleImportText(text) {
+  let w;
+  try { w = parseImport(text); } catch (err) { toast(err.message); return; }
+  const exists = db.workshops.some((x) => x.id === w.id);
+  const choice = await choiceDialog({
+    title: `Import ${w.client || "this workshop"}?`,
+    body: `${plural(w.entries.length, "note")} at ${plural(w.tables.length, "table")}${w.date ? `, ${fmtDate(w.date)}` : ""}. Add it as its own workshop, or merge its notes into ${ws().client || "the open workshop"} to combine tables.`,
+    choices: [
+      { id: "new", label: "Add as a new workshop", tone: "primary" },
+      { id: "merge", label: "Merge into the open workshop", tone: "secondary" },
+      ...(exists ? [{ id: "replace", label: "Replace the saved copy", tone: "secondary" }] : []),
+    ],
+  });
+  if (choice) importWorkshop(w, choice);
+}
+
+// =====================================================================================
+// Dialogs: entry editor drawer, confirm, choice, help
+// =====================================================================================
+let editingId = null;
+let drawerReturnFk = null;
+function openEditor(id) {
+  const e = entryById(id);
+  if (!e) return;
+  editingId = id;
+  drawerReturnFk = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.fk || null : null;
+  const w = ws();
+  const d = $("#drawer");
+  const lensOpts = LENSES.map((l) => `<option value="${l.id}" ${e.lens === l.id ? "selected" : ""}>${esc(l.name)}</option>`).join("");
+  const cands = linkCandidates(null, null).filter((x) => x.id !== e.id).slice(0, 60);
+  // Keep the note's current parent selectable, however old it is, so saving never drops the link.
+  const curLink = e.link ? entryById(e.link) : null;
+  if (curLink && !cands.some((x) => x.id === curLink.id)) cands.unshift(curLink);
+  d.innerHTML = `<form class="drawer-inner" id="edit-form" method="dialog" novalidate>
+    <div class="drawer-head"><h2 id="drawer-title">Edit ${esc(entryCode(e) || TYPE[e.type].label.toLowerCase())} note</h2><button type="button" class="icon-btn" data-act="close-drawer" aria-label="Close">${IC.close}</button></div>
+    <div class="drawer-body">
+      <div class="grid-2">
+        <div class="field"><label class="label" for="ed-type">Entry type</label><select class="input" id="ed-type">${TYPES.map((t) => `<option value="${esc(t.id)}" ${e.type === t.id ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</select></div>
+        <div class="field"><label class="label" for="ed-outcome">Outcome</label><select class="input" id="ed-outcome">${OUTCOMES.filter((x) => x.id !== "find-out").map((x) => `<option value="${esc(x.id)}" ${e.outcome === x.id ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select></div>
+        <div class="field"><label class="label" for="ed-card">Card code <span class="lbl-note">(optional)</span></label><input class="input" id="ed-card" value="${esc(e.card || "")}" autocomplete="off" spellcheck="false" placeholder="For example, F4"></div>
+        <div class="field"><label class="label" for="ed-lens">Lens zone</label><select class="input" id="ed-lens"><option value="">None</option>${lensOpts}</select></div>
+      </div>
+      <div class="field"><label class="label" for="ed-text">Text</label><textarea class="input" id="ed-text" rows="4">${esc(e.text)}</textarea></div>
+      <div class="grid-2">
+        <div class="field"><label class="label" for="ed-who">Who</label><input class="input" id="ed-who" value="${esc(e.who)}" list="players-dl" autocomplete="off"></div>
+        <div class="field"><label class="label" for="ed-table">Table</label><select class="input" id="ed-table">${w.tables.map((t) => `<option value="${esc(t.id)}" ${e.table === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></div>
+        <div class="field"><label class="label" for="ed-tag">Number</label><select class="input" id="ed-tag"><option value="">None</option>${TAGS.map((t) => `<option value="${esc(t.id)}" ${e.tag === t.id ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</select></div>
+        <div class="field"><label class="label" for="ed-session">Session</label><select class="input" id="ed-session">${SESSIONS.map((s) => `<option value="${s.id}" ${e.session === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></div>
+      </div>
+      <div class="field"><label class="label" for="ed-link">Responds to</label><select class="input" id="ed-link"><option value="">Not linked</option>${cands.map((x) => `<option value="${esc(x.id)}" ${e.link === x.id ? "selected" : ""}>${esc(linkLabel(x))}</option>`).join("")}</select></div>
+      <fieldset class="stack" style="gap:12px" id="ed-find" ${e.type === "find-out" ? "" : "hidden"}><legend class="label" style="margin-bottom:8px">${esc(ZONES.findOut.name)} details</legend>
+        <div class="grid-2">
+          <div class="field"><label class="label" for="ed-ask">Who would know</label><input class="input" id="ed-ask" value="${esc(e.askWho)}" autocomplete="off"></div>
+          <div class="field"><label class="label" for="ed-owner">Owner in the room</label><input class="input" id="ed-owner" value="${esc(e.owner)}" autocomplete="off"></div>
+          <div class="field"><label class="label" for="ed-group">Group</label><select class="input" id="ed-group"><option value="">Not sorted</option>${FIND_GROUPS.map((g) => `<option value="${g.id}" ${e.group === g.id ? "selected" : ""}>${esc(g.label)}</option>`).join("")}</select></div>
+          <div class="field"><label class="label" for="ed-due">Due</label><input class="input" id="ed-due" value="${esc(e.due)}" autocomplete="off"></div>
+          <div class="field"><label class="label" for="ed-check">How we’ll check</label><input class="input" id="ed-check" value="${esc(e.type === "find-out" ? e.how : "")}" autocomplete="off"></div>
+          <div class="field"><label class="label" for="ed-result">Result</label><input class="input" id="ed-result" value="${esc(e.result)}" autocomplete="off"></div>
+        </div>
+      </fieldset>
+      <div class="field" id="ed-how-wrap" ${e.type === "ground-truth" ? "" : "hidden"}><label class="label" for="ed-how">How the table knows</label><input class="input" id="ed-how" value="${esc(e.type === "ground-truth" ? e.how : "")}" autocomplete="off"></div>
+      <div class="row" style="gap:20px">
+        <label class="check"><input type="checkbox" id="ed-star" ${e.starred ? "checked" : ""}> Starred</label>
+        <label class="check"><input type="checkbox" id="ed-conf" ${e.confidential ? "checked" : ""}> Confidential</label>
+      </div>
+      <p class="error" id="ed-error" role="alert"></p>
+    </div>
+    <div class="drawer-foot">
+      <button type="button" class="btn btn-ghost" data-act="delete-entry" data-id="${esc(e.id)}">${IC.trash}Delete</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-secondary" data-act="close-drawer">Cancel</button>
+      <button type="submit" class="btn btn-primary">Save changes</button>
+    </div>
+  </form>`;
+  const syncEd = () => { const t = $("#ed-type").value; $("#ed-find").hidden = t !== "find-out"; $("#ed-how-wrap").hidden = t !== "ground-truth"; };
+  $("#ed-type").addEventListener("change", syncEd);
+  // A corrected card code moves an answer to that card's lens; the scribe can still change the lens by hand.
+  $("#ed-card").addEventListener("input", () => { const nc = cardOf($("#ed-card").value); if (nc && $("#ed-type").value === "answer") $("#ed-lens").value = nc.lens.id; });
+  d.showModal();
+  $("#ed-text").focus();
+}
+function saveEditor() {
+  const e = entryById(editingId);
+  if (!e) return closeDrawer();
+  const card = str($("#ed-card").value);
+  const c = card ? cardOf(card) : null;
+  if (card && !c) { $("#ed-error").textContent = `${card} isn’t a card code. Codes run from W1 to O10.`; $("#ed-card").focus(); return; }
+  const type = $("#ed-type").value;
+  const lensPicked = $("#ed-lens").value;
+  const cardMoved = c && type === "answer" && c.code !== e.card && lensPicked === (e.lens || "");
+  const lens = (cardMoved ? c.lens.id : lensPicked) || (c && LENS_TYPES.has(type) ? c.lens.id : null);
+  if (LENS_TYPES.has(type) && !lens) { $("#ed-error").textContent = "Choose a lens zone for this note."; $("#ed-lens").focus(); return; }
+  Object.assign(e, {
+    type, outcome: $("#ed-outcome").value, card: c ? c.code : null, lens: lens || null,
+    text: str($("#ed-text").value), who: str($("#ed-who").value), table: $("#ed-table").value,
+    tag: $("#ed-tag").value || null, session: $("#ed-session").value, link: $("#ed-link").value || null,
+    askWho: str($("#ed-ask").value), owner: str($("#ed-owner").value), group: $("#ed-group").value, due: str($("#ed-due").value),
+    how: type === "find-out" ? str($("#ed-check").value) : type === "ground-truth" ? str($("#ed-how").value) : e.how,
+    result: type === "find-out" ? str($("#ed-result").value) : e.result,
+    starred: $("#ed-star").checked, confidential: $("#ed-conf").checked,
+  });
+  touch();
+  closeDrawer();
+  rerender();
+  toast("Note updated");
+}
+function closeDrawer() {
+  const d = $("#drawer");
+  if (d.open) d.close();
+}
+function restoreDrawerFocus() {
+  const fk = drawerReturnFk;
+  drawerReturnFk = null;
+  editingId = null;
+  const el = fk && document.querySelector(`[data-fk="${CSS.escape(fk)}"]`);
+  if (el) el.focus({ preventScroll: true });
+}
+function confirmDialog({ title, body, confirm, cancel = "Cancel" }) {
+  return choiceDialog({ title, body, choices: [{ id: "ok", label: confirm, tone: "dark" }], cancel }).then((c) => c === "ok");
+}
+function choiceDialog({ title, body, choices, cancel = "Cancel" }) {
+  const m = $("#modal");
+  const opener = document.activeElement;
+  m.innerHTML = `<div class="modal-inner"><h2 id="modal-title">${esc(title)}</h2><p>${esc(body)}</p><div class="modal-actions"><button type="button" class="btn btn-ghost" data-choice="">${esc(cancel)}</button>${choices.map((c) => `<button type="button" class="btn btn-${c.tone || "secondary"}" data-choice="${c.id}">${esc(c.label)}</button>`).join("")}</div></div>`;
+  return new Promise((resolve) => {
+    const done = (v) => { m.removeEventListener("click", onClick); m.removeEventListener("cancel", onCancel); if (m.open) m.close(); if (opener && opener.focus && document.contains(opener)) opener.focus(); resolve(v); };
+    const onClick = (ev) => { const b = ev.target.closest("[data-choice]"); if (b) done(b.dataset.choice || null); };
+    const onCancel = (ev) => { ev.preventDefault(); done(null); };
+    m.addEventListener("click", onClick);
+    m.addEventListener("cancel", onCancel);
+    m.showModal();
+    const destructive = choices.some((c) => c.tone === "dark");
+    const first = destructive ? m.querySelector("[data-choice='']") : m.querySelector(".modal-actions [data-choice]:not([data-choice=''])");
+    if (first) first.focus();
+  });
+}
+function openHelp() {
+  const h = $("#help");
+  const k = (a) => a.map((x) => `<kbd>${esc(x)}</kbd>`).join(" ");
+  const rows = [
+    ["Anywhere", [
+      ["Go to Setup, Log, Spotlight, Board, or Harvest", k(["G"]) + " then " + k(["S"]) + " " + k(["L"]) + " " + k(["P"]) + " " + k(["B"]) + " " + k(["H"])],
+      ["Undo the last entry or deletion", k([`${MOD}+Z`])],
+      ["Help", k(["?"])],
+    ]],
+    ["Log", [
+      ["Find a card: type its code or title", k(["W4"]) + " or " + k(["/"])],
+      ["Save the entry", k(["Enter"])],
+      ["New line in the answer", k(["Shift+Enter"])],
+      [OUTCOMES.map((o) => o.label).join(", "), k([`${ALT}+1`, `${ALT}+2`, `${ALT}+3`])],
+      [TAGS.map((t) => t.label).join(" or "), k([`${ALT}+M`, `${ALT}+G`])],
+      ["Confidential", k([`${ALT}+C`])],
+      ["Clear the card", k(["Esc"])],
+    ]],
+    ["Spotlight", [
+      ["Draw", k(["Space"])],
+      ["Pause or resume the timer", k(["P"]) + " or, while typing, " + k([`${ALT}+P`])],
+      ["Skip to the answer timer", k(["S"]) + " or, while typing, " + k([`${ALT}+S`])],
+      ["Add or take off 5 seconds", k(["+", "−"])],
+      [`${OUTCOMES[0].label} (in the answer box)`, k(["Enter"])],
+      [OUTCOMES.slice(1).map((o) => o.label).join(", "), k([`${ALT}+2`, `${ALT}+3`])],
+      [TAGS.map((t) => t.label).join(" or "), k([`${ALT}+M`, `${ALT}+G`])],
+      ["Confidential", k([`${ALT}+C`])],
+    ]],
+  ];
+  h.innerHTML = `<div class="modal-inner" style="max-height:calc(100dvh - 48px);overflow:auto">
+    <div class="row" style="justify-content:space-between"><h2 id="help-title">Help and shortcuts</h2><button type="button" class="icon-btn" data-act="close-help" aria-label="Close">${IC.close}</button></div>
+    <div class="help-grid">
+      <table class="keys"><tbody>${rows.map(([g, rs]) => `<tr><th colspan="2" scope="colgroup">${esc(g)}</th></tr>${rs.map(([a, b]) => `<tr><td>${esc(a)}</td><td>${b}</td></tr>`).join("")}`).join("")}</tbody></table>
+      <div class="stack">
+        <h3 class="h2">${esc(SPOT.name || "Spotlight")}</h3>
+        <ul class="stack" style="gap:8px;list-style:disc;padding-left:20px">${(SPOT.changes || []).map((c) => `<li>${esc(typeset(c))}</li>`).join("")}</ul>
+        <p class="muted">Everything stays in this browser on this device. Download a backup at each break and at the end of each day.</p>
+      </div>
+    </div>
+    <h3 class="h2">The Table card</h3>
+    <div class="help-cards">${cardHtml("table-front", 0.62, true)}${cardHtml("table-back", 0.62, true)}</div>
+  </div>`;
+  h.showModal();
+  h.querySelector("[data-act='close-help']").focus();
+}
+
+// =====================================================================================
+// Events
+// =====================================================================================
+const ACTS = {
+  view: (el) => setView(el.dataset.view, { focus: true }),
+  "ws-menu": () => ($("#ws-menu").hidden ? openWsMenu() : closeWsMenu(true)),
+  "switch-ws": (el) => { closeWsMenu(); switchWorkshop(el.dataset.id); },
+  "new-ws": () => { closeWsMenu(); const w = newWorkshop(); db.workshops.unshift(w); db.activeId = w.id; logReset(true); persist(); setView("setup"); renderHeader(); $("#f-client").focus(); toast("New workshop created"); },
+  "manage-ws": () => { closeWsMenu(); setView("setup", { focus: true }); },
+  "dup-ws": duplicateWorkshop,
+  "del-ws": deleteWorkshop,
+  import: () => { closeWsMenu(); const f = $("#import-file"); f.value = ""; f.click(); },
+  help: openHelp,
+  "close-help": () => $("#help").close(),
+  session: (el) => { const w = ws(); if (w.session === el.dataset.id) return; w.session = el.dataset.id; logReset(false); logState.lens = null; touch(); rerender(); announce(`${SESSION[w.session].name} deck selected`); },
+  "uc-table": (el) => { setupState.useCaseTable = el.dataset.id; rerender(); },
+  "add-table": () => { const w = ws(); w.tables.push(normalizeTable({}, w.tables.length)); touch(); rerender(); const ins = $$("[data-bind='table-name']"); ins[ins.length - 1].focus(); ins[ins.length - 1].select(); },
+  "remove-table": (el) => removeTable(el.dataset.id),
+  "log-table": (el) => { logState.table = el.dataset.id; ws().ui.logTable = el.dataset.id; touch(); renderHeader(); renderLogDynamic(); },
+  "pick-lens": (el) => { logState.lens = el.dataset.id; renderLogDynamic(); },
+  "pick-card": (el) => { selectCard(el.dataset.id); $("#f-text").focus(); },
+  "pick-action": (el) => { if (logState.action === el.dataset.id) { logState.action = null; logState.type = logState.card ? "answer" : logState.type; renderLogDynamic(); return; } selectAction(el.dataset.id); if (el.dataset.id === "build-on-it") $("#card-q").focus(); else $("#f-text").focus(); },
+  "clear-card": () => { logReset(false); renderLogDynamic(); $("#card-q").focus(); },
+  type: (el) => selectType(el.dataset.id),
+  zone: (el) => { logState.zoneLens = el.dataset.id; syncCompose(); },
+  outcome: (el) => { logState.outcome = el.dataset.id; keepFocus(syncCompose); },
+  tag: (el) => { logState.tag = el.dataset.id || null; keepFocus(syncCompose); },
+  undo: undoLast,
+  star: (el) => toggleStar(el.dataset.id),
+  edit: (el) => openEditor(el.dataset.id),
+  "close-drawer": closeDrawer,
+  "delete-entry": (el) => { const id = el.dataset.id; drawerReturnFk = null; $("#drawer").close(); deleteEntry(id); },
+  "sp-draw": spDraw,
+  "sp-pause": spPause,
+  "sp-skip": () => { const sp = spState(); if (sp.phase === "read") { startPhase("answer"); persist(); renderSpotlight(); } },
+  "sp-plus": () => spAdjust(5),
+  "sp-minus": () => spAdjust(-5),
+  "sp-outcome": (el) => spResolve(el.dataset.id),
+  "sp-lens": (el) => { spUi.lens = el.dataset.id; keepFocus(renderSpotlight); },
+  "sp-tag": (el) => { spUi.tag = el.dataset.id || null; keepFocus(renderSpotlight); },
+  "sp-table": (el) => { const sp = spState(); sp.table = el.dataset.id; sp.turn = 0; sp.dir = 1; touch(); keepFocus(renderSpotlight); },
+  "sp-shuffle": async () => {
+    const sp = spState();
+    if (sp.pos > 0) { const ok = await confirmDialog({ title: "Shuffle a new deck?", body: "All cards go back into the deck and the turn order starts again. Logged answers stay.", confirm: "Shuffle" }); if (!ok) return; }
+    spNewDeck(sp, sp.game || 0);
+    toast("New deck shuffled");
+  },
+  "sp-next-game": async () => {
+    const sp = spState();
+    const games = spGames(ws().session);
+    const next = (sp.game || 0) + 1;
+    if (!games || next >= games.length) return;
+    if (sp.current) { const ok = await confirmDialog({ title: `Start ${games[next].name}?`, body: "The card on the stage goes back with the rest of this game's deck. Logged answers stay.", confirm: "Start" }); if (!ok) return; }
+    spNewDeck(sp, next);
+    toast(`${games[next].name} shuffled`);
+  },
+  "sp-return": spReturnCard,
+  "sp-set-players": () => { const v = $("#sp-players").value; const t = tableById(spState().table); t.players = v.split(",").map(str).filter(Boolean); spUi.error = ""; touch(); renderSpotlight(); renderHeader(); const d = $("#sp-draw"); if (d) d.focus(); },
+  "dl-md": () => download(`${fileBase()}.md`, buildMarkdown(), "text/markdown;charset=utf-8"),
+  "copy-md": () => copyText(buildMarkdown()),
+  "dl-csv": () => download(`${fileBase()}.csv`, "﻿" + buildCsv(), "text/csv;charset=utf-8"),
+  "dl-json": () => download(`${fileBase()}-backup.json`, JSON.stringify(exportPayload(), null, 2), "application/json"),
+  print: () => { if (db.view !== "harvest") setView("harvest"); renderHarvestDoc(); window.print(); },
+};
+document.addEventListener("click", (ev) => {
+  const el = ev.target.closest("[data-act]");
+  if (!$("#ws-menu").hidden && !ev.target.closest(".ws-switch")) closeWsMenu();
+  if (ev.target.closest(".opt[data-pick]")) {
+    const opt = ev.target.closest(".opt[data-pick]");
+    const i = $$(".opt", $("#card-list")).indexOf(opt);
+    logState.active = i;
+    pickFromCombo(i);
+    return;
+  }
+  if (!el || el.disabled) return;
+  const fn = ACTS[el.dataset.act];
+  if (fn) { ev.preventDefault(); fn(el, ev); }
+});
+document.addEventListener("mousedown", (ev) => { if (ev.target.closest(".opt[data-pick]")) ev.preventDefault(); });
+document.addEventListener("input", (ev) => {
+  const el = ev.target;
+  if (el.id === "card-q") { logState.query = el.value; logState.active = 0; logState.error = ""; renderCombo(); if ($("#f-error").textContent) syncCompose(); return; }
+  if (el.id === "sp-text") { spUi.text = el.value; return; }
+  if (el.id === "sp-ask") { spUi.askWho = el.value; return; }
+  const bind = el.dataset.bind;
+  if (!bind) return;
+  if (onSetupInput(el)) return;
+  const w = ws();
+  if (bind === "board-q") { boardOpts().q = el.value; persist(); keepFocus(renderBoard); return; }
+  if (bind.startsWith("reg-")) {
+    const e = entryById(el.dataset.id);
+    if (!e) return;
+    if (bind === "reg-owner") e.owner = el.value;
+    if (bind === "reg-due") e.due = el.value;
+    if (bind === "reg-how") e.how = el.value;
+    if (bind === "reg-result") e.result = el.value;
+    if (bind === "reg-group") e.group = el.value;
+    touch();
+    clearTimeout(renderHarvestDoc.t);
+    renderHarvestDoc.t = setTimeout(renderHarvestDoc, 250);
+    return;
+  }
+  if (bind === "sp-players") { const t = tableById(spState().table); t.players = el.value.split(",").map(str).filter(Boolean); touch(); return; }
+  if (bind === "sp-read" || bind === "sp-ans") {
+    const v = Math.round(+el.value);
+    if (!Number.isFinite(v)) return;
+    const sp = spState();
+    if (bind === "sp-read") sp.readSeconds = Math.max(0, Math.min(300, v));
+    else sp.answerSeconds = Math.max(5, Math.min(600, v));
+    persist();
+    if (sp.phase === "idle") updateTimerUi();
+    return;
+  }
+  void w;
+});
+document.addEventListener("change", (ev) => {
+  const el = ev.target;
+  if (el.id === "import-file") { const f = el.files && el.files[0]; if (f) f.text().then(handleImportText); return; }
+  if (el.id === "f-conf") { logState.conf = el.checked; return; }
+  if (el.id === "f-link") { logState.link = el.value; keepFocus(syncCompose); return; }
+  if (el.id === "sp-link") { spUi.link = el.value; keepFocus(renderSpotlight); return; }
+  if (el.id === "sp-conf") { spUi.conf = el.checked; return; }
+  const bind = el.dataset.bind;
+  if (!bind) return;
+  if (bind === "board-session") { boardOpts().session = el.value; persist(); keepFocus(renderBoard); }
+  else if (bind === "board-table") { boardOpts().table = el.value; persist(); keepFocus(renderBoard); }
+  else if (bind === "board-sort") { boardOpts().sort = el.value; persist(); keepFocus(renderBoard); }
+  else if (bind === "board-nameit") { boardOpts().nameIt = el.checked; persist(); keepFocus(renderBoard); }
+  else if (bind === "hv-session") { harvestOpts().session = el.value; persist(); keepFocus(renderHarvest); }
+  else if (bind === "hv-table") { harvestOpts().table = el.value; persist(); keepFocus(renderHarvest); }
+  else if (bind === "hv-conf") { harvestOpts().conf = el.checked; persist(); keepFocus(renderHarvest); }
+  else if (bind === "reg-group") { const e = entryById(el.dataset.id); if (e) { e.group = el.value; touch(); renderHarvestDoc(); } }
+  else if (bind === "table-name" || bind === "table-players") { renderHeader(); if (bind === "table-players") el.value = (tableById(el.dataset.table) || { players: [] }).players.join(", "); }
+});
+document.addEventListener("focusin", (ev) => { if (ev.target.id === "card-q") renderCombo(); });
+document.addEventListener("focusout", (ev) => { if (ev.target.id === "card-q") setTimeout(() => { if (document.activeElement !== $("#card-q")) { const l = $("#card-list"); if (l) l.hidden = true; } }, 120); });
+document.addEventListener("submit", (ev) => {
+  if (ev.target.id === "compose-form") { ev.preventDefault(); saveLog(); }
+  if (ev.target.id === "edit-form") { ev.preventDefault(); saveEditor(); }
+});
+$("#drawer").addEventListener("close", () => setTimeout(restoreDrawerFocus, 0));
+document.addEventListener("toggle", (ev) => { if (ev.target.id === "board-checks") { boardOpts().checks = ev.target.open; persist(); } }, true);
+$("#drawer").addEventListener("click", (ev) => { if (ev.target === $("#drawer")) closeDrawer(); });
+$("#help").addEventListener("click", (ev) => { if (ev.target === $("#help")) $("#help").close(); });
+
+const isTyping = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+let chord = 0;
+document.addEventListener("keydown", (ev) => {
+  const t = ev.target;
+  const typing = isTyping(t);
+  const anyDialog = $("#drawer").open || $("#modal").open || $("#help").open;
+  // radio groups: arrow keys move the selection
+  if (t.getAttribute && t.getAttribute("role") === "radio" && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(ev.key)) {
+    const group = t.closest("[role='radiogroup']");
+    const radios = $$("[role='radio']", group);
+    let i = radios.indexOf(t);
+    if (ev.key === "Home") i = 0; else if (ev.key === "End") i = radios.length - 1;
+    else i = mod(i + (ev.key === "ArrowLeft" || ev.key === "ArrowUp" ? -1 : 1), radios.length);
+    ev.preventDefault();
+    radios[i].click();
+    const again = radios[i].dataset.fk ? document.querySelector(`[data-fk="${CSS.escape(radios[i].dataset.fk)}"]`) : radios[i];
+    if (again) again.focus();
+    return;
+  }
+  // workshop menu
+  if (!$("#ws-menu").hidden) {
+    const items = $$(".menu-item", $("#ws-menu"));
+    const i = items.indexOf(document.activeElement);
+    if (ev.key === "Escape") { ev.preventDefault(); closeWsMenu(true); return; }
+    if (ev.key === "ArrowDown") { ev.preventDefault(); items[mod(i + 1, items.length)].focus(); return; }
+    if (ev.key === "ArrowUp") { ev.preventDefault(); items[mod(i - 1, items.length)].focus(); return; }
+    if (ev.key === "Tab") closeWsMenu();
+  }
+  if (anyDialog) return;
+  // combobox
+  if (t.id === "card-q") {
+    const sug = suggestions(logState.query);
+    if (ev.key === "ArrowDown" && sug.length) { ev.preventDefault(); logState.active = mod(logState.active + 1, sug.length); renderCombo(); return; }
+    if (ev.key === "ArrowUp" && sug.length) { ev.preventDefault(); logState.active = mod(logState.active - 1, sug.length); renderCombo(); return; }
+    if (ev.key === "Enter") { ev.preventDefault(); pickFromCombo(logState.active); return; }
+    if (ev.key === "Escape") { ev.preventDefault(); if (t.value) { t.value = ""; logState.query = ""; renderCombo(); } else if (logState.card || logState.action) { logReset(false); renderLogDynamic(); } return; }
+  }
+  // Log form accelerators
+  if (db.view === "log" && t.closest && t.closest("#compose-form")) {
+    if (ev.altKey && !ev.ctrlKey && !ev.metaKey) {
+      const map = { Digit1: ["outcome", OUTCOMES[0]], Digit2: ["outcome", OUTCOMES[1]], Digit3: ["outcome", OUTCOMES[2]], KeyM: ["tag", TAGS[0]], KeyG: ["tag", TAGS[1]], KeyC: ["conf"] };
+      const hit = map[ev.code];
+      if (hit) {
+        ev.preventDefault();
+        if (hit[0] === "outcome" && hit[1] && logState.type !== "find-out") { logState.outcome = hit[1].id; announce(hit[1].label); }
+        if (hit[0] === "tag" && hit[1]) { logState.tag = logState.tag === hit[1].id ? null : hit[1].id; announce(logState.tag ? hit[1].label : "No number tag"); }
+        if (hit[0] === "conf") { logState.conf = !logState.conf; announce(logState.conf ? "Confidential" : "Not confidential"); }
+        keepFocus(syncCompose);
+        return;
+      }
+    }
+    if (ev.key === "Enter" && t.id === "f-text" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); saveLog(); return; }
+    if (ev.key === "Enter" && t.tagName === "INPUT" && t.type !== "checkbox" && !ev.isComposing) { ev.preventDefault(); saveLog(); return; }
+    if (ev.key === "Escape" && (logState.card || logState.action)) { ev.preventDefault(); logReset(false); renderLogDynamic(); $("#card-q").focus(); return; }
+  }
+  // Spotlight capture accelerators
+  if (db.view === "spotlight" && (t.id === "sp-text" || t.id === "sp-ask")) {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); spResolve(t.id === "sp-ask" && str(t.value) ? OUTCOMES[2].id : OUTCOMES[0].id); return; }
+    if (ev.altKey && (ev.code === "Digit2" || ev.code === "Digit3")) { ev.preventDefault(); spResolve(OUTCOMES[ev.code === "Digit2" ? 1 : 2].id); return; }
+    if (ev.altKey && ev.code === "KeyP") { ev.preventDefault(); spPause(); return; }
+    if (ev.altKey && (ev.code === "KeyM" || ev.code === "KeyG")) { ev.preventDefault(); const tg = TAGS[ev.code === "KeyM" ? 0 : 1]; if (tg) { spUi.tag = spUi.tag === tg.id ? null : tg.id; announce(spUi.tag ? tg.label : "No number tag"); keepFocus(renderSpotlight); } return; }
+    if (ev.altKey && ev.code === "KeyC") { ev.preventDefault(); spUi.conf = !spUi.conf; announce(spUi.conf ? "Confidential" : "Not confidential"); keepFocus(renderSpotlight); return; }
+    if (ev.altKey && ev.code === "KeyS") { ev.preventDefault(); keepFocus(() => ACTS["sp-skip"]()); return; }
+  }
+  if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "z" && !typing) { ev.preventDefault(); undoLast(); return; }
+  if (typing || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  // G-chords
+  if (chord && Date.now() - chord < 1500) {
+    const v = { s: "setup", l: "log", p: "spotlight", b: "board", h: "harvest" }[ev.key.toLowerCase()];
+    chord = 0;
+    if (v) { ev.preventDefault(); setView(v, { focus: true }); return; }
+  }
+  if (ev.key === "g" || ev.key === "G") { chord = Date.now(); return; }
+  if (ev.key === "?") { ev.preventDefault(); openHelp(); return; }
+  if (db.view === "log") {
+    if (ev.key === "/") { ev.preventDefault(); $("#card-q").focus(); return; }
+    if (/^[wfdpvoWFDPVO]$/.test(ev.key) && !(t.getAttribute && t.getAttribute("role") === "radio" && false)) {
+      ev.preventDefault();
+      const q = $("#card-q");
+      q.focus();
+      q.value = ev.key.toUpperCase();
+      logState.query = q.value;
+      logState.active = 0;
+      renderCombo();
+      return;
+    }
+    if (ev.key === "Escape" && (logState.card || logState.action)) { logReset(false); renderLogDynamic(); return; }
+  }
+  if (db.view === "spotlight") {
+    if (ev.key === " " && t.tagName !== "BUTTON" && t.tagName !== "SUMMARY") { const d = $("#sp-draw"); if (d && !d.disabled) { ev.preventDefault(); spDraw(); } return; }
+    if (ev.key === " " && t.id === "sp-draw") return;
+    const k = ev.key.toLowerCase();
+    if (k === "p") { ev.preventDefault(); spPause(); return; }
+    if (k === "s") { ev.preventDefault(); ACTS["sp-skip"](); return; }
+    if (ev.key === "+" || ev.key === "=") { ev.preventDefault(); spAdjust(5); return; }
+    if (ev.key === "-" || ev.key === "_") { ev.preventDefault(); spAdjust(-5); return; }
+  }
+});
+let resizeT;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeT);
+  resizeT = setTimeout(() => {
+    document.documentElement.style.setProperty("--bar-h", `${$("#topbar").offsetHeight}px`);
+    if (db.view === "spotlight") keepFocus(renderSpotlight);
+    if (db.view === "log") renderComposeCard();
+    if (db.view === "setup") { renderChallengePreview("front"); renderChallengePreview("back"); }
+  }, 120);
+});
+window.addEventListener("storage", (ev) => {
+  if (ev.key !== STORE_KEY || !ev.newValue || ev.newValue === JSON.stringify(db)) return;
+  // Stop writing: this tab's copy is out of date, and saving it would erase the other tab's notes.
+  staleTab = true;
+  renderSaveStatus();
+  toast("This workshop changed in another tab. Reload to see the latest.", { label: "Reload", fn: () => location.reload() });
+});
+window.addEventListener("pagehide", persist);
+
+// Public API for tests and power users (same functions the buttons use)
+window.groundTruth = Object.freeze({
+  version: GAME.game.version,
+  state: () => JSON.parse(JSON.stringify(db)),
+  workshop: () => JSON.parse(JSON.stringify(ws())),
+  exportMarkdown: (opts) => buildMarkdown(opts),
+  exportCsv: (opts) => buildCsv(opts),
+  exportJson: () => JSON.stringify(exportPayload(), null, 2),
+  importJson: (text, mode = "new") => importWorkshop(parseImport(text), mode).id,
+  stackSpotlight: (keys) => {
+    const sp = spState();
+    const want = keys.map((k) => (isActionKey(k) && !k.includes("#") ? sp.order.slice(sp.pos).find((x) => actionIdOf(x) === k) : k)).filter(Boolean);
+    want.forEach((k) => { const i = sp.order.indexOf(k, sp.pos); if (i >= 0) sp.order.splice(i, 1); });
+    sp.order.splice(sp.pos, 0, ...want);
+    persist();
+    return sp.order.slice(sp.pos, sp.pos + want.length);
+  },
+  measureCards: () => measureOverflow ? measureOverflow(document) : [],
+});
+
+// =====================================================================================
+// Start
+// =====================================================================================
+$("#help-btn").innerHTML = IC.help;
+$("#ws-chev").innerHTML = IC.chev;
+boot();
+document.documentElement.style.setProperty("--bar-h", `${$("#topbar").offsetHeight}px`);
+renderHeader();
+setView(db.view || "log");
+if (ws().spotlight && ws().spotlight.running) ensureTicker();
+})();
+</script>
+</body>
+</html>

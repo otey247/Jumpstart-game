@@ -1,0 +1,1835 @@
+{
+  "game": {
+    "name": "Ground Truth",
+    "tagline": "A card game played with your real challenge.",
+    "version": "1.0.0",
+    "language": "en-US",
+    "players": {
+      "min": 3,
+      "max": 6
+    },
+    "tables": "Four or five players per table works best; three is fine, and six only when needed. For 8 to 12 people, run two or three tables (three tables of four beats two of six). Each table has a host who doesn't hold cards, and a scribe who logs answers in the companion app is strongly recommended: a second facilitator, or a participant who is neither the sponsor nor the process owner. Seat at least one person who does the work and one technical or data person at every table. On Day 1 morning, seat the sponsor at a different table from their direct reports; with only one table, seat them apart, never side by side. If there are fewer facilitators than tables, the scribe hosts the extra table instead: the scribe doesn't hold cards, does every host job, and the mat becomes that table's record. Never run a table without a host.",
+    "agendaFit": "Played three times in a standard Jump Start (Current state, Use cases, and Deep dive), about 75 minutes of play across the two days. Technical Architecture, Roadmap, and Closing work from the harvest instead of another round.",
+    "cardSize": {
+      "widthMm": 63.5,
+      "heightMm": 88.9
+    },
+    "colorNote": "Lens colors are categorical coding, like a chart legend. They appear only as the solid top field of a numbered card and as small solid glyph tiles, always with the lens glyph and the lens name. They never appear as frames, borders, rails, strips, outlines, or tinted fills. Card bodies stay white with Dark Blue type, and every card back is identical. Cool Tech Red is kept off the suit fields and used only for the full stop in the card-back wordmark.",
+    "accessibility": [
+      "Every numbered card shows its lens three ways: a solid color field, a glyph, and the lens name in text. Rules, cards, mat, and app copy say \"lens,\" never \"color.\"",
+      "Index at the top-left: the number with the lens glyph directly beneath it, so a fanned hand shows both. Glyphs at least 6 mm, strokes at least 0.5 mm.",
+      "The small upside-down corner index sits in Dark Blue on white, never in lens color on white. Amber and Light Blue on white fail the 3:1 graphics minimum.",
+      "Friction uses dark red and People & trust uses orange so Workflow, Data & systems, and People & trust stay distinct under red-green color blindness.",
+      "Prompts at least 9 pt Ubuntu Regular and labels at least 7 pt. Small text reversed out of a dark field uses Ubuntu Regular, never Light.",
+      "Action cards keep a white body under a Dark Blue top field. Only the card back is full-bleed Dark Blue, so a face-up action card never looks like a face-down card.",
+      "The Challenge card prints jumbo (127 x 178 mm) so the whole table can read it, with a matching slot on the mat and a wall-poster version for the room.",
+      "The Spotlight timer is visible and announced, can be paused, and respects reduced-motion settings."
+    ],
+    "printRun": {
+      "perTable": "One deck per table: tables play the same lenses at the same time.",
+      "pokerCards": {
+        "numbered": 60,
+        "actions": 10,
+        "lensKey": 2,
+        "total": 72,
+        "sheetsOf9": 8
+      },
+      "jumboCards": [
+        "Challenge card (front: Our challenge, back: Our use case)",
+        "Table card (front: How to play, back: lens key)"
+      ],
+      "jumboSizeMm": {
+        "width": 127,
+        "height": 178
+      }
+    }
+  },
+  "lenses": [
+    {
+      "id": "workflow",
+      "code": "W",
+      "name": "Workflow",
+      "question": "How does this work actually run today?",
+      "color": "#0058AB",
+      "ink": "#FFFFFF",
+      "glyph": "path",
+      "landsOn": "How the work runs today",
+      "deliverables": [
+        "Current-State Workflow or Experience Summary",
+        "Functional Requirements",
+        "Non-Functional Requirements"
+      ],
+      "cards": [
+        {
+          "n": 1,
+          "title": "Where it starts",
+          "prompt": "What starts this work, and which channel brings most of it?",
+          "mustName": [
+            "the trigger",
+            "the main channel"
+          ]
+        },
+        {
+          "n": 2,
+          "title": "How often",
+          "prompt": "How many times does this happen in a month, and when is it busiest?",
+          "mustName": [
+            "how many",
+            "the busiest time"
+          ],
+          "feeds": [
+            "Current-State Workflow or Experience Summary",
+            "Non-Functional Requirements"
+          ]
+        },
+        {
+          "n": 3,
+          "title": "The deadline",
+          "prompt": "Which step runs against a deadline or service level, and what is it?",
+          "mustName": [
+            "the step",
+            "the deadline"
+          ],
+          "feeds": [
+            "Current-State Workflow or Experience Summary",
+            "Non-Functional Requirements"
+          ]
+        },
+        {
+          "n": 4,
+          "title": "The unofficial step",
+          "prompt": "Name a step that isn't in the official process but always happens.",
+          "mustName": [
+            "the step",
+            "who does it"
+          ]
+        },
+        {
+          "n": 5,
+          "title": "Handoffs",
+          "prompt": "Where does the work change hands, and what gets lost along the way?",
+          "mustName": [
+            "the handoff",
+            "what gets lost"
+          ]
+        },
+        {
+          "n": 6,
+          "title": "Where it waits",
+          "prompt": "Where does the work wait longest, for how long, and how much of the total is hands-on?",
+          "mustName": [
+            "the step",
+            "wait and hands-on time"
+          ]
+        },
+        {
+          "n": 7,
+          "title": "The rulebook",
+          "prompt": "Which written rule, policy, or checklist decides how this work is handled?",
+          "mustName": [
+            "the rule",
+            "where it's written"
+          ],
+          "feeds": [
+            "Functional Requirements",
+            "Current-State Workflow or Experience Summary"
+          ]
+        },
+        {
+          "n": 8,
+          "title": "Judgment call",
+          "prompt": "Which step needs a person's judgment, and what are they weighing?",
+          "mustName": [
+            "the step",
+            "what they weigh"
+          ]
+        },
+        {
+          "n": 9,
+          "title": "The exception",
+          "prompt": "Which exception comes up most often, and how many times a month?",
+          "mustName": [
+            "the case",
+            "how often"
+          ],
+          "feeds": [
+            "Current-State Workflow or Experience Summary",
+            "In-Scope and Out-of-Scope Boundaries"
+          ]
+        },
+        {
+          "n": 10,
+          "title": "When it's done",
+          "prompt": "How do you know the work is finished, and who signs off?",
+          "mustName": [
+            "what counts as done",
+            "who signs off"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "friction",
+      "code": "F",
+      "name": "Friction",
+      "question": "Where does it hurt, and why?",
+      "color": "#8F3338",
+      "ink": "#FFFFFF",
+      "glyph": "notch",
+      "landsOn": "Pain points and root causes",
+      "deliverables": [
+        "Pain Point and Opportunity Map",
+        "Current-State Workflow or Experience Summary",
+        "Risks, Dependencies, and Open Questions"
+      ],
+      "cards": [
+        {
+          "n": 1,
+          "title": "Last time it went wrong",
+          "prompt": "When did this last go badly, and what is the one thing that went wrong?",
+          "mustName": [
+            "the date or event",
+            "what went wrong"
+          ]
+        },
+        {
+          "n": 2,
+          "title": "Done twice",
+          "prompt": "What gets done twice, and why does it come back?",
+          "mustName": [
+            "the work redone",
+            "why it comes back"
+          ]
+        },
+        {
+          "n": 3,
+          "title": "Hunting for it",
+          "prompt": "What do people spend time looking for, and how long does it take?",
+          "mustName": [
+            "what they look for",
+            "how long"
+          ]
+        },
+        {
+          "n": 4,
+          "title": "Typed twice",
+          "prompt": "Where is the same information typed into more than one place?",
+          "mustName": [
+            "the information",
+            "both places"
+          ]
+        },
+        {
+          "n": 5,
+          "title": "Only one person knows",
+          "prompt": "Which role does this work depend on, and what stalls when they're out?",
+          "mustName": [
+            "the role",
+            "what stalls"
+          ]
+        },
+        {
+          "n": 6,
+          "title": "Trouble from upstream",
+          "prompt": "Which earlier step causes the most trouble further down, and how?",
+          "mustName": [
+            "the earlier step",
+            "the trouble it causes"
+          ]
+        },
+        {
+          "n": 7,
+          "title": "Cost of delay",
+          "prompt": "When this runs late, what does the delay cost, roughly, and who pays for it?",
+          "mustName": [
+            "what it costs, roughly",
+            "who pays"
+          ]
+        },
+        {
+          "n": 8,
+          "title": "Tried before",
+          "prompt": "What has already been tried to fix this, and why didn't it stick?",
+          "mustName": [
+            "what was tried",
+            "why it stalled"
+          ],
+          "feeds": [
+            "Risks, Dependencies, and Open Questions",
+            "Pain Point and Opportunity Map"
+          ]
+        },
+        {
+          "n": 9,
+          "title": "Who feels it",
+          "prompt": "Where does a customer or end user feel this, and what do they see?",
+          "mustName": [
+            "who feels it",
+            "what they see"
+          ]
+        },
+        {
+          "n": 10,
+          "title": "Remove one step",
+          "prompt": "Which step would you remove tomorrow, and what would break if you did?",
+          "mustName": [
+            "the step",
+            "what would break"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "data",
+      "code": "D",
+      "name": "Data & systems",
+      "question": "What does this work run on?",
+      "color": "#00828F",
+      "ink": "#FFFFFF",
+      "glyph": "cylinder",
+      "landsOn": "Data and system assumptions",
+      "deliverables": [
+        "Data, Content, and Integration Assumptions",
+        "Target Architecture Recommendation",
+        "Non-Functional Requirements",
+        "Follow-On Proposal or Delivery Inputs"
+      ],
+      "cards": [
+        {
+          "n": 1,
+          "title": "Where the record lives",
+          "prompt": "Which system holds the official record for this work, and who owns it?",
+          "mustName": [
+            "the system",
+            "who owns it"
+          ]
+        },
+        {
+          "n": 2,
+          "title": "What comes in",
+          "prompt": "Which details arrive with the work, and how: a form, free text, or an attachment?",
+          "mustName": [
+            "the details",
+            "how they arrive"
+          ]
+        },
+        {
+          "n": 3,
+          "title": "Off the system",
+          "prompt": "What information lives in spreadsheets, inboxes, or people's heads instead of a system?",
+          "mustName": [
+            "the information",
+            "where it lives"
+          ]
+        },
+        {
+          "n": 4,
+          "title": "Wrong or missing",
+          "prompt": "Which data is often wrong or missing, and who catches it?",
+          "mustName": [
+            "the data",
+            "who catches it"
+          ]
+        },
+        {
+          "n": 5,
+          "title": "Getting access",
+          "prompt": "Who approves access to this work's records for a new team or tool, and how long does it take?",
+          "mustName": [
+            "who approves",
+            "how long"
+          ],
+          "feeds": [
+            "Risks, Dependencies, and Open Questions",
+            "Data, Content, and Integration Assumptions"
+          ]
+        },
+        {
+          "n": 6,
+          "title": "Hard to reach",
+          "prompt": "Which system do people struggle to get information out of, and what do they do instead?",
+          "mustName": [
+            "the system",
+            "what they do instead"
+          ],
+          "feeds": [
+            "Target Architecture Recommendation",
+            "Data, Content, and Integration Assumptions"
+          ]
+        },
+        {
+          "n": 7,
+          "title": "Sensitive data",
+          "prompt": "What here is confidential, personal, or regulated, and who may see it?",
+          "mustName": [
+            "the data",
+            "who may see it"
+          ],
+          "feeds": [
+            "Non-Functional Requirements",
+            "Data, Content, and Integration Assumptions"
+          ]
+        },
+        {
+          "n": 8,
+          "title": "Updated when done",
+          "prompt": "Which system has to be updated when the work is finished, and which details change?",
+          "mustName": [
+            "the system",
+            "what gets updated"
+          ]
+        },
+        {
+          "n": 9,
+          "title": "Already in place",
+          "prompt": "Which company platforms already touch this work, and who runs them?",
+          "mustName": [
+            "the platform",
+            "who runs it"
+          ]
+        },
+        {
+          "n": 10,
+          "title": "A real example",
+          "prompt": "What real example could the team review next, and who can share it safely?",
+          "mustName": [
+            "the example",
+            "who can share it"
+          ],
+          "feeds": [
+            "Follow-On Proposal or Delivery Inputs",
+            "Data, Content, and Integration Assumptions"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "people",
+      "code": "P",
+      "name": "People & trust",
+      "question": "Who does it, decides it, and has to trust it?",
+      "color": "#C04D00",
+      "ink": "#FFFFFF",
+      "glyph": "pair",
+      "landsOn": "Roles, oversight, and change",
+      "deliverables": [
+        "Human-in-the-Loop and Governance Model",
+        "Non-Functional Requirements",
+        "Risks, Dependencies, and Open Questions",
+        "Roadmap and High-Level Timeline"
+      ],
+      "cards": [
+        {
+          "n": 1,
+          "title": "Who uses it first",
+          "prompt": "Who would use a change here first, and which app would it need to show up in?",
+          "mustName": [
+            "the role",
+            "the app"
+          ],
+          "feeds": [
+            "Non-Functional Requirements",
+            "Target Workflow, Experience, or Operating Model"
+          ]
+        },
+        {
+          "n": 2,
+          "title": "Change load",
+          "prompt": "What else is changing this year for the people who do this work?",
+          "mustName": [
+            "the other change",
+            "when it lands"
+          ],
+          "feeds": [
+            "Risks, Dependencies, and Open Questions",
+            "Roadmap and High-Level Timeline"
+          ]
+        },
+        {
+          "n": 3,
+          "title": "Final say",
+          "prompt": "When a case is unclear or disputed, who makes the final call?",
+          "mustName": [
+            "who decides",
+            "the kind of case"
+          ]
+        },
+        {
+          "n": 4,
+          "title": "Stays with a person",
+          "prompt": "Which decision should always stay with a person, and why?",
+          "mustName": [
+            "the decision",
+            "why it stays human"
+          ]
+        },
+        {
+          "n": 5,
+          "title": "Before you trust it",
+          "prompt": "What would a reviewer need to see before trusting work they didn't do themselves?",
+          "mustName": [
+            "the reviewer",
+            "what they check"
+          ],
+          "feeds": [
+            "Human-in-the-Loop and Governance Model",
+            "Non-Functional Requirements"
+          ]
+        },
+        {
+          "n": 6,
+          "title": "Keeps it running",
+          "prompt": "Once this changes, who keeps it running day to day, and what would they fix when it breaks?",
+          "mustName": [
+            "the role",
+            "what they'd fix"
+          ],
+          "feeds": [
+            "Roadmap and High-Level Timeline",
+            "Human-in-the-Loop and Governance Model"
+          ]
+        },
+        {
+          "n": 7,
+          "title": "Strongest objection",
+          "prompt": "Which group will push back hardest, and what is their best argument?",
+          "mustName": [
+            "the group",
+            "their argument"
+          ]
+        },
+        {
+          "n": 8,
+          "title": "Hardest habit",
+          "prompt": "Which habit will be hardest to give up, and why?",
+          "mustName": [
+            "the habit",
+            "why it sticks"
+          ]
+        },
+        {
+          "n": 9,
+          "title": "Audit trail",
+          "prompt": "Who audits or inspects this work, and which record do they ask to see?",
+          "mustName": [
+            "who audits it",
+            "the record, by name"
+          ],
+          "feeds": [
+            "Non-Functional Requirements",
+            "Human-in-the-Loop and Governance Model"
+          ]
+        },
+        {
+          "n": 10,
+          "title": "Champion",
+          "prompt": "Who will champion this change, and what do they need to see first?",
+          "mustName": [
+            "the person or role",
+            "what they need"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "value",
+      "code": "V",
+      "name": "Value",
+      "question": "What would a better result be worth?",
+      "color": "#FEB100",
+      "ink": "#121A38",
+      "glyph": "target",
+      "landsOn": "Success measures and value case",
+      "deliverables": [
+        "Prioritized Use Case or Pilot Recommendation",
+        "Roadmap and High-Level Timeline",
+        "Risks, Dependencies, and Open Questions"
+      ],
+      "cards": [
+        {
+          "n": 1,
+          "title": "Time today",
+          "prompt": "How long does this take today, start to finish, and is that measured or a guess?",
+          "mustName": [
+            "how long",
+            "measured or guessed"
+          ]
+        },
+        {
+          "n": 2,
+          "title": "Hours each month",
+          "prompt": "Roughly how many hours a month do people spend on this, and in which roles?",
+          "mustName": [
+            "the hours, or a range",
+            "which roles"
+          ]
+        },
+        {
+          "n": 3,
+          "title": "The first number",
+          "prompt": "Which number would your sponsor check first, and where does it stand now?",
+          "mustName": [
+            "the measure",
+            "where it stands"
+          ]
+        },
+        {
+          "n": 4,
+          "title": "Counting errors",
+          "prompt": "What counts as an error or bad outcome here, and how often does it happen?",
+          "mustName": [
+            "the error",
+            "how often"
+          ]
+        },
+        {
+          "n": 5,
+          "title": "Money",
+          "prompt": "Where does this work win, lose, delay, or leak money, and roughly how much?",
+          "mustName": [
+            "the step or event",
+            "roughly how much"
+          ]
+        },
+        {
+          "n": 6,
+          "title": "Risk reduced",
+          "prompt": "Which risk, penalty, or audit finding would doing this better reduce?",
+          "mustName": [
+            "the risk",
+            "what it costs"
+          ]
+        },
+        {
+          "n": 7,
+          "title": "Who would notice",
+          "prompt": "Who would notice the difference first, and what would they stop doing or asking for?",
+          "mustName": [
+            "who notices",
+            "what they'd stop"
+          ]
+        },
+        {
+          "n": 8,
+          "title": "Work put off",
+          "prompt": "What work does this team put off or turn down because it's busy, and how much?",
+          "mustName": [
+            "the work put off",
+            "how much"
+          ]
+        },
+        {
+          "n": 9,
+          "title": "Proof for the sponsor",
+          "prompt": "What result would convince your sponsor to back the next step?",
+          "mustName": [
+            "the result",
+            "how it's measured"
+          ],
+          "feeds": [
+            "Roadmap and High-Level Timeline",
+            "Prioritized Use Case or Pilot Recommendation"
+          ]
+        },
+        {
+          "n": 10,
+          "title": "When to stop",
+          "prompt": "For an idea on the table, what result would tell you to drop it, and who would call it?",
+          "mustName": [
+            "the signal",
+            "who calls it"
+          ],
+          "feeds": [
+            "Roadmap and High-Level Timeline",
+            "Risks, Dependencies, and Open Questions"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "opportunity",
+      "code": "O",
+      "name": "Opportunity",
+      "question": "Where could this work change?",
+      "color": "#1DB8F2",
+      "ink": "#121A38",
+      "glyph": "branch",
+      "landsOn": "Use case ideas and pilot scope",
+      "deliverables": [
+        "Pain Point and Opportunity Map",
+        "Prioritized Use Case or Pilot Recommendation",
+        "In-Scope and Out-of-Scope Boundaries",
+        "Target Workflow, Experience, or Operating Model",
+        "Functional Requirements",
+        "Roadmap and High-Level Timeline"
+      ],
+      "cards": [
+        {
+          "n": 1,
+          "title": "How might we",
+          "prompt": "Read out a pain note from the wall, then turn it into a \"How might we...?\" for the people it hurts.",
+          "mustName": [
+            "the pain note",
+            "who benefits"
+          ]
+        },
+        {
+          "n": 2,
+          "title": "Faster answers",
+          "prompt": "Where would finding the right answer faster change the outcome?",
+          "mustName": [
+            "the answer needed",
+            "what it changes"
+          ]
+        },
+        {
+          "n": 3,
+          "title": "Start from a draft",
+          "prompt": "What gets written from scratch that could start as a draft?",
+          "mustName": [
+            "the document",
+            "who writes it"
+          ]
+        },
+        {
+          "n": 4,
+          "title": "Sorted by hand",
+          "prompt": "What gets read, sorted, or routed by hand, and how much of it?",
+          "mustName": [
+            "the item",
+            "how many"
+          ]
+        },
+        {
+          "n": 5,
+          "title": "Know sooner",
+          "prompt": "What would you want to know sooner than you do today, and what would it change?",
+          "mustName": [
+            "what you'd know",
+            "what it changes"
+          ]
+        },
+        {
+          "n": 6,
+          "title": "Prepare, then decide",
+          "prompt": "Which one step could AI prepare so a person only checks and decides, and who is that?",
+          "mustName": [
+            "the one step",
+            "who checks it"
+          ]
+        },
+        {
+          "n": 7,
+          "title": "Smallest version",
+          "prompt": "What is the smallest version of a change that would still prove it works?",
+          "mustName": [
+            "what's in it",
+            "how you'd know"
+          ],
+          "feeds": [
+            "In-Scope and Out-of-Scope Boundaries",
+            "Prioritized Use Case or Pilot Recommendation"
+          ]
+        },
+        {
+          "n": 8,
+          "title": "Leave it out",
+          "prompt": "What should a first pilot deliberately leave out, and why not yet?",
+          "mustName": [
+            "what's left out",
+            "why not yet"
+          ],
+          "feeds": [
+            "In-Scope and Out-of-Scope Boundaries"
+          ]
+        },
+        {
+          "n": 9,
+          "title": "Bigger bet",
+          "prompt": "If a first pilot works, what bigger change could it lead to?",
+          "mustName": [
+            "the bigger change",
+            "what it depends on"
+          ],
+          "feeds": [
+            "Roadmap and High-Level Timeline"
+          ]
+        },
+        {
+          "n": 10,
+          "title": "Fund one",
+          "prompt": "If you could fund only one change, which would it be, and why?",
+          "mustName": [
+            "the change",
+            "why this one"
+          ]
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "id": "switch-lens",
+      "name": "Switch lens",
+      "kind": "wild",
+      "effect": "Choose the lens to match next.",
+      "move": "Name the part of the challenge the table has said least about, then choose the lens that fits it.",
+      "count": 2,
+      "glyph": "hexwedge",
+      "logsAs": "new-angle"
+    },
+    {
+      "id": "their-side",
+      "name": "Their side",
+      "kind": "reverse",
+      "effect": "Reverse the direction of play.",
+      "move": "Name a real group the last answer affects and one thing they see or do because of it.",
+      "count": 2,
+      "glyph": "halfcircle",
+      "logsAs": "their-side"
+    },
+    {
+      "id": "park-it",
+      "name": "Park it",
+      "kind": "skip",
+      "effect": "Skip the next player.",
+      "move": "Name a fix someone has raised, or one you expect to hear, that belongs later. It goes in the parking lot.",
+      "count": 2,
+      "glyph": "pause",
+      "logsAs": "parked"
+    },
+    {
+      "id": "ask-why",
+      "name": "Ask why",
+      "kind": "draw-two",
+      "effect": "Next player names a cause or draws two.",
+      "move": "Read out a pain or number from the mat or wall. The cause must be one the team could change.",
+      "count": 2,
+      "glyph": "chevrons",
+      "logsAs": "cause"
+    },
+    {
+      "id": "build-on-it",
+      "name": "Build on it",
+      "kind": "extra-turn",
+      "effect": "Play a fitting numbered card now.",
+      "move": "Answer it by building on someone else's answer, and point to their note.",
+      "count": 2,
+      "glyph": "steps",
+      "logsAs": "answer"
+    }
+  ],
+  "specialCards": {
+    "challenge": {
+      "title": "Our challenge",
+      "printSizeMm": {
+        "width": 127,
+        "height": 178
+      },
+      "lines": [
+        {
+          "text": "In ___'s words:",
+          "hint": "the sponsor"
+        },
+        {
+          "text": "Today, ___",
+          "hint": "what actually happens"
+        },
+        {
+          "text": "The work starts when ___ and ends when ___",
+          "hint": "the first and last step that count"
+        },
+        {
+          "text": "That costs us ___",
+          "hint": "a number, or \"we don't know yet\""
+        },
+        {
+          "text": "It matters most to ___",
+          "hint": "who feels it"
+        },
+        {
+          "text": "We need ___",
+          "hint": "an outcome, not a tool"
+        },
+        {
+          "text": "By the end of this workshop, we decide ___",
+          "hint": "where to start, what to build, or whether to go"
+        }
+      ],
+      "guidance": "Write it the way your sponsor would say it.",
+      "back": {
+        "title": "Our use case",
+        "lines": [
+          {
+            "text": "For ___",
+            "hint": "the people who do the work"
+          },
+          {
+            "text": "we will test ___",
+            "hint": "one change, in plain words"
+          },
+          {
+            "text": "so that ___ moves from ___ today.",
+            "hint": "the measure, and where it stands now"
+          },
+          {
+            "text": "It starts when ___ and ends when ___."
+          },
+          {
+            "text": "A person still decides ___"
+          },
+          {
+            "text": "Not in the first pilot: ___"
+          },
+          {
+            "text": "Agreed by ___"
+          }
+        ],
+        "guidance": "Fill it in from Day 1 answers. A line you can't fill is your first Find out note."
+      },
+      "hostGuidance": [
+        "Draft it with the sponsor on the alignment call, in their exact phrases, and bring it to the opening as a draft.",
+        "In the opening, the sponsor reads it aloud. The room corrects facts, not wording.",
+        "If a product, a tool, or \"AI\" appears after \"We need,\" ask \"So that what changes?\" until an outcome remains. Put the tool on an orange parking-lot note so it isn't lost.",
+        "\"Today\" must describe something that happened. \"The process is slow\" fails; \"a request waits about a week for one approval\" passes.",
+        "Agree where the work starts and ends with the sponsor. Every \"how long\" answer is measured between those two points, and the card's \"this work\" means only that stretch.",
+        "Test it: could someone outside the room tell which work, which people, and which number?",
+        "If the room brings two challenges, the sponsor picks the one they would fund first and the other goes to the parking lot. On Day 1 every table plays the same challenge.",
+        "Copy it word for word onto every table's card and the wall poster. Leave any target off the card; the sponsor sets targets from the baseline in the roadmap session."
+      ]
+    },
+    "rules": {
+      "title": "How to play",
+      "printSizeMm": {
+        "width": 127,
+        "height": 178
+      },
+      "backSide": "lensKey",
+      "note": "Printed jumbo, one per table: How to play on the front, the lens key on the back."
+    },
+    "lensKey": {
+      "title": "Six lenses on your challenge",
+      "intro": "Specific means someone could check it tomorrow: a role, a system, a step, a number, an owner. Say whether a number is measured or a guess.",
+      "footer": "Put each answer in its lens zone on the mat.",
+      "pokerCopies": 2
+    },
+    "back": {
+      "wordmark": "Ground Truth.",
+      "line": "A card game played with your real challenge."
+    }
+  },
+  "rules": {
+    "card": [
+      "On your turn, match the top card's lens or number. Action cards go on anything.",
+      "Read your card aloud. Answer it about your challenge in one sentence, naming what the card asks for.",
+      "Too vague? Anyone can say \"Name it\" and ask what's missing. One more try, or take the card back and draw one.",
+      "Don't know? Say who would. If they're at the table, they answer. Either way, play the card and draw one.",
+      "Can't play? Draw one and play it if it fits. If not, any numbered card fits on your next turn.",
+      "Down to one card? Say \"Ground truth\" and one thing the table now knows, and how it knows.",
+      "Empty your hand to score a point and take 3 more cards. When time is called, most points wins."
+    ],
+    "specific": {
+      "test": "Someone in the room could check it tomorrow.",
+      "kinds": [
+        "a role",
+        "a system",
+        "a document",
+        "a step",
+        "a number",
+        "how often",
+        "how long",
+        "a cause",
+        "a decision",
+        "an owner",
+        "a customer group",
+        "a risk"
+      ],
+      "notes": [
+        "A role always counts; nobody has to name a colleague.",
+        "A rough number or a range counts (about 40 a week, 3 to 5 days). \"A lot\" and \"it varies\" don't.",
+        "Say whether a number is measured or a guess. Both count; the note shows which.",
+        "A system means the tool's actual name, not \"our systems.\" A step is one someone could point to, not a category like \"approvals.\""
+      ]
+    },
+    "full": [
+      {
+        "heading": "The idea",
+        "text": "Every numbered card is a question about your real challenge, the one written on the Challenge card. You play a card by answering it in one sentence that someone in the room could check. The card play keeps the conversation moving and decides whose turn it is; the answers are what the table keeps."
+      },
+      {
+        "heading": "What you need",
+        "text": "One session deck, the Challenge card, the How to play card, a table mat, sticky notes (one color for answers, purple for Find out, orange for the parking lot), markers, and a visible timer. Each table has a host who deals, writes, and keeps time, and who doesn't hold cards. Where possible, a scribe logs answers in the companion app."
+      },
+      {
+        "heading": "Set up",
+        "text": "Put the Challenge card in its slot on the mat. Shuffle and deal 4 cards to each player. Put the rest face down as the draw pile and turn the top card face up to start the play pile. If that card is an action card, slide it back into the deck and turn up another."
+      },
+      {
+        "heading": "Who goes first",
+        "text": "In the first round of the workshop, the host answers the turned-up card as a demonstration, on purpose a little vague, and invites the table to say \"Name it.\" In later rounds there is no demonstration: the turned-up card is only something to match. Either way, the person closest to the day-to-day work goes first, and play moves to the left."
+      },
+      {
+        "heading": "Your turn",
+        "text": "Play one card with the same lens or number as the top card of the play pile. Action cards go on anything. Your goal is to play every card in your hand."
+      },
+      {
+        "heading": "Answering",
+        "text": "Read your card aloud and answer it about your challenge in one sentence. The card's Name line says what a good answer has to name. Specific means someone in the room could check it tomorrow: a role, a system, a document, a step, a number, how often, how long, a cause, a decision, an owner, a customer group, or a risk. A role always counts; nobody has to name a colleague. A rough number or a range counts (about 40 a week, 3 to 5 days); \"a lot\" and \"it varies\" don't. Say whether each number is measured or a guess; both count. The host writes the answer on a sticky note in your words, adds the card code (for example F4), marks any number measured or guessed, and places it in that lens's zone. An answer with two separate checkable facts becomes two notes with the same card code."
+      },
+      {
+        "heading": "Name it",
+        "text": "If an answer is too vague, anyone can say \"Name it\" and ask what's missing, such as \"Which system?\" or \"How many?\" You get one more sentence. If it still doesn't name what the card asks for, take the card back and draw one; if nobody at the table knows the missing piece, the host adds it to Find out. No one else needs to agree with the call. The host settles disputes, and when in doubt the answer stands. Name it applies to everything said to play a card: answers, action moves, Don't know, and Ground truth. You can always sharpen your own answer before anyone calls."
+      },
+      {
+        "heading": "Don't know",
+        "text": "If you can't answer, say who would know, by name or role. Play the card anyway and draw one. If that person is at the table, they answer in one sentence now and the note goes in the lens zone. Otherwise the host writes the question and that name on a purple Find out note. A Don't know without a name can be called with Name it. Not knowing is never penalized: it shows the table where its knowledge ends and who to ask."
+      },
+      {
+        "heading": "Can't play",
+        "text": "Draw one card. If it fits, play it and answer it; otherwise your turn ends. If your turn ends without a card played, any numbered card fits on your next turn, whatever its lens or number, so the person who knows the work always gets to answer. There is no passing by choice: if you hold a card you can't answer, play it and say Don't know."
+      },
+      {
+        "heading": "Action cards",
+        "text": "Do what the card says and make its spoken move. The move is required, and Name it applies to it. Except for Switch lens, an action card doesn't change what the next player matches: play it sideways so the last numbered card still shows. After Switch lens, the next player matches the named lens with any number, or plays an action. The host writes each move on a note: a cause or a Their side note goes under the answer it responds to, a new angle goes in the zone of the lens chosen, and a parked idea goes in the parking lot. You can't go out on an action card: if your only card is an action, draw one on your turn, then play either card as long as the action isn't your last."
+      },
+      {
+        "heading": "The five actions",
+        "text": "Switch lens: name the part of the challenge the table has said least about, then choose the lens that fits it; the host settles a mismatch. Their side: play reverses direction; name a real group the last answer affects and one thing they see or do because of it. Park it: the next player skips a turn; name a fix someone has raised, or one you expect to hear, that belongs later, and it goes in the parking lot. Ask why: read out a pain or number from the mat or wall; the next player names a cause behind it that the team could change, or draws two, then plays as normal. Build on it: play only while you hold a numbered card that fits; play it right away and answer it by building on someone else's answer."
+      },
+      {
+        "heading": "Ground truth",
+        "text": "When you are down to one card, say \"Ground truth\" and one thing your table now knows, and how it knows: who does the work, which report, which system. It must not already be on the Ground truths strip below the Challenge card, where the host writes it. Each player says Ground truth once per round. If it fails Name it after one more try, draw one; if the only source is a guess, it goes to Find out instead, with no draw. Forgetting costs nothing; the host prompts you before the next player goes."
+      },
+      {
+        "heading": "Ending the round",
+        "text": "Play your last card and you score a point: the host records it and deals you 3 cards, and play goes on with the next player. The host calls time at minute 18 of a 25-minute round, once the current turn is finished. Then comes the final lap: the host picks one numbered card from each hand, favoring questions the table hasn't covered, and players answer in turn order. Name it applies; a failed final answer stays in hand with no draw, and a Don't know with a name counts as played. Most points wins, then fewest cards; any remaining tie shares the win. If no one said Ground truth this round, the table agrees one during the final lap."
+      },
+      {
+        "heading": "The table host",
+        "text": "The host deals, plays the demonstration turn, writes every sticky note, keeps time, picks the final-lap cards, settles Name it disputes, and may call Name it. The next player starts once the last note is up. If an answer starts a debate, the host writes both sides on one Find out note and play continues. If a Day 1 morning answer jumps to a solution, the host puts the idea on an orange parking-lot note and asks the card's question again."
+      },
+      {
+        "heading": "Keeping it fair and safe",
+        "text": "Name a role instead of a person whenever naming someone would be unfair. Name kinds of data, never actual customer or employee records. Mark anything confidential on its sticky note; the host keeps it out of the shared export."
+      },
+      {
+        "heading": "Teaching it in three minutes",
+        "text": "0:00 \"This plays like the matching card games most of you grew up with: get rid of your cards by matching the lens or the number. Empty your hand and you score a point, take three more, and keep going.\" 0:30 Tap the Challenge card: \"Every numbered card is a question about this challenge. Answer in one sentence and name what the card asks for, specific enough that someone could check it tomorrow. If you give a number, say whether it's measured or a guess.\" 1:00 \"I'll go first.\" Turn up the top card, read it, and give a vague answer. \"Someone say 'Name it' and ask me what's missing.\" Take the follow-up, then sharpen the answer or say \"I don't know; [name] would\" and add it to Find out. \"Name it is just a follow-up question, and 'I don't know' is a good answer when you say who would. If they're at the table, they answer.\" 2:00 \"Action cards tell you what to do. Stuck? Draw, and next turn any numbered card fits. Down to one card, say 'Ground truth,' one thing we now know and how. When I call time, everyone answers one card I pick from their hand.\" 2:30 Deal 4 cards each; the card I answered starts the play pile. \"The person closest to the day-to-day work goes first.\""
+      }
+    ],
+    "edgeCases": [
+      {
+        "situation": "The first card turned up is an action card.",
+        "ruling": "Slide it back into the deck and turn up another."
+      },
+      {
+        "situation": "What does the next player match after an action card?",
+        "ruling": "The last numbered card. After Switch lens, match the named lens with any number, or play an action."
+      },
+      {
+        "situation": "Switch lens names a lens that isn't in this session's deck, or one that doesn't fit the part named.",
+        "ruling": "The host picks the lens in this deck that fits best."
+      },
+      {
+        "situation": "A card points to a pain or an idea on the wall or mat, and there isn't one yet.",
+        "ruling": "Use the Challenge card: its Today line for a pain, its We need line for an idea."
+      },
+      {
+        "situation": "Build on it is played, but no numbered card in hand fits.",
+        "ruling": "Not allowed. Build on it can be played only while you hold a numbered card that fits."
+      },
+      {
+        "situation": "Ask why is played on another Ask why.",
+        "ruling": "No stacking. Each next player names a cause or draws two."
+      },
+      {
+        "situation": "Ask why points at a note from the next player's own answer.",
+        "ruling": "They still name its cause, or draw two."
+      },
+      {
+        "situation": "Your only card is an action card.",
+        "ruling": "You can't go out on it. Draw one on your turn, then play either card, as long as the action isn't your last."
+      },
+      {
+        "situation": "The draw pile runs out.",
+        "ruling": "Keep the top card of the play pile, shuffle the rest into a new draw pile, and continue."
+      },
+      {
+        "situation": "A card the table already answered comes up again.",
+        "ruling": "It counts if it adds something not already on the mat, or confirms or corrects a note there and says how you know. The host sticks it on the first note for that card. Anything else can be called with Name it."
+      },
+      {
+        "situation": "The card doesn't apply to your challenge.",
+        "ruling": "Say why in one specific sentence and it counts. \"Doesn't apply\" on its own can be called with Name it."
+      },
+      {
+        "situation": "Someone answers with \"a lot\" or \"it varies.\"",
+        "ruling": "It doesn't count. A rough number or a range does (about 40 a week, 3 to 5 days)."
+      },
+      {
+        "situation": "Two players disagree about the facts, or someone corrects an answer while it's given.",
+        "ruling": "Both versions go on one Find out note (\"Which is true?\") with who can check. It isn't a second answer, the card still counts, and being wrong is never penalized."
+      },
+      {
+        "situation": "An answer would blame a colleague or expose confidential data.",
+        "ruling": "Name the role, mark the note confidential, and the host keeps it out of the shared export. A role counts as specific."
+      },
+      {
+        "situation": "Someone answers another player's card for them.",
+        "ruling": "Only the card's player answers, unless they say Don't know and name someone at the table. Others add afterward, or through Build on it."
+      },
+      {
+        "situation": "A Day 1 morning answer jumps to a solution.",
+        "ruling": "The host puts the idea on an orange parking-lot note and asks the card's question again. Name it applies if the card still isn't answered."
+      },
+      {
+        "situation": "An answer runs long or starts a debate.",
+        "ruling": "The host stops it and keeps what's checkable; two separate checkable facts become two notes with the same card code. Any open disagreement goes on a Find out note. Play continues."
+      },
+      {
+        "situation": "A Name it call is disputed.",
+        "ruling": "The host decides. When in doubt, the answer stands."
+      },
+      {
+        "situation": "Name it is called on an action move or a Ground truth.",
+        "ruling": "One more try. If the action move still fails, take the action card back and draw one; if a Ground truth fails, draw one."
+      },
+      {
+        "situation": "A player forgets to say Ground truth.",
+        "ruling": "No penalty. The host prompts before the next player goes."
+      },
+      {
+        "situation": "A player is down to one card a second time in the same round.",
+        "ruling": "No second Ground truth. Each player says it once per round."
+      },
+      {
+        "situation": "A Ground truth is contradicted later in the round.",
+        "ruling": "The host moves it off the strip to a Find out note (\"Which is true?\") with both sources. No penalty."
+      },
+      {
+        "situation": "Which answer is \"the last answer\" for Their side?",
+        "ruling": "The last note the host placed in a lens zone: an answer, a cause, a new angle, or a Their side note. Never a Find out or parking-lot note."
+      },
+      {
+        "situation": "Time is called in the middle of a turn.",
+        "ruling": "Finish the turn, including any Ground truth, then start the final lap."
+      },
+      {
+        "situation": "Someone plays their last card before time is called.",
+        "ruling": "They score a point and are dealt 3 cards. Play continues with the next player; nothing is reshuffled."
+      },
+      {
+        "situation": "In the final lap, a player holds only action cards.",
+        "ruling": "They sit out the final lap; action cards aren't questions."
+      },
+      {
+        "situation": "A final-lap answer fails Name it.",
+        "ruling": "The card stays in hand. No draw."
+      },
+      {
+        "situation": "A player says Don't know in the final lap.",
+        "ruling": "With a name, it counts as played, with no draw. The named person answers if they're at the table; otherwise it goes to Find out."
+      },
+      {
+        "situation": "Two or more players tie at the end.",
+        "ruling": "Most points wins, then fewest cards. Any remaining tie shares the win."
+      },
+      {
+        "situation": "A player leaves or joins mid-round.",
+        "ruling": "A player who leaves puts their hand at the bottom of the draw pile. A player who joins or rejoins is dealt 3 cards and plays after the current player."
+      }
+    ],
+    "variants": [
+      {
+        "id": "common-ground",
+        "name": "Common ground",
+        "kind": "cooperative",
+        "when": "Senior, political, or newly formed rooms, where competing would get in the way of candor.",
+        "changes": [
+          "Play and answer as usual, but the table plays together against the clock. There is no individual winner.",
+          "Don't know costs nothing: play the card and add the question, with a name, to Find out.",
+          "Name it is how you help each other: if an answer is still vague after one more try, the card goes back in that player's hand.",
+          "Once per round, you may hand a card to the person best placed to answer it. They answer it or say who would.",
+          "Out of cards? Draw three and keep playing.",
+          "The table wins if, at time, every lens on the mat has at least three answers (four in a three-lens deck), every Find out note names who will check it, and the Ground truths strip holds three statements everyone at the table agrees with. Anything short becomes a Find out note."
+        ]
+      },
+      {
+        "id": "spotlight",
+        "name": "Spotlight",
+        "kind": "remote",
+        "when": "Remote or hybrid rooms, run from the companion app on a shared screen. Also works for the whole room at once (about 15 minutes) when energy drops on Day 2, and with the sponsor on the pre-workshop alignment call to test the Challenge card.",
+        "settings": {
+          "readSeconds": 15,
+          "answerSeconds": 30
+        },
+        "changes": [
+          "No hands. The app draws a card from the session deck and names the next player in turn.",
+          "Each card gets 15 seconds to read, then a 30-second answer timer.",
+          "Name it and Don't know work as usual. The scribe marks each answer as answered, sent back with Name it, or Find out.",
+          "Action cards act on the rotation: Their side reverses it, Park it skips the next player, Ask why has the player read out a pain or number from the log for the next player to explain, Build on it gives the same player another card, and Switch lens lets the player choose the lens of the next draw.",
+          "No winner. The room aims for at least three answers in every lens of the session deck."
+        ]
+      },
+      {
+        "id": "lightning",
+        "name": "Lightning round",
+        "kind": "short",
+        "when": "A 10-minute warm-up: opening Day 2, restarting after a break, or trying out a rewritten Challenge card.",
+        "changes": [
+          "Deal 3 cards each and leave the action cards out.",
+          "Matching, Name it, and Don't know work as usual.",
+          "First to play every card wins. At minute 8, fewest cards wins; there is no final lap.",
+          "Skip Ground truth. The host reads back the two sharpest answers at the end."
+        ]
+      }
+    ],
+    "hostSignals": [
+      "Fewer than one Name it call per round: make the next call yourself, or switch the table to Common ground.",
+      "Don't know on more than a quarter of answers: check whether the table is avoiding a topic.",
+      "Action plays outnumbering answers: drop to one of each action except Switch lens.",
+      "A lens with fewer than two answers at harvest: report it as something the table avoided.",
+      "Rounds running past 24 minutes: call time at minute 16.",
+      "No Name it call on the sponsor's answers by minute 10: make one yourself, kindly, so the table sees it's safe.",
+      "Answers drifting into long stories: put a 30-second sand timer on the table.",
+      "A player without a play for two turns in a row: remind them that any numbered card fits after a turn without a play."
+    ],
+    "setup": "Put the Challenge card in the middle. Deal 4 cards each and turn one card up."
+  },
+  "sessionDecks": [
+    {
+      "id": "current-state",
+      "name": "Current state",
+      "when": "Day 1, Current State Deep Dive (90 minutes)",
+      "lenses": [
+        "workflow",
+        "friction",
+        "data"
+      ],
+      "includeActions": true,
+      "actionCounts": {
+        "switch-lens": 2,
+        "their-side": 2,
+        "park-it": 2,
+        "ask-why": 2,
+        "build-on-it": 2
+      },
+      "handSize": [
+        {
+          "minPlayers": 3,
+          "maxPlayers": 6,
+          "cards": 4
+        }
+      ],
+      "teachMinutes": 5,
+      "roundMinutes": 25,
+      "callTimeAtMinute": 18,
+      "harvestMinutes": 20,
+      "bar": "Name what the card asks for, specific enough to check.",
+      "challengeNote": "Use the Challenge card the sponsor confirmed in the opening. Every table plays the same challenge, so answers can be compared.",
+      "followWith": "Contextual Inquiry at the densest pain cluster, then Dot Voting on the five biggest pains",
+      "anchors": [
+        "W1",
+        "W10",
+        "F8",
+        "D1",
+        "D10"
+      ],
+      "runOfShow": [
+        {
+          "minutes": 5,
+          "what": "Teach the rules with one demonstration turn by each table host."
+        },
+        {
+          "minutes": 25,
+          "what": "Play the round. Time is called at minute 18, then the final lap."
+        },
+        {
+          "minutes": 20,
+          "what": "Harvest: run the table ritual at each table, then build the journey from W1 to W10, place each pain on the step where it happens, lay a strip of Data & systems answers underneath, add every role and group named to the stakeholder map from the opening, and post Find out notes to the assumptions log."
+        },
+        {
+          "minutes": 20,
+          "what": "Contextual Inquiry at the densest pain cluster."
+        },
+        {
+          "minutes": 20,
+          "what": "Dot Voting on the five biggest pains (3 dots each), checked against the Challenge card's Today line."
+        }
+      ],
+      "timingNote": "If the optional capability demonstration runs, take 25 minutes from this session: a 20-minute round with time called at minute 14, then Harvest 15, Contextual Inquiry 15, and Dot Voting 10."
+    },
+    {
+      "id": "use-cases",
+      "name": "Use cases",
+      "when": "Day 1, Initial Use Case Exploration (90 minutes)",
+      "lenses": [
+        "people",
+        "value",
+        "opportunity"
+      ],
+      "includeActions": true,
+      "actionCounts": {
+        "switch-lens": 2,
+        "their-side": 2,
+        "park-it": 2,
+        "ask-why": 2,
+        "build-on-it": 2
+      },
+      "handSize": [
+        {
+          "minPlayers": 3,
+          "maxPlayers": 6,
+          "cards": 4
+        }
+      ],
+      "teachMinutes": 1,
+      "roundMinutes": 25,
+      "callTimeAtMinute": 18,
+      "harvestMinutes": 10,
+      "bar": "Name what the card asks for. Opportunity answers also point to a pain already on the wall.",
+      "challengeNote": "Same Challenge card as the morning. Keep the morning's pains on the wall so Opportunity cards can point to them.",
+      "followWith": "Dot Voting, then the Impact/Effort Matrix",
+      "anchors": [
+        "P4",
+        "V1",
+        "V3",
+        "O8",
+        "O10"
+      ],
+      "runOfShow": [
+        {
+          "minutes": 10,
+          "what": "Affinity Mapping: group the morning's pains into 4 to 6 named themes."
+        },
+        {
+          "minutes": 25,
+          "what": "Play the round. Open with a one-minute rules reminder that states this session's bar; there is no demonstration turn."
+        },
+        {
+          "minutes": 10,
+          "what": "Harvest: run the table ritual at each table, then cluster Opportunity answers into candidate use cases beside the pain theme each one answers, and attach People & trust and Value answers to the candidate they inform. A candidate with no Value answer gets a Find out note: what would it be worth, and who would know?"
+        },
+        {
+          "minutes": 15,
+          "what": "Dot Voting (5 dots each)."
+        },
+        {
+          "minutes": 15,
+          "what": "Impact/Effort Matrix, using Value answers as impact evidence and People & trust answers plus the morning's Data & systems answers as effort and risk evidence."
+        },
+        {
+          "minutes": 15,
+          "what": "Converge on 2 to 3 candidates and ask what would make each one a poor first pilot."
+        }
+      ],
+      "timingNote": "If the optional capability demonstration runs, take 20 minutes from this session: Affinity Mapping 5, a 20-minute round with time called at minute 14, Dot Voting 10, and the Impact/Effort Matrix 10."
+    },
+    {
+      "id": "deep-dive",
+      "name": "Deep dive",
+      "when": "Day 2, Deep Dive on Priority Use Cases (90 minutes)",
+      "lenses": [
+        "data",
+        "people",
+        "value",
+        "opportunity"
+      ],
+      "includeActions": true,
+      "actionCounts": {
+        "switch-lens": 2,
+        "their-side": 2,
+        "park-it": 2,
+        "ask-why": 2,
+        "build-on-it": 2
+      },
+      "handSize": [
+        {
+          "minPlayers": 3,
+          "maxPlayers": 6,
+          "cards": 4
+        }
+      ],
+      "teachMinutes": 0,
+      "roundMinutes": 25,
+      "callTimeAtMinute": 18,
+      "harvestMinutes": 15,
+      "bar": "Name what the card asks for, with a number or an owner.",
+      "challengeNote": "One table per priority use case, each with at least three players. Before dealing, turn the Challenge card over to Our use case and fill it in from Day 1 answers. Any line the table can't fill becomes its first Find out note.",
+      "followWith": "Needs vs Wants Sorting and Constraint Mapping, with 5 Whys where a use case feels thin",
+      "anchors": [
+        "D5",
+        "P5",
+        "V9",
+        "O7",
+        "O8"
+      ],
+      "runOfShow": [
+        {
+          "minutes": 10,
+          "what": "Overnight Find out report-outs: one sentence per owner (confirmed, changed, or still unknown)."
+        },
+        {
+          "minutes": 5,
+          "what": "Each table fills in its Our use case card."
+        },
+        {
+          "minutes": 25,
+          "what": "Play the round."
+        },
+        {
+          "minutes": 15,
+          "what": "Run the table ritual, then harvest into a use-case canvas: O7, O8, and parking-lot notes on an in/out chart; P3, P4, and P5 as review checkpoints; Data & systems answers as data requirements and dependencies; V1, V3, and V9 as baseline, headline measure, and first decision gate."
+        },
+        {
+          "minutes": 35,
+          "what": "Needs vs Wants Sorting and Constraint Mapping, with 5 Whys where a use case feels thin."
+        }
+      ]
+    },
+    {
+      "id": "full",
+      "name": "Full game",
+      "when": "Outside the two-day agenda: a standalone 45-minute session, such as a follow-up with a wider team.",
+      "lenses": [
+        "workflow",
+        "friction",
+        "data",
+        "people",
+        "value",
+        "opportunity"
+      ],
+      "includeActions": true,
+      "actionCounts": {
+        "switch-lens": 2,
+        "their-side": 2,
+        "park-it": 2,
+        "ask-why": 2,
+        "build-on-it": 2
+      },
+      "handSize": [
+        {
+          "minPlayers": 3,
+          "maxPlayers": 6,
+          "cards": 4
+        }
+      ],
+      "teachMinutes": 3,
+      "roundMinutes": 32,
+      "callTimeAtMinute": 12,
+      "harvestMinutes": 10,
+      "games": [
+        {
+          "name": "Game 1: how the work runs",
+          "lenses": [
+            "workflow",
+            "friction",
+            "data"
+          ],
+          "minutes": 16,
+          "callTimeAtMinute": 12
+        },
+        {
+          "name": "Game 2: what could change",
+          "lenses": [
+            "people",
+            "value",
+            "opportunity"
+          ],
+          "minutes": 16,
+          "callTimeAtMinute": 12
+        }
+      ],
+      "bar": "Name what the card asks for, specific enough to check.",
+      "challengeNote": "Write or confirm the Challenge card with the sponsor before dealing. Play two games in order, reusing the same 10 action cards, so the problem comes before the change.",
+      "followWith": "A short readout of Ground truths and Find out owners",
+      "anchors": [
+        "W1",
+        "W10",
+        "F8",
+        "D1",
+        "V1",
+        "O10"
+      ],
+      "runOfShow": [
+        {
+          "minutes": 3,
+          "what": "Teach the rules with one demonstration turn."
+        },
+        {
+          "minutes": 16,
+          "what": "Game 1 with Workflow, Friction, and Data & systems. Time at minute 12, then the final lap."
+        },
+        {
+          "minutes": 16,
+          "what": "Game 2 with People & trust, Value, and Opportunity. Time at minute 12, then the final lap."
+        },
+        {
+          "minutes": 10,
+          "what": "Harvest: Ground truths, Find out notes with owners, and any thin lens."
+        }
+      ]
+    }
+  ],
+  "harvest": {
+    "findOut": {
+      "name": "Find out",
+      "glyph": "dashsquare",
+      "stickyColor": "purple",
+      "what": "A question the table couldn't answer, with who would know (a name or a role), on a purple note. It comes from Don't know plays when that person isn't at the table, unresolved Name it calls, debates, contradicted Ground truths, and the opening assumption list.",
+      "becomes": "Sorted in the Day 1 summary into three groups. Tonight: at most five items, each with an owner in the room and doable in under 30 minutes, reported in one sentence at the Day 2 opening. Before we commit: the assumption register, marked needs validation, with an owner and a way to check. Parking lot: outside this challenge. Whatever remains at Closing becomes Risks, Dependencies, and Open Questions and Follow-On Proposal or Delivery Inputs.",
+      "deliverables": [
+        "Risks, Dependencies, and Open Questions",
+        "Follow-On Proposal or Delivery Inputs",
+        "Data, Content, and Integration Assumptions"
+      ]
+    },
+    "groundTruths": {
+      "name": "Ground truths",
+      "glyph": "flag",
+      "what": "One thing the table now knows and how it knows it, said once per player per round when down to one card and written on the strip below the Challenge card.",
+      "becomes": "Checked at the end of the round: any without a source, or since contradicted, moves to Find out. The rest are read aloud in the Day 1 summary as what the room confirmed, then recorded in the Workshop Summary and Decision Record.",
+      "deliverables": [
+        "Workshop Summary and Decision Record"
+      ]
+    },
+    "parkingLot": {
+      "name": "Parking lot",
+      "glyph": "pause",
+      "stickyColor": "orange",
+      "what": "A fix or idea that belongs later, from Park it plays and from Day 1 morning answers that jump to solutions, on an orange note.",
+      "becomes": "Raw material for the Use cases round, then In-Scope and Out-of-Scope Boundaries and later phases of the roadmap.",
+      "deliverables": [
+        "In-Scope and Out-of-Scope Boundaries",
+        "Roadmap and High-Level Timeline"
+      ]
+    },
+    "answers": {
+      "stickyColor": "white or gray",
+      "what": "One color for every answer; the lens zone carries the meaning. Each note holds the answer in the speaker's words, the card code such as F4, and measured or guessed beside any number. A repeat card's note goes on top of the first note for that card."
+    },
+    "mapping": [
+      {
+        "lens": "workflow",
+        "deliverables": [
+          "Current-State Workflow or Experience Summary",
+          "Functional Requirements",
+          "Non-Functional Requirements"
+        ],
+        "howToUse": "Build the journey from W1 (where it starts) to W10 (when it's done), left to right, inside the start and end on the Challenge card. Hang W4, W5, W6, W8, and W9 under the step they describe; W6 splits the elapsed time into waiting and hands-on work. W2 and W3 go to the non-functional list as volume and service-level needs; W7 goes to the functional requirements as a business rule."
+      },
+      {
+        "lens": "friction",
+        "deliverables": [
+          "Pain Point and Opportunity Map",
+          "Current-State Workflow or Experience Summary",
+          "Risks, Dependencies, and Open Questions"
+        ],
+        "howToUse": "Place each pain on the step where it happens, with its Ask why cause stuck underneath. Dot-vote the five biggest. F8 goes to the risk register as a lesson from the last attempt; F7 and F9 show whose value case it is."
+      },
+      {
+        "lens": "data",
+        "deliverables": [
+          "Data, Content, and Integration Assumptions",
+          "Target Architecture Recommendation",
+          "Non-Functional Requirements",
+          "Follow-On Proposal or Delivery Inputs"
+        ],
+        "howToUse": "Lay out systems in the order the work touches them: D2 in, D1 the record, D8 out. Mark each answer confirmed or assumed. D5, D6, and D7 go to the dependency and constraint lists; D10 becomes an owner-assigned overnight or follow-on item."
+      },
+      {
+        "lens": "people",
+        "deliverables": [
+          "Human-in-the-Loop and Governance Model",
+          "Non-Functional Requirements",
+          "Risks, Dependencies, and Open Questions",
+          "Roadmap and High-Level Timeline"
+        ],
+        "howToUse": "P3, P4, and P5 become review and decision checkpoints. P6 and P9 go to operating and audit requirements. P2, P7, and P8 go to adoption risks, and P10 names the change lead. P1 says where a solution has to show up."
+      },
+      {
+        "lens": "value",
+        "deliverables": [
+          "Prioritized Use Case or Pilot Recommendation",
+          "Roadmap and High-Level Timeline",
+          "Risks, Dependencies, and Open Questions"
+        ],
+        "howToUse": "Record every number as said, tagged measured or guessed. V1 to V4 form the baseline, V3 is the headline measure, V9 is the first decision gate, and V10 is the stop condition. State no improvement figure until the sponsor sets a target from the baseline."
+      },
+      {
+        "lens": "opportunity",
+        "deliverables": [
+          "Pain Point and Opportunity Map",
+          "Prioritized Use Case or Pilot Recommendation",
+          "In-Scope and Out-of-Scope Boundaries",
+          "Target Workflow, Experience, or Operating Model",
+          "Functional Requirements",
+          "Roadmap and High-Level Timeline"
+        ],
+        "howToUse": "Cluster O1 to O6 into candidate use cases beside the pains they answer, then dot-vote. O7 and O8 seed the in/out chart, O9 seeds later phases, and O10 shows where the room is leaning."
+      },
+      {
+        "lens": "findOut",
+        "deliverables": [
+          "Risks, Dependencies, and Open Questions",
+          "Follow-On Proposal or Delivery Inputs",
+          "Data, Content, and Integration Assumptions"
+        ],
+        "howToUse": "Sort into tonight, before we commit, and parking lot. Every item keeps its owner."
+      },
+      {
+        "lens": "groundTruths",
+        "deliverables": [
+          "Workshop Summary and Decision Record"
+        ],
+        "howToUse": "Read them aloud in the Day 1 summary as what the room confirmed today, each with how the table knows it."
+      },
+      {
+        "lens": "parkingLot",
+        "deliverables": [
+          "In-Scope and Out-of-Scope Boundaries",
+          "Roadmap and High-Level Timeline"
+        ],
+        "howToUse": "Bring Day 1 morning notes into the Use cases round; on Day 2, sort them into out of scope or a later phase."
+      },
+      {
+        "lens": "theirSide",
+        "deliverables": [
+          "Current-State Workflow or Experience Summary",
+          "Pain Point and Opportunity Map",
+          "Target Workflow, Experience, or Operating Model"
+        ],
+        "howToUse": "Each note sits under the answer it responds to. Add every group named to the stakeholder map; what they see joins the pain map, and what they would need goes to the target workflow."
+      },
+      {
+        "lens": "newAngle",
+        "deliverables": [
+          "Pain Point and Opportunity Map",
+          "Risks, Dependencies, and Open Questions"
+        ],
+        "howToUse": "Each note sits in the zone of the lens chosen. Read them out at harvest; an angle no answer followed up becomes a Find out note."
+      }
+    ],
+    "tableRitual": [
+      "The host calls time and runs the final lap, then the table counts points and cards and names the winner.",
+      "The table reads its Ground truths aloud. Each must say how the table knows it; any without a source, or since contradicted, moves to Find out.",
+      "The host checks the session's anchor cards and every claim on the face-up side of the Challenge card: its Today line on Day 1, its Our use case lines on Day 2. Any anchor or claim with no note is answered by the whole table now, or goes to Find out.",
+      "The table confirms every Find out note names who would know and an owner in the room.",
+      "The table names any lens with fewer than two answers. That gap is a finding: it shows what the table avoided.",
+      "The host carries those three things (Ground truths, Find out with owners, thin lenses) to the room report-out. Everything else stays on the mat and in the companion log."
+    ],
+    "day1Summary": [
+      {
+        "minutes": 8,
+        "what": "Each table reads its Ground truths: what the room confirmed today."
+      },
+      {
+        "minutes": 12,
+        "what": "Find out triage into tonight, before we commit, and parking lot, and a pass over the opening assumptions."
+      },
+      {
+        "minutes": 10,
+        "what": "Confirm the 2 to 3 Day 2 use cases, no more than the room can seat at three or more players a table with someone who does the work and a technical or data person at each, assign one table and host to each, and name who will fill in each Our use case card."
+      }
+    ]
+  },
+  "mat": {
+    "title": "Ground Truth",
+    "challengeLabel": "Our challenge",
+    "slots": {
+      "challenge": "Challenge card",
+      "draw": "Draw",
+      "play": "Play"
+    },
+    "feedsLabel": "Feeds",
+    "zones": {
+      "findOut": {
+        "name": "Find out",
+        "question": "What don't we know yet, and who would?"
+      },
+      "groundTruths": {
+        "name": "Ground truths",
+        "question": "What does this table now know?"
+      },
+      "parkingLot": {
+        "name": "Parking lot",
+        "question": "What belongs later?"
+      }
+    },
+    "wallHeader": {
+      "goodAnswersLabel": "Good answers name",
+      "feedsLabel": "Feeds"
+    }
+  },
+  "companion": {
+    "labels": {
+      "answersView": "Answers by lens",
+      "export": "Export answers",
+      "lensPicker": "Choose a lens"
+    },
+    "outcomes": [
+      {
+        "id": "answered",
+        "label": "Answered"
+      },
+      {
+        "id": "name-it",
+        "label": "Name it: back to hand"
+      },
+      {
+        "id": "find-out",
+        "label": "Find out"
+      }
+    ],
+    "entryTypes": [
+      {
+        "id": "answer",
+        "label": "Answer"
+      },
+      {
+        "id": "cause",
+        "label": "Cause"
+      },
+      {
+        "id": "their-side",
+        "label": "Their side"
+      },
+      {
+        "id": "new-angle",
+        "label": "New angle"
+      },
+      {
+        "id": "parked",
+        "label": "Parking lot"
+      },
+      {
+        "id": "find-out",
+        "label": "Find out"
+      },
+      {
+        "id": "ground-truth",
+        "label": "Ground truth"
+      }
+    ],
+    "spotlight": {
+      "readSeconds": 15,
+      "answerSeconds": 30
+    },
+    "numberTags": [
+      {
+        "id": "measured",
+        "label": "Measured"
+      },
+      {
+        "id": "guessed",
+        "label": "Guessed"
+      }
+    ]
+  },
+  "editorial": [
+    "Data & systems and People & trust are played on both days, so their prompts avoid \"today,\" \"tonight,\" \"AI,\" and \"this should.\" On Day 1 they describe current work; on Day 2 the same words describe the chosen use case.",
+    "Only Opportunity names AI, and only on O6. Workflow and Friction are played only in the Day 1 morning and stay problem-first.",
+    "No timelines on cards (no \"90 days,\" no \"in weeks\"). Value prompts never invite an improvement figure before a baseline; any target is tied to today's level and set by the sponsor.",
+    "Ask for a role or group wherever naming a person could put someone on the spot. Champion is the one card where a named person is welcome.",
+    "Name items read naturally after \"Name:\" and lean on the shared kinds of specific (a role, a system, a step, a number, an owner).",
+    "Within a lens, cards run from seeing the work (1) to committing to a change (10).",
+    "Lens initials W, F, D, P, V, and O are unique, so a card code such as F4 identifies every card on notes and in the companion log."
+  ],
+  "designNotes": [
+    {
+      "topic": "Specificity call",
+      "decision": "\"Name it\": anyone can call it by asking what's missing; the player gets one more sentence; no second is needed; the host settles disputes and when in doubt the answer stands.",
+      "why": "Points at the card's Name line and is safe to say to a sponsor. \"Generic\" judges the person and needed a second that juniors won't give against seniors. \"Ground it\" would be a third \"ground\" term next to the game name and the Ground truth call; \"Which one?\" fits only some Name items. The follow-up-question mechanic comes from the game-design review."
+    },
+    {
+      "topic": "Last-card call",
+      "decision": "\"Ground truth\" plus one checkable thing the table now knows and how it knows it, once per player per round, written on a strip below the Challenge card. It must not already be on the strip.",
+      "why": "Turns the last-card moment into Day 1 summary material and ties the game to its name. Playtests showed quality falling from a player's third call and unverified syntheses reaching the strip, so the call is capped and needs a source. \"Call it\" echoes the photographed deck; \"Last card\" names the state rather than the output."
+    },
+    {
+      "topic": "Hand size and ending",
+      "decision": "Deal 4 at every table size. Emptying your hand scores a point and deals you 3; nothing is reshuffled. Time at minute 18 of a 25-minute round, then a final lap where the host picks one card from each hand. Most points wins, then fewest cards. No going out on an action card.",
+      "why": "In playtests, 5-card hands at four players never went out before time, and the full redeal after an early go-out cost about 90 seconds and shuffled away 8 to 11 held or already-answered cards. Host-picked final-lap cards reach uncovered anchors without a table debate."
+    },
+    {
+      "topic": "Action density",
+      "decision": "Print 2 of each action (10). Every session deck uses all 10.",
+      "why": "With 16 actions the model showed more action plays than answers at larger tables. Ten keeps actions near 20 to 25 percent of a session deck. Printing exactly what a session uses keeps one printed deck per table simple; spares come from a reprint."
+    },
+    {
+      "topic": "Action rewrites",
+      "decision": "Switch lens, Their side, Park it, Ask why, Build on it. Switch lens names what the table has said least about and must choose the lens that fits it. Ask why has the player read out a pain or number, and the next player names a cause or draws two. Build on it is playable only with a fitting numbered card. Their side names one thing a real group sees or does.",
+      "why": "Ties each penalty to the learning task, avoids monologues, and blocks chaining actions. Playtests found Build on it used as a free discard, Ask why stalling on ideas in the afternoon deck, and Switch lens chosen to suit the player's hand. Their side names a real group so nobody role-plays an invented persona."
+    },
+    {
+      "topic": "Park it",
+      "decision": "Feeds the parking lot (orange), not Find out.",
+      "why": "Jump Start facilitators already run a parking lot, and this captures Day 1 morning solution talk without breaking problem-first. Find out is still fed by Don't know, unresolved Name it calls, and debates."
+    },
+    {
+      "topic": "Session decks",
+      "decision": "Current state: Workflow, Friction, Data & systems. Use cases: People & trust, Value, Opportunity. Deep dive: Data & systems, People & trust, Value, Opportunity. Full game only outside the agenda, as two 3-lens games.",
+      "why": "Keeps solution-shaped People cards out of the morning, stops the afternoon from replaying Friction, and plays all six lenses on Day 1. A single 6-lens game wastes about 30 percent of turns. These four decks replace the early brief's Discovery, Opportunity, and Design decks (Discovery is now Current state, without People & trust); build print files and app labels from sessionDecks only."
+    },
+    {
+      "topic": "Suit colors",
+      "decision": "Friction dark red #8F3338 and People & trust orange #C04D00; the other four colors stay.",
+      "why": "Capgemini Blue, deep teal, and violet nearly merge under red-green color blindness. The swap gives the best worst-case separation available in the 2026 palette and keeps Cool Tech Red off suit fields."
+    },
+    {
+      "topic": "Glyphs",
+      "decision": "path, notch, cylinder, pair, target, branch; actions hexwedge, halfcircle, pause, chevrons, steps; Find out dashsquare.",
+      "why": "The zigzag could read as a chart arrow, a single person as a headset, and a spark as the generic AI icon. All strokes, no arrowheads."
+    },
+    {
+      "topic": "Card faces",
+      "decision": "Action cards get a Dark Blue top field and a white body; only the back is full-bleed Dark Blue. Index number with glyph beneath at top-left.",
+      "why": "A solid dark action card looks like a face-down card and like the photographed deck's action cards; a fanned hand hides a top-right glyph."
+    },
+    {
+      "topic": "Challenge card",
+      "decision": "Jumbo write-on card, problem first, ending with the decision the workshop must reach. Back is Our use case for Day 2. No target line.",
+      "why": "\"We need to\" first invites a tool. A \"we'll know it worked when\" line invites an improvement figure before any baseline exists."
+    },
+    {
+      "topic": "Timeline and value guardrails",
+      "decision": "Removed \"Ninety days\" and \"In weeks\"; V9 asks what result would convince the sponsor; O9 is Bigger bet.",
+      "why": "Timelines on cards read as delivery promises. Bigger bet supplies the later roadmap phases; \"Already done well\" and \"No new system\" were good but covered less of the deliverables."
+    },
+    {
+      "topic": "Anchor cards",
+      "decision": "Five anchor cards per session (six for the full game), checked by the host at harvest, never printed on client cards.",
+      "why": "The shuffle can leave out a card a deliverable depends on. Checking at harvest avoids colliding with the final lap."
+    },
+    {
+      "topic": "Sticky notes",
+      "decision": "The table host writes every note with the card code; players only talk.",
+      "why": "A player writing misses the next answer, which is the one Ask why, Their side, and Build on it respond to."
+    },
+    {
+      "topic": "Card footer",
+      "decision": "Each lens keeps a short plain-language landsOn, labeled \"Feeds\" where printed. If it would push the prompt below 9 pt, drop it from the card; the mat and wall headers still carry it.",
+      "why": "The copy review found the 6 pt footer too small for executives; the field stays for the mat, wall headers, and app."
+    },
+    {
+      "topic": "Stuck rule",
+      "decision": "After a turn with no card played, any numbered card fits on your next turn.",
+      "why": "Playtests showed lens lock: the person closest to the work held four unplayable Workflow cards for a whole deal, and the pricing analyst's first answer came at minute 17. One dead turn still costs a card, so matching keeps its pull."
+    },
+    {
+      "topic": "Don't know at the table",
+      "decision": "If the person a Don't know names is at the table, they answer now and the note goes in the lens zone. The player still draws one.",
+      "why": "Keeps facts the room already has off the overnight list. Keeping the draw stops players handing every hard card to the expert to shed it."
+    },
+    {
+      "topic": "Measured or guessed",
+      "decision": "Every number, in every lens, is said and noted as measured or guessed. The Challenge card front carries where the work starts and ends.",
+      "why": "Playtest numbers from memory (1,800 a month against a report's 1,450) reached the mat as fact, and \"this work\" drifted from the challenge's slice to the whole process."
+    },
+    {
+      "topic": "Rules card",
+      "decision": "Player rules fit seven short steps on a jumbo Table card, with setup on its own line. The final lap is announced by the host, not printed. Passing by choice was removed.",
+      "why": "The card has to teach non-gamer executives in three minutes; the host carries the edge cases. A voluntary pass let a player skip a question without saying Don't know, which hides the edge of the table's knowledge."
+    }
+  ]
+}

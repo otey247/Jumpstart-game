@@ -1,0 +1,14 @@
+{
+  "name": "@gt/e2e",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end tests: single-user parity with the offline companion, and multi-user sessions.",
+  "scripts": {
+    "test": "playwright test --trace off",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}
