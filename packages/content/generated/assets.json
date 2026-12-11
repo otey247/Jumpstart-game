@@ -1,0 +1,36 @@
+{
+  "fonts": [
+    {
+      "url": "/fonts/Ubuntu-300.woff2",
+      "file": "vendor/ground-truth/assets/fonts/Ubuntu-300.woff2"
+    },
+    {
+      "url": "/fonts/Ubuntu-400.woff2",
+      "file": "vendor/ground-truth/assets/fonts/Ubuntu-400.woff2"
+    },
+    {
+      "url": "/fonts/Ubuntu-500.woff2",
+      "file": "vendor/ground-truth/assets/fonts/Ubuntu-500.woff2"
+    },
+    {
+      "url": "/fonts/Ubuntu-700.woff2",
+      "file": "vendor/ground-truth/assets/fonts/Ubuntu-700.woff2"
+    },
+    {
+      "url": "/fonts/Ubuntu-700i.woff2",
+      "file": "vendor/ground-truth/assets/fonts/Ubuntu-700i.woff2"
+    }
+  ],
+  "brand": [
+    {
+      "url": "/brand/sogeti-capgemini-lockup-white.png",
+      "file": "vendor/ground-truth/assets/brand/sogeti-capgemini-lockup-white.png"
+    }
+  ],
+  "licenses": [
+    {
+      "url": "/fonts/UFL.txt",
+      "file": "vendor/ground-truth/assets/fonts/UFL.txt"
+    }
+  ]
+}

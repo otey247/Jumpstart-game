@@ -172,7 +172,7 @@ interface RoomClock {
 }
 ```
 
-`deriveClock(clock, now)` in `@gt/model` returns elapsed, remaining, and whether time has been called (elapsed at or past `callAtMs`, or called early) or the round has ended. Presets come from the game rules: the standard round (25 minutes, time at 18), the shortened round when the optional demonstration runs (20 minutes, time at 14), a Full game half (time at 12), and the whole-room Spotlight round (time at 8, no final lap). Facilitators can also set a custom length.
+`deriveClock(clock, now)` in `@gt/model` returns elapsed, remaining, and whether time has been called (elapsed at or past `callAtMs`, or called early) or the round has ended. Presets come from the game rules: the standard round (25 minutes, time at 18, then the final lap), the shortened round when the optional demonstration runs (20 minutes, time at 14), each of the Full game's two games (16 minutes, time at 12), and the Lightning round (10 minutes; at minute 8 fewest cards wins, no final lap). Facilitators can also set a custom length, for example about 15 minutes for a whole-room Spotlight.
 
 ## Server
 
@@ -231,15 +231,16 @@ JSON in, JSON out. Every response under `/api` is `Cache-Control: no-store`. Err
 | `GET /api/workshops`                        | Staff                  | Workshops the user is a member of (admins: all).                                                                                 |
 | `POST /api/workshops`                       | Staff                  | Create a workshop: `{ client?, date?, session?, tables?: [{ name }] }`. The creator becomes a facilitator. One table by default. |
 | `POST /api/workshops/import`                | Staff                  | Create a workshop from an offline companion backup.                                                                              |
+| `POST /api/workshops/:wid/import`           | Facilitator            | Merge an offline companion backup into this workshop.                                                                            |
 | `GET /api/workshops/:wid`                   | Members, guests of it  | Summary: title, date, status, purge date, tables, the caller's role and tables.                                                  |
-| `PATCH /api/workshops/:wid`                 | Facilitator            | `{ status?: "active"                                                                                                             | "archived", purgeAfter? }`. `purgeAfter` can move up to 365 days after the workshop date. |
+| `PATCH /api/workshops/:wid`                 | Facilitator            | `{ status?: "active" \| "archived", purgeAfter? }`. `purgeAfter` can move up to 365 days after the workshop date.                |
 | `DELETE /api/workshops/:wid`                | Facilitator            | Delete the workshop and all its data now.                                                                                        |
 | `GET /api/workshops/:wid/export.json`       | Facilitator, scribe    | Offline companion backup of everything the caller can read.                                                                      |
 | `POST /api/workshops/:wid/tables`           | Facilitator            | `{ id?, name }`. A client-proposed id is accepted if valid and unused.                                                           |
 | `PATCH /api/workshops/:wid/tables/:tid`     | Facilitator            | `{ name?, position? }`                                                                                                           |
 | `DELETE /api/workshops/:wid/tables/:tid`    | Facilitator            | Removes the table, its documents and notes, its scribe codes, and the guest scribe sessions bound to it.                         |
 | `GET /api/workshops/:wid/members`           | Facilitator            | Staff members and their roles and tables.                                                                                        |
-| `POST /api/workshops/:wid/members`          | Facilitator            | `{ email, role: "facilitator"                                                                                                    | "scribe", tableIds }`                                                                     |
+| `POST /api/workshops/:wid/members`          | Facilitator            | `{ email, role: "facilitator" \| "scribe", tableIds }`                                                                           |
 | `PATCH /api/workshops/:wid/members/:email`  | Facilitator            | Change role or tables.                                                                                                           |
 | `DELETE /api/workshops/:wid/members/:email` | Facilitator            | Remove. The last facilitator cannot be removed.                                                                                  |
 | `GET /api/workshops/:wid/codes`             | Facilitator            | Codes with their plain text, join link, expiry, uses, and state.                                                                 |
@@ -254,7 +255,7 @@ JSON in, JSON out. Every response under `/api` is `Cache-Control: no-store`. Err
 | `GET /healthz`                              | Anyone                 | Process is up.                                                                                                                   |
 | `GET /readyz`                               | Anyone                 | Database reachable and migrations current.                                                                                       |
 
-Rate limits per client IP unless noted: 300 requests a minute overall, 10 a minute on `/api/join` and `/api/join/preview`, 20 a minute on `/api/auth/*`, 10 a minute per session on suggestions.
+Rate limits per client IP unless noted: 300 requests a minute overall; 60 a minute each on `/api/join` and `/api/join/preview`, plus at most 50 failed code lookups per IP in 15 minutes (a room joining together behind one network gets in, guessing does not); 20 a minute on `/api/auth/*`; 10 a minute per session on suggestions. Display names are cleaned like note text, and bidirectional control characters are removed.
 
 ### Realtime
 
@@ -264,8 +265,10 @@ Rate limits per client IP unless noted: 300 requests a minute overall, 10 a minu
 - `onAuthenticate` verifies the token, confirms the session is still valid (cached for 30 seconds), parses the document name, and computes `docAccess`. `none` rejects the connection to that document. `read` sets the connection read-only, so Hocuspocus drops its updates. `write` allows updates.
 - Ending a session (sign-out, code revoked, member removed, table deleted, workshop archived or deleted) closes that session's realtime connections immediately.
 - Server-side writes (the tables registry, suggestions, imports) use `hocuspocus.openDirectConnection`.
+- Every inbound update is checked before it is applied (`beforeSync`, sync step 2 and update messages). It may only hold `Y.Map` shared types placed directly in a root map that its document kind defines (`DOC_MAPS` in `@gt/model`), JSON values at most 6 levels deep, and at most 256 KiB. Text, array, XML and subdocument content is refused, and so is anything that fails to decode, including `RangeError` from hostile nesting. A refused update closes that connection with a reason the client reports; the document is untouched. Yjs deletes and garbage-collects nested types recursively, so this check is what keeps one bad update from stopping a document's sync for everyone.
+- After a table document changes, the server removes copies left by concurrent moves: an entry id held by more than one entry map of the workshop keeps the copy `materialize` shows (the confidential copy first, then the lowest table id) and the others are deleted with the server's origin. This also removes a public copy left behind when a note was marked confidential while someone moved it.
 - Persistence: `onLoadDocument` reads the stored state. `onStoreDocument` (debounced: 2 seconds, at most 10) merges the document's state with the stored state (`Y.mergeUpdates`) inside a transaction that locks the row, so two processes holding the same document during a deploy cannot overwrite each other.
-- When a `meta` document changes, the server mirrors `client` and `date` into the `workshops` row (title, date, and the purge date) for listing and retention.
+- When a `meta` document changes, the server mirrors `client`, `date` and `session` into the `workshops` row (title, date, session, and the purge date, unless a facilitator set the purge date explicitly) for listing and retention.
 - The process runs as a single replica. Scaling out needs the Hocuspocus Redis extension and sticky sessions; `docs/operations.md` describes the change.
 
 ### Background jobs
@@ -298,7 +301,8 @@ users            (id uuid pk, email text not null, name text not null, oidc_issu
 workshops        (id text pk, title text not null default '', date date not null,
                   status text not null default 'active' check (status in ('active','archived')),
                   created_by uuid references users on delete set null, created_at, updated_at,
-                  purge_after timestamptz not null)
+                  purge_after timestamptz not null, session text not null default 'current-state',
+                  purge_after_set boolean not null default false)
 workshop_tables  (workshop_id text references workshops on delete cascade, id text, name text not null,
                   position int not null, created_at, primary key (workshop_id, id))
 workshop_members (workshop_id text references workshops on delete cascade, email text not null,
@@ -390,13 +394,20 @@ Browser support: the last two versions of Chrome, Edge, Firefox, and Safari, inc
 
 ## Backup format
 
-The offline companion's format, unchanged, so files move both ways:
+The offline companion's single-workshop format, unchanged, so files move both ways:
 
 ```json
-{ "format": "ground-truth-companion", "version": 1, "exportedAt": "…", "workshops": [ { …offline Workshop… } ] }
+{ "format": "ground-truth-companion", "version": 1, "game": { "name": "Ground Truth", "version": "…" },
+  "exportedAt": "…", "workshop": { …offline Workshop… } }
 ```
 
-`toOfflineBackup` converts hosted workshops (per-table Spotlight becomes the single offline `spotlight` for the first table that has one). `fromOfflineBackup` normalizes an uploaded file. An import creates a new hosted workshop with new workshop and table ids and the entries' original ids.
+A bare offline workshop object (with `tables` and `entries` arrays) is accepted on import too, as the offline companion accepts it.
+
+- `toOfflineBackup(workshop)` converts a hosted workshop. Per-table Spotlight becomes the offline companion's single `spotlight`: the state of the first table, by position, that has one.
+- `fromOfflineBackup(json)` validates and normalizes an uploaded file, or throws an error whose message a person can act on.
+- **New workshop from a backup** (`POST /api/workshops/import`): a new hosted workshop with a new workshop id. Table ids and entry ids are kept when valid.
+- **Merge a backup into a workshop** (`POST /api/workshops/:wid/import`): the offline companion's merge rule. Each backup table matches an existing table by id, then by name (case-insensitive); unmatched tables are added. Entries whose id already exists are skipped; the rest are added to the matched table, in the right document for their confidentiality. This is how tables that ran on offline laptops join the hosted workshop afterward.
+- Replacing a hosted workshop from a backup is not offered: it would overwrite other people's live work.
 
 ## Testing
 

@@ -65,12 +65,15 @@ function check() {
   for (const rel of listed) {
     const file = path.join(DEST, rel);
     if (!fs.existsSync(file)) problems.push(`${rel}: missing`);
-    else if (sha256(file) !== source.files[rel]) problems.push(`${rel}: edited locally (edit it upstream in JSAIIP, then sync)`);
+    else if (sha256(file) !== source.files[rel])
+      problems.push(`${rel}: edited locally (edit it upstream in JSAIIP, then sync)`);
   }
   const onDisk = walk(DEST).map((f) => path.relative(DEST, f).split(path.sep).join("/"));
   for (const rel of onDisk) if (!listed.includes(rel)) problems.push(`${rel}: not part of the vendored set`);
   if (problems.length) fail(`Vendored content does not match SOURCE.json:\n  ${problems.join("\n  ")}`);
-  console.log(`Vendored content matches ${source.upstream.repository}@${String(source.upstream.commit).slice(0, 8)} (${listed.length} files).`);
+  console.log(
+    `Vendored content matches ${source.upstream.repository}@${String(source.upstream.commit).slice(0, 8)} (${listed.length} files).`,
+  );
 }
 
 function sync() {
@@ -100,8 +103,11 @@ function sync() {
     files,
   };
   fs.writeFileSync(SOURCE_JSON, `${JSON.stringify(source, null, 2)}\n`);
-  console.log(`Vendored ${FILES.length} files from ${UPSTREAM.repository}@${commit.slice(0, 8)}${dirty ? " (with uncommitted changes)" : ""}.`);
-  if (dirty) console.warn("Warning: the upstream folder has uncommitted changes. Commit them in JSAIIP before shipping.");
+  console.log(
+    `Vendored ${FILES.length} files from ${UPSTREAM.repository}@${commit.slice(0, 8)}${dirty ? " (with uncommitted changes)" : ""}.`,
+  );
+  if (dirty)
+    console.warn("Warning: the upstream folder has uncommitted changes. Commit them in JSAIIP before shipping.");
 }
 
 function walk(dir) {
