@@ -40,6 +40,7 @@ export interface ScenarioResult {
 
 const NOTE_PREFIX = "ld-";
 const STOPPED_READING = "40: Closed a realtime socket that stopped reading";
+const SHED = "40: Closed the realtime sockets with the most waiting to be sent";
 
 /** The driver's notes stored in the database for these workshops, from the table and private documents. */
 export async function storedNotes(databaseUrl: string, workshopIds: string[]): Promise<Set<string>> {
@@ -561,53 +562,39 @@ const encode = (build: (e: encoding.Encoder) => void): Uint8Array => {
   return encoding.toUint8Array(e);
 };
 
-/**
- * A participant's device that asks for every table again and again and stops reading the answers: the send-buffer
- * limit closes its socket, and the rest of the room does not slow down.
- */
-async function pausedParticipant(settings: Settings, out: Out): Promise<ScenarioResult> {
-  const checks: Check[] = [];
-  const { server, seeds } = await startStack(settings, 1);
-  const seed = seeds[0]!;
-  let room: Room | null = null;
-  let ws: WebSocket | null = null;
-  try {
-    const lead = new ApiClient(server.base, server.origin);
-    await lead.call("POST", "/api/auth/dev", seed.facilitators[0]);
-    await lead.call("POST", `/api/workshops/${seed.workshopId}/import`, longNotes(seed, 60));
+/** A participant's device on one socket that opens every table, and can stop reading what the server sends. */
+class PausedDevice {
+  closedAt: number | null = null;
+  closeCode = 0;
+  asked = 0;
 
-    out("== paused participant: a room of 120 and one device that stops reading");
-    room = await Room.join(settings, seeds, 120, server.base, server.origin);
-    room.workers.sendAll({ type: "run" });
-    await sleep(20_000);
-    await room.report(true);
-    await sleep(30_000);
-    const baseline = summarize((await room.report(true)).flatMap((r) => r.latencies));
+  private constructor(
+    private readonly socket: WebSocket,
+    private readonly tables: string[],
+  ) {
+    socket.on("error", () => undefined);
+    socket.on("close", (code) => (this.closeCode = code));
+  }
 
-    // The paused device: a participant session, its realtime token, and one socket that opens every table.
+  /** Joins as a participant, opens every table, and asks for each of them whole. */
+  static async open(server: ServerProcess, seed: RoomSeed, n: number): Promise<PausedDevice> {
     const guest = new ApiClient(server.base, server.origin);
-    await guest.call("POST", "/api/join", { code: seed.roomCode, displayName: "Guest", tableId: seed.tableIds[0] });
+    await guest.call("POST", "/api/join", {
+      code: seed.roomCode,
+      displayName: `Paused ${n + 1}`,
+      tableId: seed.tableIds[n % seed.tableIds.length],
+    });
     const { token, docs } = await guest.call<{ token: string; docs: Array<{ name: string }> }>(
       "GET",
       `/api/workshops/${seed.workshopId}/realtime-token`,
     );
-    const tables = docs.map((d) => d.name).filter((n) => /:t:[^:]+$/.test(n));
+    const tables = docs.map((d) => d.name).filter((name) => /:t:[^:]+$/.test(name));
     const socket = new WebSocket(`${server.base.replace(/^http/, "ws")}/collab`, { origin: server.origin });
-    ws = socket;
     await new Promise<void>((resolve, reject) => {
       socket.once("open", () => resolve());
       socket.once("error", reject);
     });
-    let closeCode = 0;
-    socket.on("close", (code) => (closeCode = code));
-    // Sync step 1 with an empty state vector: the answer is the whole table.
-    const askForEverything = (name: string) =>
-      encode((e) => {
-        encoding.writeVarString(e, name);
-        encoding.writeVarUint(e, 0);
-        encoding.writeVarUint(e, 0);
-        encoding.writeVarUint8Array(e, new Uint8Array([0]));
-      });
+    const device = new PausedDevice(socket, tables);
     for (const name of tables) {
       socket.send(
         encode((e) => {
@@ -617,57 +604,188 @@ async function pausedParticipant(settings: Settings, out: Out): Promise<Scenario
           encoding.writeVarString(e, token);
         }),
       );
-      socket.send(askForEverything(name));
     }
-    await sleep(2_000);
+    device.askForEverything();
+    return device;
+  }
+
+  get open(): boolean {
+    return this.socket.readyState === WebSocket.OPEN;
+  }
+
+  /** Sync step 1 with an empty state vector for every table: each answer is a whole table. */
+  askForEverything(): void {
+    for (const name of this.tables) {
+      if (!this.open) return;
+      this.socket.send(
+        encode((e) => {
+          encoding.writeVarString(e, name);
+          encoding.writeVarUint(e, 0);
+          encoding.writeVarUint(e, 0);
+          encoding.writeVarUint8Array(e, new Uint8Array([0]));
+        }),
+      );
+      this.asked += 1;
+    }
+  }
+
+  private get raw(): { pause(): void; resume(): void } {
+    return (this.socket as unknown as { _socket: { pause(): void; resume(): void } })._socket;
+  }
+
+  pause(): void {
+    this.raw.pause();
+  }
+
+  resume(): void {
+    this.raw.resume();
+  }
+
+  /** Notes when the device first sees its socket closed: a write to it fails once the server has cut it. */
+  notice(now: number): void {
+    if (this.closedAt === null && !this.open) this.closedAt = now;
+  }
+
+  terminate(): void {
+    this.socket.terminate();
+  }
+}
+
+/**
+ * Participants' devices that ask for every table again and again and stop reading the answers: their answers wait,
+ * the server closes each of them, and the rest of the room does not slow down. With many such devices (--paused-
+ * devices), what waits to be sent stays within the server's budget, and the server stays up within a container's
+ * memory (--server-memory, --server-heap).
+ */
+async function pausedParticipant(settings: Settings, out: Out): Promise<ScenarioResult> {
+  const checks: Check[] = [];
+  const count = settings.pausedDevices;
+  const { server, seeds } = await startStack(settings, 1);
+  const seed = seeds[0]!;
+  let room: Room | null = null;
+  const devices: PausedDevice[] = [];
+  try {
+    const lead = new ApiClient(server.base, server.origin);
+    await lead.call("POST", "/api/auth/dev", seed.facilitators[0]);
+    await lead.call("POST", `/api/workshops/${seed.workshopId}/import`, longNotes(seed, 60));
+
+    out(`== paused participants: a room of 120 and ${count} device${count === 1 ? "" : "s"} that stop reading`);
+    room = await Room.join(settings, seeds, 120, server.base, server.origin);
+    room.workers.sendAll({ type: "run" });
+    await sleep(20_000);
+    await room.report(true);
+    /** The server's CPU, in cores, over what `run` takes. */
+    const cores = async (run: () => Promise<void>): Promise<number | null> => {
+      const [cpu, at] = [server.cpuSeconds(), nowMs()];
+      await run();
+      const after = server.cpuSeconds();
+      return cpu === null || after === null ? null : round((after - cpu) / ((nowMs() - at) / 1000), 2);
+    };
+    const roomCores = await cores(() => sleep(30_000));
+    const aloneReports = await room.report(true);
+    const alone = summarize(aloneReports.flatMap((r) => r.latencies));
+
+    // The devices join and read like any other: what the room costs with that many more in it.
+    for (let n = 0; n < count; n += 1) devices.push(await PausedDevice.open(server, seed, n));
+    await sleep(5_000);
+    await room.report(true);
+    const joinedCores = await cores(() => sleep(30_000));
+    const joinedReports = await room.report(true);
+    const baseline = summarize(joinedReports.flatMap((r) => r.latencies));
+
     // Stop reading, and keep asking for every table, within the budgets for sync step 1s and their answers.
-    const raw = (socket as unknown as { _socket: { pause(): void; resume(): void } })._socket;
-    raw.pause();
+    for (const device of devices) device.pause();
     const pausedAt = nowMs();
-    const closedBefore = server.log.warnings[STOPPED_READING] ?? 0;
-    const closed = () => (server.log.warnings[STOPPED_READING] ?? 0) > closedBefore;
-    let asked = 0;
-    while (nowMs() - pausedAt < 120_000 && !closed()) {
-      for (const name of tables) {
-        if (socket.readyState !== WebSocket.OPEN) break;
-        socket.send(askForEverything(name));
-        asked += 1;
+    const cpuAtPause = server.cpuSeconds();
+    const warningsBefore = { ...server.log.warnings };
+    const warned = (key: string) => (server.log.warnings[key] ?? 0) - (warningsBefore[key] ?? 0);
+    await room.report(true);
+    // The server's CPU in cores over each 5 seconds since the pause: the answers come at the start.
+    const coresEach5s: number[] = [];
+    let [cpuAtStep, stepAt] = [cpuAtPause, pausedAt];
+    while (nowMs() - pausedAt < 180_000 && server.running && devices.some((device) => device.open)) {
+      for (const device of devices) {
+        device.askForEverything();
+        device.notice(nowMs());
       }
       await sleep(800);
+      const cpu = server.cpuSeconds();
+      if (cpu !== null && cpuAtStep !== null && nowMs() - stepAt >= 5_000) {
+        coresEach5s.push(round((cpu - cpuAtStep) / ((nowMs() - stepAt) / 1000), 2));
+        [cpuAtStep, stepAt] = [cpu, nowMs()];
+      }
     }
-    const closedAfterMs = nowMs() - pausedAt;
+    for (const device of devices) device.notice(nowMs());
+    const pausedForMs = nowMs() - pausedAt;
+    const cpuAfter = server.cpuSeconds();
+    const pausedCores =
+      cpuAtPause === null || cpuAfter === null ? null : round((cpuAfter - cpuAtPause) / (pausedForMs / 1000), 2);
     const during = await room.report(true);
     const duringPropagation = summarize(during.flatMap((r) => r.latencies));
-    raw.resume();
+    const running = server.running;
+    const memory = server.memoryUse();
+    for (const device of devices) device.resume();
     await sleep(3_000);
+    const closedAfter = summarize(devices.map((d) => (d.closedAt ?? nowMs()) - pausedAt));
+    const closeCodes = devices.reduce<Record<string, number>>(
+      (all, d) => ({ ...all, [d.closeCode || "none"]: (all[d.closeCode || "none"] ?? 0) + 1 }),
+      {},
+    );
+    const asked = devices.reduce((sum, d) => sum + d.asked, 0);
     check(
       checks,
-      "the server closes the device that stopped reading",
-      closed(),
-      `after ${round(closedAfterMs / 1000)} s and ${asked} requests for a whole table; the device got close ${closeCode || "none"}`,
+      "the server stays up",
+      running && (memory?.oomKills ?? 0) === 0,
+      running
+        ? `${round(pausedForMs / 1000)} s with ${count} paused device${count === 1 ? "" : "s"}` +
+            (memory ? `; peak ${Math.round((memory.peakBytes ?? 0) / 2 ** 20)} MiB` : "")
+        : `it exited (${memory?.oomKills ? "killed for memory" : "see its log"})`,
     );
+    check(
+      checks,
+      "the server closes every device that stopped reading",
+      devices.every((d) => d.closedAt !== null),
+      `${devices.filter((d) => d.closedAt !== null).length} of ${count}, after ${round(closedAfter.p50 / 1000)} s ` +
+        `(p50) to ${round(closedAfter.max / 1000)} s, ${asked} requests for a whole table; ` +
+        `${warned(STOPPED_READING)} closed as not reading, ${warned(SHED)} times the sockets holding the most`,
+    );
+    // Against the same room before anything paused, alone and with the same devices in it, reading. The two windows
+    // differ from each other by up to twice from run to run (395 and 854 ms in one, 640 and 599 ms in another), so
+    // the slower of the two is what the room does without a paused device.
+    const unpaused = Math.max(alone.p95, baseline.p95);
     check(
       checks,
       "nobody else slows down",
-      duringPropagation.n > 0 && duringPropagation.p95 < Math.max(2 * baseline.p95, baseline.p95 + 100),
-      `propagation p95 ${Math.round(baseline.p95)} ms before, ${Math.round(duringPropagation.p95)} ms while the ` +
-        `device was paused (max ${Math.round(duringPropagation.max)} ms)`,
+      duringPropagation.n > 0 && duringPropagation.p95 < Math.max(2 * unpaused, unpaused + 100),
+      `propagation p95 ${Math.round(alone.p95)} ms for the room alone, ${Math.round(baseline.p95)} ms with ` +
+        `${count === 1 ? "the device" : `the ${count} devices`} reading, ${Math.round(duringPropagation.p95)} ms ` +
+        `while ${count === 1 ? "it was" : "they were"} paused (max ${Math.round(duringPropagation.max)} ms); ` +
+        `the server used ${roomCores}, ${joinedCores} and ${pausedCores} of a core`,
     );
+    if (!running) return finish(out, "paused participant", room.devices.length + count, checks, { pausedForMs });
     await room.quietAndSettle();
     const after = await room.report(true);
     const refused = noRefusals(checks, [...during, ...after]);
-    return finish(out, "paused participant", room.devices.length + 1, checks, {
-      closedAfterMs,
+    return finish(out, "paused participant", room.devices.length + count, checks, {
+      pausedDevices: count,
+      pausedForMs,
+      closedAfterMs: closedAfter,
       asked,
-      closeCode,
+      closeCodes,
+      memory,
+      alone,
       baseline,
       duringPropagation,
+      serverCores: { room: roomCores, joined: joinedCores, paused: pausedCores, pausedEach5s: coresEach5s },
+      serverLoad: server.log.load,
+      driverLoopDelayAloneMs: worstLoopDelay(aloneReports),
+      driverLoopDelayJoinedMs: worstLoopDelay(joinedReports),
       driverLoopDelayMs: worstLoopDelay(during),
       refusals: refused,
       serverWarnings: server.log.warnings,
     });
   } finally {
-    ws?.terminate();
+    for (const device of devices) device.terminate();
     await room?.exit();
     await server.stop();
   }

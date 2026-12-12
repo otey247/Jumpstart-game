@@ -9,6 +9,27 @@ import { normalizeClock } from "./clock.ts";
 import type { DocKind, DocRef } from "./docs.ts";
 import { isId } from "./ids.ts";
 import {
+  FROM_KEY,
+  deleteMarkJson,
+  deleteMarkKey,
+  leaveMarkJson,
+  leaveMarkKey,
+  moveLinkJson,
+  normalizeDeleteMark,
+  normalizeLeaveMark,
+  normalizeMoveLink,
+  normalizeTombstone,
+  parseMarkerKey,
+  sameItem,
+  tombstoneKey,
+  type CopyHome,
+  type DeleteMark,
+  type ItemRef,
+  type LeaveMark,
+  type MoveLink,
+  type Tombstone,
+} from "./markers.ts";
+import {
   ENTRY_FIELDS,
   blanksIn,
   compareEntries,
@@ -22,7 +43,7 @@ import {
   normalizeTableName,
 } from "./normalize.ts";
 import { LIMITS, cleanLine, isRecord, isoDate, isoTime, num, own } from "./text.ts";
-import { EPOCH_ISO, nowIso, todayIso } from "./time.ts";
+import { EPOCH_ISO, nowIso, timeNow, todayIso } from "./time.ts";
 import type {
   Banner,
   Entry,
@@ -87,8 +108,40 @@ const isStoredRecord = (v: unknown): boolean => v instanceof Y.Map || isJsonObje
  * nest maps thousands deep, and a recursive read of that would exhaust the stack on every device that
  * opens the document. Only a JSON object's own fields count (see isJsonObject).
  */
+/**
+ * The key of a note's map that holds a value carried over into a field from the copy the note was moved out of
+ * (moves.ts). No entry field starts with "~".
+ */
+export const carryKey = (field: string): string => `~c~${field}`;
+
+/**
+ * Whether someone set a field on this copy of a note after the copy was written. Yjs gives the fields a map is
+ * created with no origin, and every later set of a key the one it replaces. A field the map lacks counts as set.
+ */
+export function fieldSetHere(map: Y.Map<unknown>, field: string): boolean {
+  const item = map._map.get(field);
+  return !item || item.deleted || item.origin !== null;
+}
+
+/**
+ * What a note's map holds in a field: the value someone set on this copy, or, where nobody did, the value carried
+ * over from the copy the note was moved out of, or the one the copy was written with. A carried value never
+ * replaces the field's own, so an edit to this copy always wins over it, whichever was written first.
+ */
+export function heldValue(map: Y.Map<unknown>, field: string): unknown {
+  if (!fieldSetHere(map, field) && map.has(carryKey(field))) return map.get(carryKey(field));
+  return map.get(field);
+}
+
+/** Set a field of a note's map, unless the map holds that value in it already. */
+function setHeld(map: AnyMap, field: string, value: unknown): boolean {
+  if (sameValue(heldValue(map, field), value)) return false;
+  map.set(field, copyJson(value));
+  return true;
+}
+
 function fieldsOf(v: unknown, fields: readonly string[]): Record<string, unknown> | null {
-  if (v instanceof Y.Map) return Object.fromEntries(fields.map((f) => [f, v.get(f)]));
+  if (v instanceof Y.Map) return Object.fromEntries(fields.map((f) => [f, heldValue(v, f)]));
   if (!isJsonObject(v)) return null;
   return Object.fromEntries(fields.map((f) => [f, own(v, f)]));
 }
@@ -394,26 +447,156 @@ export const hasEntry = (doc: Y.Doc, id: string): boolean => isStoredRecord(mapO
 const entryRecord = (e: Entry): Record<string, unknown> =>
   Object.fromEntries(ENTRY_FIELDS.map((f) => [f, e[f]])) as Record<string, unknown>;
 
-/** Write an entry whole: a new Y.Map, or only the fields that changed on an existing one. */
-export function writeEntry(doc: Y.Doc, entry: Entry, origin: unknown = LOCAL_ORIGIN): void {
+/**
+ * Write an entry whole: a new Y.Map, or only the fields that changed on an existing one. A note moved here from
+ * another document says where it came from (`from`); the server then finishes the move (moves.ts).
+ */
+export function writeEntry(
+  doc: Y.Doc,
+  entry: Entry,
+  origin: unknown = LOCAL_ORIGIN,
+  from: MoveLink | null = null,
+): void {
   if (!isId(entry.id)) throw new Error(`Invalid entry id: ${JSON.stringify(entry.id)}`);
-  transact(doc, () => putEntry(mapOf(doc, MAP.entries), entry), origin);
+  transact(doc, () => putEntry(mapOf(doc, MAP.entries), entry, from), origin);
 }
 
-function putEntry(entries: AnyMap, entry: Entry): void {
+function putEntry(entries: AnyMap, entry: Entry, from: MoveLink | null): void {
   const record = entryRecord(entry);
   const existing = entries.get(entry.id);
   if (existing instanceof Y.Map) {
-    for (const f of ENTRY_FIELDS) setIfChanged(existing as AnyMap, f, record[f]);
+    for (const f of ENTRY_FIELDS) setHeld(existing as AnyMap, f, record[f]);
+    if (from) setIfChanged(existing as AnyMap, FROM_KEY, moveLinkJson(from));
   } else {
-    entries.set(entry.id, new Y.Map<unknown>(Object.entries(record)));
+    const fields = Object.entries(record);
+    if (from) fields.push([FROM_KEY, moveLinkJson(from)]);
+    entries.set(entry.id, new Y.Map<unknown>(fields));
   }
+}
+
+/** The item that holds a document's note with this id, in the life it has now; null when it holds no such note. */
+export function entryItem(doc: Y.Doc, id: string): ItemRef | null {
+  const item = mapOf(doc, MAP.entries)._map.get(id);
+  if (!item || item.deleted || !isStoredRecord(item.content.getContent()[0])) return null;
+  return [item.id.client, item.id.clock];
+}
+
+/** Where a note was moved from, when it says so. */
+export function readMoveLink(doc: Y.Doc, id: string): MoveLink | null {
+  const v = mapOf(doc, MAP.entries).get(id);
+  return v instanceof Y.Map ? normalizeMoveLink(v.get(FROM_KEY)) : null;
+}
+
+/** The copy of a note that a move said is leaving this document for `to`, if one did. */
+export const readLeaveMark = (doc: Y.Doc, id: string, to: CopyHome): LeaveMark | null =>
+  normalizeLeaveMark(mapOf(doc, MAP.entries).get(leaveMarkKey(id, to)));
+
+/** Every document a move said this copy of a note is leaving for, with the key that says so. */
+export function leavingFor(doc: Y.Doc, id: string, item: ItemRef): Array<{ key: string; to: CopyHome }> {
+  const out: Array<{ key: string; to: CopyHome }> = [];
+  mapOf(doc, MAP.entries).forEach((value, key) => {
+    if (!key.startsWith("~m~")) return;
+    const marker = parseMarkerKey(key);
+    if (marker?.kind !== "leaving" || marker.id !== id) return;
+    if (sameItem(normalizeLeaveMark(value)?.item ?? null, item)) out.push({ key, to: marker.to });
+  });
+  return out;
+}
+
+/**
+ * Say, in the document a note is moved out of, which copy is leaving and where to. Nothing else changes there: the
+ * copy stays until the server has finished the move.
+ */
+export function writeLeaveMark(
+  doc: Y.Doc,
+  id: string,
+  to: CopyHome,
+  mark: LeaveMark,
+  origin: unknown = LOCAL_ORIGIN,
+): void {
+  transact(doc, () => setIfChanged(mapOf(doc, MAP.entries), leaveMarkKey(id, to), leaveMarkJson(mark)), origin);
+}
+
+/**
+ * The ids of the notes this document says more about than their copies do: a delete mark, a late field that flows
+ * down to the note from a copy that left, or a leave mark (the copy here is on its way to another document).
+ */
+export function markedIds(doc: Y.Doc): string[] {
+  const out: string[] = [];
+  for (const key of mapOf(doc, MAP.entries).keys()) {
+    const marker = key.startsWith("~") ? parseMarkerKey(key) : null;
+    if (marker?.kind === "deleted" || marker?.kind === "late" || marker?.kind === "leaving") out.push(marker.id);
+  }
+  return out;
+}
+
+/** The mark a deletion of this note left in the document, if any. */
+export function readDeleteMark(doc: Y.Doc, id: string, item: ItemRef): DeleteMark | null {
+  const mark = normalizeDeleteMark(mapOf(doc, MAP.entries).get(deleteMarkKey(id, item)));
+  return mark && sameItem(mark.item, item) ? mark : null;
+}
+
+/** Every delete mark this document holds for a note: one for each copy of it that was deleted here. */
+export function deleteMarksOf(doc: Y.Doc, id: string): DeleteMark[] {
+  const out: DeleteMark[] = [];
+  const prefix = deleteMarkKey(id, [0, 0]).slice(0, -3);
+  const entries = mapOf(doc, MAP.entries);
+  for (const key of entries.keys()) {
+    if (!key.startsWith(prefix)) continue;
+    const parsed = parseMarkerKey(key);
+    const mark = parsed?.kind === "deleted" && parsed.id === id ? readDeleteMark(doc, id, parsed.item) : null;
+    if (mark) out.push(mark);
+  }
+  return out;
+}
+
+/**
+ * The tombstone of the copy of a note that left this document, if any. The server's stands over one a device wrote
+ * for the same copy, and says every document either says the copy left for.
+ */
+export function readTombstone(doc: Y.Doc, id: string, item: ItemRef): Tombstone | null {
+  const entries = mapOf(doc, MAP.entries);
+  const read = (unsettled: boolean): Tombstone | null => {
+    const tomb = normalizeTombstone(entries.get(tombstoneKey(id, item, unsettled)), unsettled);
+    return tomb && sameItem(tomb.item, item) ? tomb : null;
+  };
+  const settled = read(false);
+  const unsettled = read(true);
+  if (!settled || !unsettled) return settled ?? unsettled;
+  const to = [...settled.to];
+  for (const h of unsettled.to) {
+    if (!to.some((t) => t.tableId === h.tableId && t.confidential === h.confidential)) to.push(h);
+  }
+  return { ...settled, to };
 }
 
 /**
  * Set one field of an existing entry. Returns false, writing nothing, when the entry is not in the document
  * (someone deleted or moved it): an edit never brings a deleted note back.
  */
+/**
+ * Write a note over the copy a document holds, for a viewer who saw the note as `shown`: only the fields in which
+ * the note now differs from what they saw are set, and those are set even where this copy already holds the value.
+ * What they saw may have flowed down from a copy the note was moved out of (moves.ts); a field they put back to what
+ * this copy holds is still a field they set. False when the document holds no map for the note.
+ */
+export function writeEntryOver(doc: Y.Doc, entry: Entry, shown: Entry, origin: unknown = LOCAL_ORIGIN): boolean {
+  const existing = mapOf(doc, MAP.entries).get(entry.id);
+  if (!(existing instanceof Y.Map)) return false;
+  const record = entryRecord(entry);
+  const seen = entryRecord(shown);
+  transact(
+    doc,
+    () => {
+      for (const f of ENTRY_FIELDS) {
+        if (!sameValue(seen[f], record[f])) (existing as AnyMap).set(f, copyJson(record[f]));
+      }
+    },
+    origin,
+  );
+  return true;
+}
+
 export function updateEntryField<F extends EntryDataField>(
   doc: Y.Doc,
   id: string,
@@ -424,7 +607,7 @@ export function updateEntryField<F extends EntryDataField>(
   const entries = mapOf(doc, MAP.entries);
   const existing = entries.get(id);
   if (existing instanceof Y.Map) {
-    transact(doc, () => setIfChanged(existing as AnyMap, field, value), origin);
+    transact(doc, () => setHeld(existing as AnyMap, field, value), origin);
     return true;
   }
   const raw = fieldsOf(existing, ENTRY_FIELDS);
@@ -438,10 +621,33 @@ export function updateEntryField<F extends EntryDataField>(
   return true;
 }
 
+/** Take a note out of a document without a word: the server's way of removing a copy that is not the note. */
 export function removeEntry(doc: Y.Doc, id: string, origin: unknown = LOCAL_ORIGIN): boolean {
   const entries = mapOf(doc, MAP.entries);
   if (!entries.has(id)) return false;
   transact(doc, () => entries.delete(id), origin);
+  return true;
+}
+
+/**
+ * Delete a note on purpose, and say so in the document: the mark names the life of the note that was deleted, so a
+ * copy someone moved out of it at the same time is deleted too (moves.ts), and a note written here again is not.
+ */
+export function deleteEntry(doc: Y.Doc, id: string, origin: unknown = LOCAL_ORIGIN, at: number = timeNow()): boolean {
+  const entries = mapOf(doc, MAP.entries);
+  if (!entries.has(id)) return false;
+  const item = entryItem(doc, id);
+  const link = readMoveLink(doc, id);
+  transact(
+    doc,
+    () => {
+      entries.delete(id);
+      if (!item) return;
+      const from = link && { tableId: link.tableId, confidential: link.confidential, item: link.item };
+      entries.set(deleteMarkKey(id, item), deleteMarkJson({ item, from, at }));
+    },
+    origin,
+  );
   return true;
 }
 
@@ -528,6 +734,8 @@ export const CLOCK_FIELDS: readonly (keyof RoomClock)[] = Object.freeze([
   "preset",
   "durationMs",
   "callAtMs",
+  "baseDurationMs",
+  "baseCallAtMs",
   "startedAt",
   "pausedAt",
   "pausedMs",

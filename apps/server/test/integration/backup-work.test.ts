@@ -229,6 +229,187 @@ describe("a backup's body", () => {
   });
 });
 
+describe("a backup that stops moving", () => {
+  let paced: LiveServer;
+  let lead: Browser;
+  let other: Browser;
+  let largeId: string;
+  let smallId: string;
+  let guest: Browser;
+  const TABLES = 10;
+
+  beforeAll(async () => {
+    paced = await LiveServer.start(db, {
+      overrides: {
+        backupWork: {
+          slots: 1,
+          maxWaitMs: MAX_WAIT_MS,
+          pace: { minBytesPerS: 64 * 1024, windowMs: 400, maxMs: 30_000 },
+        },
+      },
+    });
+    lead = paced.browser();
+    await lead.signIn("fac@example.com", "Fran Facilitator");
+    other = paced.browser();
+    await other.signIn("other@example.com");
+    // More than a connection's buffers hold between them: a client that reads nothing leaves most of it unsent.
+    const tables = Array.from({ length: TABLES }, (_, i) => ({ id: `t_large${i}`, name: `Dock ${i + 1}` }));
+    const entries = tables.flatMap((table) =>
+      Array.from({ length: 400 }, (_, i) => testEntry(table.id, `${i} ${"The trucks wait at the dock. ".repeat(136)}`)),
+    );
+    const file = backupFile(entries);
+    file.workshop.tables = tables.map((table) => ({ ...table, players: [], useCase: [] }));
+    const imported = await lead.post("/api/workshops/import", file as unknown as Record<string, unknown>);
+    expect(imported.statusCode).toBe(201);
+    largeId = (imported.json() as { workshop: { id: string } }).workshop.id;
+    smallId = (await other.createWorkshop({ client: "Pier Nine", date: inDays(10) })).id;
+    guest = paced.browser();
+    await guest.join((await lead.createCode(largeId, { kind: "scribe", tableId: tables[0]!.id })).code, "Sam");
+  }, 60_000);
+
+  afterAll(async () => {
+    await paced.close();
+  });
+
+  afterEach(async () => {
+    for (const socket of sockets) socket.destroy();
+    sockets.clear();
+    await until(() => paced.app.ctx.backupWork.load.running === 0);
+  });
+
+  it("is answered 408 and loses its turn when its body stops arriving", { timeout: 10_000 }, async () => {
+    const body = JSON.stringify(backupFile([testEntry(tableId, "Trucks wait two hours at the dock")]));
+    const merge = await slowPost(
+      `/api/workshops/${smallId}/import`,
+      body.length,
+      body.slice(0, Math.floor(body.length / 2)),
+      other,
+      paced,
+    );
+    const closed = new Promise<void>((resolve) => merge.socket.once("close", () => resolve()));
+    await until(() => paced.app.ctx.backupWork.load.running === 1);
+    const refused = await merge.response;
+    expect(refused.status).toBe(408);
+    expect(JSON.parse(refused.body)).toMatchObject({ error: { code: "upload_too_slow" } });
+    // The connection ends with the answer: the rest of the body has nowhere to go.
+    expect(refused.headers.get("connection")).toBe("close");
+    await closed;
+    await until(() => paced.app.ctx.backupWork.load.running === 0);
+    // Nothing of the half-sent backup was added, and the next backup has its turn at once.
+    const exported = await other.get(`/api/workshops/${smallId}/export.json`);
+    expect(exported.statusCode).toBe(200);
+    expect((exported.json() as OfflineBackup).workshop.entries).toEqual([]);
+  });
+
+  it("takes a body that arrives slowly but steadily", { timeout: 10_000 }, async () => {
+    const note = testEntry(tableId, "Pallets are counted twice");
+    const file = backupFile([note]);
+    // Padding the server does not read, so the body is long enough to arrive in pieces over several windows.
+    const body = JSON.stringify({ ...file, padding: "x".repeat(256 * 1024) });
+    // Twelve pieces, 80 ms apart: about a second, so several windows pass, each with more than the pace asks for.
+    const piece = Math.ceil(body.length / 12);
+    const merge = await slowPost(`/api/workshops/${smallId}/import`, body.length, body.slice(0, piece), other, paced);
+    for (let at = piece; at < body.length; at += piece) {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      merge.send(body.slice(at, at + piece));
+    }
+    const merged = await merge.response;
+    expect(merged.status).toBe(200);
+    expect(JSON.parse(merged.body)).toMatchObject({ added: { entries: 1 } });
+  });
+
+  it("keeps its turn until its work is done when the client leaves first", { timeout: 20_000 }, async () => {
+    const gate = paced.app.ctx.backupWork;
+    const socket = net.connect(paced.port, "127.0.0.1");
+    sockets.add(socket);
+    await new Promise<void>((resolve, reject) => socket.once("connect", resolve).once("error", reject));
+    socket.write(
+      [
+        `GET /api/workshops/${largeId}/export.json HTTP/1.1`,
+        "host: 127.0.0.1",
+        `cookie: ${cookieOf(guest)}`,
+        "",
+        "",
+      ].join("\r\n"),
+    );
+    await until(() => gate.load.running === 1);
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    socket.destroy();
+    await closed;
+    // Reading every table of the workshop takes the server about a second. It hears that the client left within
+    // milliseconds, and the turn stays taken all the same: the work still holds the workshop in memory.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(gate.load.running).toBe(1);
+    const again = await guest.get(`/api/workshops/${largeId}/export.json`);
+    expect([again.statusCode, errorCode(again)]).toEqual([429, "backup_in_progress"]);
+    // Once the file is built nobody is there to take it: the turn and the file are let go.
+    await until(() => gate.load.running === 0);
+    expect(gate.sendingBytes).toBe(0);
+    expect((await other.get(`/api/workshops/${smallId}/export.json`)).statusCode).toBe(200);
+  });
+
+  it(
+    "does not hold the turn while its file waits for a client that stopped reading, and ends that download",
+    {
+      timeout: 20_000,
+    },
+    async () => {
+      const socket = net.connect(paced.port, "127.0.0.1");
+      sockets.add(socket);
+      await new Promise<void>((resolve, reject) => socket.once("connect", resolve).once("error", reject));
+      let head = "";
+      let received = 0;
+      // The client reads the start of the answer, and then nothing more.
+      const started = new Promise<void>((resolve) =>
+        socket.on("data", (chunk: Buffer) => {
+          received += chunk.length;
+          if (head.includes("\r\n\r\n")) return;
+          head += chunk.toString("latin1");
+          if (head.includes("\r\n\r\n")) {
+            socket.pause();
+            resolve();
+          }
+        }),
+      );
+      socket.write(
+        [
+          `GET /api/workshops/${largeId}/export.json HTTP/1.1`,
+          "host: 127.0.0.1",
+          `cookie: ${cookieOf(guest)}`,
+          "",
+          "",
+        ].join("\r\n"),
+      );
+      await started;
+      expect(head.startsWith("HTTP/1.1 200")).toBe(true);
+      const length = Number(/content-length: (\d+)/i.exec(head)?.[1]);
+      expect(length).toBeGreaterThan(12_000_000);
+
+      // Another workshop's backup has its turn at once, and so has a merge.
+      const exported = await other.get(`/api/workshops/${smallId}/export.json`);
+      expect(exported.statusCode).toBe(200);
+      const merged = await other.post(
+        `/api/workshops/${smallId}/import`,
+        backupFile([testEntry(tableId, "Forklifts share one charger")]) as unknown as Record<string, unknown>,
+      );
+      expect(merged.statusCode).toBe(200);
+      // The same device is still downloading, so it does not start another.
+      const again = await guest.get(`/api/workshops/${largeId}/export.json`);
+      expect([again.statusCode, errorCode(again)]).toEqual([429, "backup_in_progress"]);
+
+      // The file that nobody reads is let go within a couple of windows, and the device may ask again.
+      await until(() => paced.app.ctx.backupWork.sendingBytes === 0);
+      const ended = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+      socket.resume();
+      await ended;
+      expect(received).toBeLessThan(length);
+      const retried = await guest.get(`/api/workshops/${largeId}/export.json`);
+      expect(retried.statusCode).toBe(200);
+      expect(retried.rawPayload.length).toBe(length);
+    },
+  );
+});
+
 describe("a stop", () => {
   it("refuses the backups still waiting for a turn, and ends one whose body stops arriving", async () => {
     const stopping = await LiveServer.start(db, {

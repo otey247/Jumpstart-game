@@ -63,6 +63,24 @@ describe("health probes", () => {
   });
 });
 
+describe("the probe the platform takes traffic by", () => {
+  it("answers 503 once the server is told to stop, while it still answers everything else", async () => {
+    const stopping = await startServer(db);
+    try {
+      expect((await stopping.app.inject({ method: "GET", url: "/servingz" })).statusCode).toBe(200);
+      // What a SIGTERM does first, before migrations in progress, the retention job and the close itself.
+      stopping.app.stopServing();
+      const res = await stopping.app.inject({ method: "GET", url: "/servingz" });
+      expect(res.statusCode).toBe(503);
+      expect(res.json()).toEqual({ status: "stopping" });
+      expect((await stopping.app.inject({ method: "GET", url: "/healthz" })).statusCode).toBe(200);
+      expect((await stopping.app.inject({ method: "GET", url: "/api/time" })).statusCode).toBe(200);
+    } finally {
+      await stopping.close();
+    }
+  });
+});
+
 /** A pool that counts the queries that read the migrations table. */
 function countingMigrationReads(pool: Db): { db: Db; count: () => number } {
   let count = 0;

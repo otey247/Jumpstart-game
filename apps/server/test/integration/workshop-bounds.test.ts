@@ -24,7 +24,7 @@ import type { Db } from "../../src/db/pool.ts";
 import { noteSize, type WorkshopBounds } from "../../src/realtime/bounds.ts";
 import { SERVER_WRITE_RESERVE } from "../../src/realtime/cost.ts";
 import { errorCode, resetDatabase, testConfig, testPool, type Browser } from "./helpers.ts";
-import { craftUpdate, inDays, LiveServer, testEntry, until, updateMessage, type Device } from "./live.ts";
+import { craftUpdate, inDays, LiveServer, storedDoc, testEntry, until, updateMessage, type Device } from "./live.ts";
 
 /** Text of the notes that are refused: it never reaches a log. */
 const CONTENT = "Margins fall when the depot closes";
@@ -228,9 +228,11 @@ describe("a workshop's notes", () => {
       (doc) => updateEntryField(doc, short.id, "text", longText),
       "note-bytes",
     );
-    // The document as the server holds it now: it may have unloaded once the device's connection to it closed.
+    // The document as the server holds it now: loaded, or stored once the device's connection to it closed and it
+    // unloaded.
     const live = () => server.realtime.hocuspocus.documents.get(opsDoc)!;
-    expect(readEntry(live(), short.id, home)?.text).toBe("Short");
+    const held = server.realtime.hocuspocus.documents.get(opsDoc) ?? (await storedDoc(db, opsDoc))!;
+    expect(readEntry(held, short.id, home)?.text).toBe("Short");
 
     const again = await server.connect(facilitator, w.id, [opsDoc]);
     updateEntryField(again.doc(opsDoc), long.id, "text", "Shorter now");
@@ -430,7 +432,7 @@ describe("a workshop's cost", () => {
     expect(suggested.statusCode).toBe(409);
     expect(suggested.json().error).toEqual({
       code: "workshop_full",
-      message: "This workshop can't take more suggestions: it holds as much as one workshop can.",
+      message: "This workshop can't take more questions or ideas: it holds as much as one workshop can.",
     });
     const merged = await post(
       facilitator,

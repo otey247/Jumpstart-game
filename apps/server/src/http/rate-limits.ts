@@ -1,4 +1,4 @@
-import { normalizeIP } from "@fastify/rate-limit";
+import { isIPv6 } from "node:net";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Principal } from "../auth/principal.ts";
 import { TokenBucket } from "../token-bucket.ts";
@@ -108,19 +108,45 @@ const SWEEP_GAP_MS = 1_000;
 /** An address with a port, as some proxies write it in X-Forwarded-For: "192.0.2.1:5000" or "[2001:db8::1]:443". */
 const WITH_PORT = /^(?:\[([^\]]+)\]|(\d{1,3}(?:\.\d{1,3}){3})):\d{1,5}$/;
 
+/** The 16-bit groups an IPv6 address stands for, zone left out. `address` is one `isIPv6` accepts. */
+function ipv6Groups(address: string): number[] {
+  const [text = ""] = address.split("%", 1);
+  // A dotted IPv4 ending ("::ffff:203.0.113.7") stands for the last two groups.
+  const groups = (part: string): number[] =>
+    part === ""
+      ? []
+      : part.split(":").flatMap((group) => {
+          if (!group.includes(".")) return [parseInt(group, 16)];
+          const [a = 0, b = 0, c = 0, d = 0] = group.split(".").map(Number);
+          return [(a << 8) | b, (c << 8) | d];
+        });
+  const gap = text.indexOf("::");
+  if (gap === -1) return groups(text);
+  const before = groups(text.slice(0, gap));
+  const after = groups(text.slice(gap + 2));
+  return [...before, ...new Array<number>(Math.max(0, 8 - before.length - after.length)).fill(0), ...after];
+}
+
 /**
  * The key an address is counted under: IPv4 as is (and IPv4-mapped IPv6 as IPv4), IPv6 by its /64, since one home,
  * phone, or network gets a whole /64 and could otherwise multiply every budget. A port is dropped, so that each
- * connection through a proxy that writes one does not count as an address of its own.
+ * connection through a proxy that writes one does not count as an address of its own. Text that is no address is
+ * kept as it is, in lower case.
  */
 export function addressKey(ip: string): string {
   const withPort = WITH_PORT.exec(ip);
   const address = withPort ? (withPort[1] ?? withPort[2] ?? ip) : ip;
-  try {
-    return normalizeIP(address, 64);
-  } catch {
-    return address;
+  if (!isIPv6(address)) return address.toLowerCase();
+  const groups = ipv6Groups(address);
+  if (groups.length !== 8 || groups.some((group) => !(group >= 0 && group <= 0xffff))) return address.toLowerCase();
+  const [g0, g1, g2, g3, g4, g5, g6 = 0, g7 = 0] = groups;
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+    return `${g6 >> 8}.${g6 & 0xff}.${g7 >> 8}.${g7 & 0xff}`;
   }
+  // The network's first address, written the short way: the groups after the last one that is not zero are "::".
+  const network = [g0, g1, g2, g3];
+  while (network.length > 0 && network[network.length - 1] === 0) network.pop();
+  return `${network.map((group) => (group ?? 0).toString(16)).join(":")}::`;
 }
 
 /**

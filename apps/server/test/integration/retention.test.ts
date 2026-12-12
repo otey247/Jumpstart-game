@@ -173,13 +173,30 @@ describe("retention", () => {
     expect(bridges.flatMap((bridge) => bridge.endedHandles())).toEqual([handleOf(guest)]);
   });
 
+  it("stops before its next deletion when asked to, and leaves the rest to the next run", async () => {
+    const ids: string[] = [];
+    for (let n = 0; n < 3; n += 1) ids.push((await facilitator.createWorkshop()).id);
+    await db.query("UPDATE workshops SET purge_after = now() - interval '1 minute' WHERE id = ANY($1)", [ids]);
+    const bridge = new RecordingBridge();
+    // The server is told to stop while the first workshop is being deleted.
+    const stopping = () => bridge.of("onWorkshopDeleted").length > 0;
+    expect(await runRetention(db, bridge, new Date(), stopping)).toEqual({
+      workshopsPurged: 1,
+      sessionsDeleted: 0,
+      codesDeleted: 0,
+    });
+    expect(await count("workshops WHERE id = ANY($1)", [ids])).toBe(2);
+    expect((await runRetention(db, new RecordingBridge())).workshopsPurged).toBe(2);
+  });
+
   it("runs on a schedule until stopped", async () => {
     const workshop = await facilitator.createWorkshop();
     await db.query("UPDATE workshops SET purge_after = now() - interval '1 minute' WHERE id = $1", [workshop.id]);
     const bridge = new RecordingBridge();
     const info = vi.fn();
     const error = vi.fn();
-    const schedule = scheduleRetention({ db, bridge, log: { info, error }, firstRunMs: 5, intervalMs: 20 });
+    const log = { info, warn: vi.fn(), error };
+    const schedule = scheduleRetention({ db, bridge, log, firstRunMs: 5, intervalMs: 20 });
     try {
       await vi.waitFor(
         () => expect(info).toHaveBeenCalledWith(expect.objectContaining({ workshopsPurged: 1 }), expect.any(String)),
@@ -203,7 +220,7 @@ describe("retention", () => {
     const schedule = scheduleRetention({
       db: broken,
       bridge: new RecordingBridge(),
-      log: { info: vi.fn(), error },
+      log: { info: vi.fn(), warn: vi.fn(), error },
       firstRunMs: 1,
       intervalMs: 5,
     });

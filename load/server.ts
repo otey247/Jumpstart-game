@@ -7,6 +7,7 @@ import pg from "pg";
 import { SERVER_BUNDLE } from "./build-server.ts";
 import { CpuLimit } from "./cpu-limit.ts";
 import { bump, counts, sleep } from "./lib.ts";
+import { MemoryLimit, type MemoryUse } from "./memory-limit.ts";
 
 export interface ServerOptions {
   port: number;
@@ -17,19 +18,29 @@ export interface ServerOptions {
   env?: Record<string, string>;
   /** Hold the process to this share of one core (cpu-limit.ts), as a `containerCpu` of that size does. */
   cpuLimit?: number;
+  /** Hold the process to this many bytes (memory-limit.ts), as a container's memory limit does. */
+  memoryLimit?: number;
+  /** The heap limit in MiB (`--max-old-space-size`), as the image sets it for its container size. */
+  heapMb?: number;
 }
 
 const CLOCK_TICKS = Number(execFileSync("getconf", ["CLK_TCK"]).toString().trim()) || 100;
+
+const MAX_KEPT_WARNINGS = 200;
 
 /** What the server logged, counted: warnings and errors by message, responses by status, and its stderr lines. */
 export class ServerLog {
   readonly warnings = counts();
   readonly statuses = counts();
   readonly stderr = counts();
+  /** The figures of each `Realtime load` line, once a minute: counts and timings only. */
+  readonly load: Array<Record<string, unknown>> = [];
+  /** The first warnings and errors as logged, with their fields: the server logs no content, names, or codes. */
+  readonly warned: Array<Record<string, unknown>> = [];
   listening = 0;
 
   line(text: string): void {
-    let entry: { level?: unknown; msg?: unknown; res?: { statusCode?: unknown } };
+    let entry: { level?: unknown; msg?: unknown; res?: { statusCode?: unknown } } & Record<string, unknown>;
     try {
       entry = JSON.parse(text) as typeof entry;
     } catch {
@@ -41,7 +52,14 @@ export class ServerLog {
       bump(this.statuses, String(entry.res.statusCode));
     }
     if (msg.startsWith("Server listening")) this.listening += 1;
-    if (typeof entry.level === "number" && entry.level >= 40) bump(this.warnings, `${entry.level}: ${msg}`);
+    if (msg === "Realtime load") {
+      const { level: _level, time: _time, pid: _pid, hostname: _hostname, msg: _msg, ...figures } = entry;
+      this.load.push(figures);
+    }
+    if (typeof entry.level === "number" && entry.level >= 40) {
+      bump(this.warnings, `${entry.level}: ${msg}`);
+      if (this.warned.length < MAX_KEPT_WARNINGS) this.warned.push(entry);
+    }
   }
 
   /** Hocuspocus prints some closes on stderr as plain text: counted by close code, never kept. */
@@ -53,11 +71,16 @@ export class ServerLog {
   reset(): void {
     for (const record of [this.warnings, this.statuses, this.stderr])
       for (const key of Object.keys(record)) delete record[key];
+    this.load.length = 0;
+    this.warned.length = 0;
   }
 }
 
 export class ServerProcess {
   readonly log = new ServerLog();
+  /** What the memory limit's group used, read when the process exits. */
+  memory: MemoryUse | null = null;
+  private memoryLimit: MemoryLimit | null = null;
   private child: ChildProcess | null = null;
   private exited: Promise<{ code: number | null; signal: string | null }> | null = null;
 
@@ -116,6 +139,7 @@ export class ServerProcess {
         LOG_LEVEL: "info",
         // No web shell: the load drives the API and the realtime endpoint only.
         WEB_DIST: `${this.options.cwd}/no-web-shell`,
+        ...(this.options.heapMb === undefined ? {} : { NODE_OPTIONS: `--max-old-space-size=${this.options.heapMb}` }),
         ...this.options.env,
       },
     });
@@ -124,6 +148,16 @@ export class ServerProcess {
       const limit = CpuLimit.create(`gt-load-server-${this.options.port}`, this.options.cpuLimit);
       limit.add(child.pid);
       child.once("exit", () => limit.remove());
+    }
+    if (this.options.memoryLimit !== undefined && child.pid !== undefined) {
+      const limit = MemoryLimit.create(`gt-load-server-memory-${this.options.port}`, this.options.memoryLimit);
+      limit.add(child.pid);
+      this.memoryLimit = limit;
+      child.once("exit", () => {
+        this.memory = limit.use();
+        limit.remove();
+        this.memoryLimit = null;
+      });
     }
     createInterface({ input: child.stdout! }).on("line", (line) => this.log.line(line));
     createInterface({ input: child.stderr! }).on("line", (line) => this.log.errLine(line));
@@ -160,6 +194,11 @@ export class ServerProcess {
     } catch {
       return null;
     }
+  }
+
+  /** What the memory limit's group has used, while the process runs; after, what it used. */
+  memoryUse(): MemoryUse | null {
+    return this.memoryLimit?.use() ?? this.memory;
   }
 
   /** Resident memory in bytes. */

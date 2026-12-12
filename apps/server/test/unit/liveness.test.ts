@@ -110,7 +110,7 @@ describe("socket liveness", () => {
     const socket = new Socket(SETTINGS, dropsAt(3_000));
     expect(socket.check()).toBe("ping");
     // 20 seconds of data at 16 KiB a second go out before the next ping, which can reach the device at 24 s.
-    socket.liveness.sent(20 * 16_384);
+    socket.liveness.sent(20 * 16_384, socket.now);
     expect(socket.check()).toBe("ping");
     expect(socket.cutAt(4_000 + 20_000 + SETTINGS.answerMs)).toBeNull();
     expect(socket.cutAt(120_000)).toBe(30_000);
@@ -118,7 +118,7 @@ describe("socket liveness", () => {
 
   it("takes a pong as proof that what was sent before its ping arrived", () => {
     const socket = new Socket(SETTINGS, dropsAt(3_000, 200));
-    socket.liveness.sent(60 * 16_384);
+    socket.liveness.sent(60 * 16_384, socket.now);
     // A fast device answers at once, though a slow network would still be busy for a minute: the next ping can
     // reach it at once too.
     expect(socket.check()).toBe("ping");
@@ -130,7 +130,7 @@ describe("socket liveness", () => {
     const socket = new Socket(SETTINGS, dropsAt(5_000, 2_100));
     expect(socket.check()).toBe("ping");
     // Sent after the ping at 2 s, counted at the check at 4 s: it can reach a slow device by 14 s.
-    socket.liveness.sent(10 * 16_384);
+    socket.liveness.sent(10 * 16_384, socket.now);
     expect(socket.check()).toBe("waiting");
     // The pong at 4.1 s shows that nothing sent before its ping is still on its way, but this is.
     expect(socket.check()).toBe("ping");
@@ -190,9 +190,54 @@ describe("the default liveness settings", () => {
     expect(defaults.slowNetworkBytesPerSecond * 8).toBe(131_072);
     // A heavy table's documents are about 400 KB: about 24 seconds at that speed, plus the answer time.
     const socket = new Socket(defaults, () => null);
-    socket.liveness.sent(400_000);
+    socket.liveness.sent(400_000, socket.now);
     expect(socket.check()).toBe("ping");
     expect(socket.cutAt(2_000 + 24_000 + defaults.answerMs)).toBeNull();
+  });
+});
+
+describe("what a device has not confirmed", () => {
+  const pingOf = (verdict: LivenessVerdict): Uint8Array => {
+    if (verdict.kind !== "ping") throw new Error(`expected a ping, got ${verdict.kind}`);
+    return verdict.payload;
+  };
+
+  it("is everything sent until a pong arrives, and then only what was sent after that pong's ping", () => {
+    const liveness = new Liveness(SETTINGS, 0);
+    expect(liveness.unconfirmed()).toBe(0);
+    expect(liveness.unconfirmedFor(50)).toBe(0);
+    liveness.sent(1_000, 100);
+    liveness.sent(500, 300);
+    expect(liveness.unconfirmed()).toBe(1_500);
+    expect(liveness.unconfirmedFor(1_000)).toBe(900);
+    expect(liveness.awaitsPong()).toBe(false);
+
+    const first = pingOf(liveness.check(1_000));
+    expect(liveness.awaitsPong()).toBe(true);
+    liveness.sent(200, 1_200);
+    liveness.sent(50, 1_300);
+    liveness.pong(first, 1_400);
+    expect(liveness.awaitsPong()).toBe(false);
+    // The pong confirms the 1,500 bytes sent before its ping. The 250 sent after it have waited since 1,200.
+    expect(liveness.unconfirmed()).toBe(250);
+    expect(liveness.unconfirmedFor(2_000)).toBe(800);
+
+    liveness.pong(pingOf(liveness.check(2_000)), 2_050);
+    expect(liveness.unconfirmed()).toBe(0);
+    expect(liveness.unconfirmedFor(5_000)).toBe(0);
+  });
+
+  it("stays unconfirmed for a device that answers nothing, or another ping's pong", () => {
+    const liveness = new Liveness(SETTINGS, 0);
+    liveness.sent(4_000, 10);
+    const ping = pingOf(liveness.check(20));
+    const other = new Uint8Array(ping);
+    other[3] = other[3]! ^ 1;
+    liveness.pong(other, 30);
+    liveness.pong(new Uint8Array(0), 40);
+    expect(liveness.unconfirmed()).toBe(4_000);
+    expect(liveness.unconfirmedFor(60_010)).toBe(60_000);
+    expect(liveness.awaitsPong()).toBe(true);
   });
 });
 

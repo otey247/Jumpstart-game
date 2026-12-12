@@ -246,6 +246,38 @@ describe("clock transitions", () => {
     expect(second).toMatchObject({ status: "running", round: 2, startedAt: at(30), calledAt: 0, pausedMs: 0 });
   });
 
+  it("start the next round with the round's own timings, not the minutes added to the last one", () => {
+    const ended = endClock(addClockMinute(startClock(idleClock(), at(0)), at(5)), at(6));
+    expect([ended.durationMs, ended.callAtMs]).toEqual([26 * MIN, 19 * MIN]);
+    expect(startClock(ended, at(7))).toMatchObject({
+      status: "running",
+      round: 2,
+      durationMs: 25 * MIN,
+      callAtMs: 18 * MIN,
+    });
+    // A custom round goes back to the timings the facilitator set, read back from the document too.
+    const custom = setCustomClock(idleClock(), { durationMs: 30 * MIN, callAtMs: 20 * MIN });
+    const customEnded = endClock(addClockMinute(addClockMinute(startClock(custom, at(0)), at(5)), at(6)), at(7));
+    expect([customEnded.durationMs, customEnded.callAtMs]).toEqual([32 * MIN, 22 * MIN]);
+    for (const c of [customEnded, normalizeClock(JSON.parse(JSON.stringify(customEnded)))]) {
+      expect(startClock(c, at(8))).toMatchObject({ preset: CUSTOM_PRESET, durationMs: 30 * MIN, callAtMs: 20 * MIN });
+    }
+    // A minute added before a round starts is that round's.
+    expect(startClock(addClockMinute(idleClock(), at(0)), at(1))).toMatchObject({
+      durationMs: 26 * MIN,
+      callAtMs: 19 * MIN,
+    });
+  });
+
+  it("start the next round with the timings of the preset chosen last, whatever was chosen before it", () => {
+    // Not read back from a document: the change of preset itself says what the round's own timings are.
+    const full = setClockPreset(idleClock(), "full-game");
+    const ended = endClock(addClockMinute(startClock(full, at(0)), at(1)), at(2));
+    expect([ended.durationMs, ended.callAtMs]).toEqual([17 * MIN, 13 * MIN]);
+    expect(startClock(ended, at(3))).toMatchObject({ preset: "full-game", durationMs: 16 * MIN, callAtMs: 12 * MIN });
+    expect(resetClock(addClockMinute(full, at(0)))).toMatchObject({ durationMs: 16 * MIN, callAtMs: 12 * MIN });
+  });
+
   it("reset to the preset's timings", () => {
     let c = addClockMinute(startClock(idleClock("shortened"), at(0)), at(5));
     c = resetClock(c, at(6));
@@ -259,6 +291,9 @@ describe("clock transitions", () => {
     });
     const custom = resetClock(setCustomClock(idleClock(), { durationMs: 30 * MIN, callAtMs: 20 * MIN }));
     expect([custom.durationMs, custom.callAtMs]).toEqual([30 * MIN, 20 * MIN]);
+    // Minutes added to a custom round are dropped too.
+    const longer = resetClock(addClockMinute(startClock(custom, at(0)), at(5)), at(6));
+    expect([longer.durationMs, longer.callAtMs]).toEqual([30 * MIN, 20 * MIN]);
   });
 
   it("switch presets and set a custom round", () => {

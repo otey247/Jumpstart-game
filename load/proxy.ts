@@ -1,5 +1,5 @@
-// A TCP proxy the driver can cut: between the devices and the server for a reconnect storm, or between the server
-// and PostgreSQL for a database outage.
+// A TCP proxy the driver can cut or freeze: between the devices and the server for a reconnect storm, or between the
+// server and PostgreSQL for a database outage or connections that go silent.
 import net from "node:net";
 
 export class TcpProxy {
@@ -42,6 +42,17 @@ export class TcpProxy {
     for (const socket of this.sockets) socket.destroy();
     this.sockets.clear();
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+
+  /**
+   * Stops passing anything on the connections open now, without closing them, while new connections work: a network
+   * path that drops packets, or a failover after which the old address never answers.
+   */
+  freeze(): void {
+    for (const socket of this.sockets) {
+      socket.unpipe();
+      socket.pause();
+    }
   }
 
   private connect(client: net.Socket): void {

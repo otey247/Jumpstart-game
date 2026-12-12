@@ -63,4 +63,54 @@ describe("logs", () => {
     const completed = entries.filter((e) => e.msg === "request completed").map((e) => e.res as { statusCode: number });
     expect(completed.map((r) => r.statusCode)).toContain(400);
   });
+
+  it("never contain a member's email, which some requests carry in their address", async () => {
+    const facilitator = server.browser();
+    await facilitator.signIn("lead@example.com");
+    const workshop = await facilitator.createWorkshop({ client: "Harbor Foods" });
+    const email = "jane.pending-member@client-company.example";
+    const member = `/api/workshops/${workshop.id}/members/${encodeURIComponent(email)}`;
+    const from = lines.length;
+    const scribe = { role: "scribe", tableIds: [workshop.tables[0]!.id] };
+    const added = await facilitator.post(`/api/workshops/${workshop.id}/members`, { email, ...scribe });
+    expect(added.statusCode).toBe(201);
+    expect((await facilitator.patch(member, { role: "facilitator" })).statusCode).toBe(200);
+    // A request refused before its route runs is logged like any other.
+    const refused = await facilitator.delete(member, { "content-type": "text/plain" });
+    expect([refused.statusCode, refused.json().error.code]).toEqual([403, "json_required"]);
+    // The address as some clients write it, with the @ as it is.
+    expect((await facilitator.patch(member.replace("%40", "@"), scribe)).statusCode).toBe(200);
+    expect((await facilitator.delete(member)).statusCode).toBe(204);
+
+    const written = lines.slice(from);
+    const text = written.join("");
+    for (const part of [email, encodeURIComponent(email), "jane.pending-member", "client-company"]) {
+      expect(text, part).not.toContain(part);
+    }
+    // The line still says which workshop, and which kind of request it was.
+    const requests = written
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { method: string; url: string } })
+      .filter((e) => e.msg === "incoming request")
+      .map((e) => `${e.req!.method} ${e.req!.url}`);
+    expect(requests).toEqual([
+      `POST /api/workshops/${workshop.id}/members`,
+      `PATCH /api/workshops/${workshop.id}/members/:email`,
+      `DELETE /api/workshops/${workshop.id}/members/:email`,
+      `PATCH /api/workshops/${workshop.id}/members/:email`,
+      `DELETE /api/workshops/${workshop.id}/members/:email`,
+    ]);
+  });
+
+  it("leave out the probes, which ask every few seconds", async () => {
+    const from = lines.length;
+    for (const probe of ["/healthz", "/readyz", "/servingz"])
+      expect((await server.app.inject(probe)).statusCode).toBe(200);
+    expect((await server.app.inject("/api/time")).statusCode).toBe(200);
+    const requests = lines
+      .slice(from)
+      .map((line) => JSON.parse(line) as { msg?: string; req?: { url: string } })
+      .filter((e) => e.msg === "incoming request")
+      .map((e) => e.req!.url);
+    expect(requests).toEqual(["/api/time"]);
+  });
 });

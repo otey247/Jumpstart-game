@@ -31,6 +31,12 @@ export interface Settings {
   thinParticipants: boolean;
   /** Hold the server to this share of one core (cpu-limit.ts); unlimited when absent. */
   serverCpu?: number;
+  /** Hold the server to this much memory in MiB (memory-limit.ts); unlimited when absent. */
+  serverMemoryMb?: number;
+  /** The server's heap limit in MiB; Node's default when absent. */
+  serverHeapMb?: number;
+  /** Devices that stop reading in the paused scenario. */
+  pausedDevices: number;
 }
 
 const out = (text: string): void => {
@@ -226,6 +232,8 @@ export async function startStack(
     secret: randomBytes(32).toString("base64"),
     env,
     cpuLimit: settings.serverCpu,
+    memoryLimit: settings.serverMemoryMb === undefined ? undefined : settings.serverMemoryMb * 1024 * 1024,
+    heapMb: settings.serverHeapMb,
   });
   await server.start();
   const seeds: RoomSeed[] = [];
@@ -463,6 +471,9 @@ async function main(): Promise<boolean> {
       runs: { type: "string" },
       "thin-participants": { type: "boolean", default: false },
       "server-cpu": { type: "string" },
+      "server-memory": { type: "string" },
+      "server-heap": { type: "string" },
+      "paused-devices": { type: "string", default: "1" },
       scenario: { type: "string" },
       out: { type: "string" },
       "no-build": { type: "boolean", default: false },
@@ -476,6 +487,9 @@ async function main(): Promise<boolean> {
     joinWindowMs: Number(values["join-window"]) * 1000,
     thinParticipants: values["thin-participants"],
     serverCpu: values["server-cpu"] === undefined ? undefined : Number(values["server-cpu"]),
+    serverMemoryMb: values["server-memory"] === undefined ? undefined : Number(values["server-memory"]),
+    serverHeapMb: values["server-heap"] === undefined ? undefined : Number(values["server-heap"]),
+    pausedDevices: Number(values["paused-devices"]),
   };
   if (!values["no-build"]) await buildServer();
   const results: unknown[] = [];

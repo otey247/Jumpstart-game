@@ -11,9 +11,15 @@ export class ApiClient {
     readonly origin: string,
   ) {}
 
-  async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  /** The headers of a request from this client: its origin and its session. */
+  headers(): Record<string, string> {
     const headers: Record<string, string> = { origin: this.origin };
     if (this.cookie) headers.cookie = this.cookie;
+    return headers;
+  }
+
+  async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const headers = this.headers();
     if (body !== undefined) headers["content-type"] = "application/json";
     const res = await fetch(`${this.base}${path}`, {
       method,

@@ -112,9 +112,10 @@ export function isDatabaseUnreachable(err: unknown): boolean {
   if (typeof err !== "object" || err === null) return false;
   const code = (err as { code?: unknown }).code;
   if (typeof code === "string" && (DATABASE_UNREACHABLE.has(code) || /^08[0-9A-Z]{3}$/.test(code))) return true;
-  // pg's own messages for a pool that cannot connect and a connection that drops, which carry no code.
+  // pg's own messages for a pool that cannot connect, a connection that drops, and a connection that gives no
+  // answer to a query (db/pool.ts, QUERY_TIMEOUT_MS), which carry no code.
   const message = err instanceof Error ? err.message : "";
-  return /^(timeout exceeded when trying to connect|Connection terminated)/.test(message);
+  return /^(timeout exceeded when trying to connect|Connection terminated|Query read timeout$)/.test(message);
 }
 
 /** Seconds a client waits before trying again while the database is out of reach. */

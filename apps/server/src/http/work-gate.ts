@@ -1,7 +1,9 @@
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Readable } from "node:stream";
 import { getHeapStatistics } from "node:v8";
 import type { FastifyBaseLogger } from "fastify";
 import { HttpError } from "./errors.ts";
+import { DEFAULT_PACE, Pace, pacedBody, pacedFile, type Late, type PaceSettings } from "./pace.ts";
 
 /**
  * How much backup work the server does at once (docs/architecture.md, "Backup format"). An export reads every document of
@@ -14,6 +16,13 @@ export interface WorkGateSettings {
   slots: number;
   /** How long a request waits for its turn before it is refused, in milliseconds. */
   maxWaitMs: number;
+  /** The pace a backup's body must keep while it arrives in its turn, and an export's file while it leaves. */
+  pace: PaceSettings;
+  /**
+   * Bytes of export files that may be on their way out with their turns given back. An export whose file would take
+   * the files in flight past this keeps its turn until the file has left.
+   */
+  sendingBytes: number;
 }
 
 /** Heap for each piece of work at once: room for one at the bounds beside a workshop at its bounds open on devices. */
@@ -24,7 +33,18 @@ export function workSlots(heapLimit: number = getHeapStatistics().heap_size_limi
   return Math.max(1, Math.floor(heapLimit / HEAP_PER_SLOT));
 }
 
-export const defaultWorkGateSettings = (): WorkGateSettings => ({ slots: workSlots(), maxWaitMs: 30_000 });
+/**
+ * Room for two exports of workshops at their bounds (28 MiB each) to leave while a third piece of work runs. The
+ * files are outside the heap, in the half of that memory the realtime send budget leaves free (realtime/send-queue.ts).
+ */
+export const SENDING_BYTES = 64 * 1024 * 1024;
+
+export const defaultWorkGateSettings = (): WorkGateSettings => ({
+  slots: workSlots(),
+  maxWaitMs: 30_000,
+  pace: DEFAULT_PACE,
+  sendingBytes: SENDING_BYTES,
+});
 
 function busy(): HttpError {
   const err = new HttpError(503, "busy", "The server is busy with other backups. Try again in a minute.");
@@ -56,21 +76,48 @@ interface Waiter {
   end(refusal: HttpError): void;
 }
 
+/** A request's turn, from the moment it starts. */
+export interface Turn {
+  /**
+   * The request's body, to read in place of the request itself. It has to keep the gate's pace: when it does not,
+   * the body fails with `refusal()`, which the request is answered with.
+   */
+  body(request: IncomingMessage, refusal: () => Error): Readable;
+  /**
+   * Runs the request's work. The turn lasts at least until the work settles: a client that leaves meanwhile does not
+   * make room for more work while this one still holds its memory.
+   */
+  work<T>(run: () => Promise<T>): Promise<T>;
+  /**
+   * The work is done and `file` is its answer. Gives the turn back for the next piece of work, unless the files on
+   * their way out are too many already, and returns the file to send: it has to keep the gate's pace, and the
+   * response is destroyed when it does not. The session's next backup still waits until this response closes.
+   */
+  send(file: Buffer): Readable;
+}
+
 /**
  * Turns for backup work, first come, first served: `slots` at once, and one per session, running or waiting. A turn
- * lasts until its response closes, whether it was sent or the connection dropped, so every way a request ends gives
- * its turn back. A request that waits longer than `maxWaitMs` is refused with 503 `busy`. Once the server closes, every
- * request still waiting, and every later one, is refused with 503 `server_restarting`.
+ * lasts until its response closes, whether it was sent or the connection dropped, and until its work has settled, so
+ * every way a request ends gives its turn back and none gives it back while the work still runs. What the client
+ * decides is held to a pace (http/pace.ts): a body that arrives too slowly is refused, and an export's file leaves
+ * after the turn was given back, is counted against `sendingBytes`, and is cut off when it leaves too slowly. A
+ * request that waits longer than `maxWaitMs` is refused with 503 `busy`. Once the server closes, every request still
+ * waiting, and every later one, is refused with 503 `server_restarting`.
  */
 export class WorkGate {
   private running = 0;
   private closed = false;
+  private sending = 0;
   private readonly queue: Waiter[] = [];
   private readonly sessions = new Set<string>();
 
   constructor(
     readonly settings: WorkGateSettings,
-    /** Hears of each request refused because it waited too long: backups pile up beyond what the server runs. */
+    /**
+     * Hears of each request refused because it waited too long (backups pile up beyond what the server runs), and of
+     * each transfer ended because it was too slow.
+     */
     private readonly log?: Pick<FastifyBaseLogger, "warn">,
   ) {}
 
@@ -79,11 +126,16 @@ export class WorkGate {
     return { running: this.running, waiting: this.queue.length };
   }
 
+  /** Bytes of export files on their way out now, their turns given back. */
+  get sendingBytes(): number {
+    return this.sending;
+  }
+
   /**
    * Waits for a turn for the work that `response` answers, on behalf of session `session`. Refuses at once with 429
-   * `backup_in_progress` while the session has a turn running or waiting.
+   * `backup_in_progress` while the session has a turn running or waiting, or a file still on its way out.
    */
-  async enter(session: string, response: ServerResponse): Promise<void> {
+  async enter(session: string, response: ServerResponse): Promise<Turn> {
     if (this.closed) throw restarting();
     if (this.sessions.has(session)) throw alreadyRunning();
     // A response that already closed would never give its turn back.
@@ -91,28 +143,84 @@ export class WorkGate {
     this.sessions.add(session);
     let ended = false;
     let running = false;
+    let responseClosed = false;
+    let working = 0;
+    let sending = 0;
+    let pace: Pace | null = null;
     let waiter: Waiter | null = null;
     let refuse: ((err: HttpError) => void) | null = null;
+    const giveBack = (): void => {
+      if (!running) return;
+      running = false;
+      this.running -= 1;
+      this.startWaiting();
+    };
     const end = (refusal: HttpError = requestGone()): void => {
       if (ended) return;
       ended = true;
       response.off("close", onClose);
+      pace?.stop();
       this.sessions.delete(session);
+      this.sending -= sending;
       if (running) {
-        this.running -= 1;
-        this.startWaiting();
+        giveBack();
       } else if (waiter) {
         const at = this.queue.indexOf(waiter);
         if (at >= 0) this.queue.splice(at, 1);
         refuse?.(refusal);
       }
     };
-    const onClose = () => end();
+    const onClose = () => {
+      responseClosed = true;
+      pace?.stop();
+      if (working === 0) end();
+    };
+    const tooSlow = (transfer: "upload" | "export", why: Late, moved: number, total?: number) =>
+      this.log?.warn({ transfer, why, moved, total }, "A backup moved too slowly and was ended");
+    const turn: Turn = {
+      body: (request, refusal) => {
+        pace?.stop();
+        const body = pacedBody(
+          request,
+          (pace = new Pace(this.settings.pace, (why, moved) => {
+            tooSlow("upload", why, moved);
+            body.destroy(refusal());
+          })),
+        );
+        return body;
+      },
+      work: async (run) => {
+        // The request ended before its work began, and gave its turn back: nobody waits for the answer.
+        if (ended) throw requestGone();
+        working += 1;
+        try {
+          return await run();
+        } finally {
+          working -= 1;
+          if (responseClosed && working === 0) end();
+        }
+      },
+      send: (file) => {
+        pace?.stop();
+        if (running && !ended && this.sending + file.length <= this.settings.sendingBytes) {
+          sending = file.length;
+          this.sending += sending;
+          giveBack();
+        }
+        return pacedFile(
+          file,
+          (pace = new Pace(this.settings.pace, (why, moved) => {
+            tooSlow("export", why, moved, file.length);
+            response.destroy();
+          })),
+        );
+      },
+    };
     response.on("close", onClose);
     if (this.running < this.settings.slots && this.queue.length === 0) {
       running = true;
       this.running += 1;
-      return;
+      return turn;
     }
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -134,6 +242,7 @@ export class WorkGate {
       };
       this.queue.push(waiter);
     });
+    return turn;
   }
 
   /**

@@ -37,6 +37,7 @@ import type { RouteOptions } from "../context.ts";
 import { withTransaction } from "../db/pool.ts";
 import { badRequest, conflict, DocumentTooLarge, forbidden, HttpError } from "../http/errors.ts";
 import { addJsonParser } from "../http/security.ts";
+import type { Turn } from "../http/work-gate.ts";
 import type { TableRecord } from "../realtime/bridge.ts";
 import { CostTracker, DOC_COST_BUDGET, SERVER_WRITE_RESERVE } from "../realtime/cost.ts";
 import type { DocumentService } from "../realtime/documents.ts";
@@ -327,223 +328,249 @@ export const backupRoutes: FastifyPluginAsync<RouteOptions> = async (app, { ctx 
   addJsonParser(app, { values: BACKUP_JSON_VALUES, refusal: backupTooLarge });
 
   // A backup's body is read only for someone who may add it, and in its turn (http/work-gate.ts): reading and parsing
-  // 32 MiB is the first thing that holds memory, and the request waits for its turn before it reads any.
+  // 32 MiB is the first thing that holds memory, and the request waits for its turn before it reads any. The body
+  // then has to keep arriving (http/pace.ts), or the turn would last as long as its sender liked.
+  const turns = new WeakMap<FastifyRequest, Turn>();
+  const tooSlow = (reply: FastifyReply) => () => {
+    // The rest of the body has nowhere to go, so the connection ends with the answer.
+    void reply.header("connection", "close");
+    return new HttpError(
+      408,
+      "upload_too_slow",
+      "The backup arrived too slowly, so nothing was added. Check the connection and try again.",
+    );
+  };
+  const inTurn = async (request: FastifyRequest, reply: FastifyReply, session: string) => {
+    const turn = await backupWork.enter(session, reply.raw);
+    turns.set(request, turn);
+    return turn.body(request.raw, tooSlow(reply));
+  };
   const importTurn = async (request: FastifyRequest, reply: FastifyReply) => {
     const staff = await requireStaff(request);
-    await backupWork.enter(staff.sessionHandle, reply.raw);
+    return inTurn(request, reply, staff.sessionHandle);
   };
   const mergeTurn = async (request: FastifyRequest<{ Params: { wid: string } }>, reply: FastifyReply) => {
     const access = await requireWorkshopAccess(ctx, request, request.params.wid, "facilitator");
     if (access.grant.archived) throw archivedWorkshop();
-    await backupWork.enter(access.principal.sessionHandle, reply.raw);
+    return inTurn(request, reply, access.principal.sessionHandle);
+  };
+  /** Runs a request's work in the turn its preParsing hook took. */
+  const working = <T>(request: FastifyRequest, run: () => Promise<T>): Promise<T> => {
+    const turn = turns.get(request);
+    if (!turn) throw new Error("A backup route ran without its turn");
+    return turn.work(run);
   };
 
   const importRoute = { bodyLimit: BACKUP_BODY_LIMIT, preParsing: importTurn };
-  app.post("/api/workshops/import", importRoute, async (request, reply) => {
-    const staff = await requireStaff(request);
-    const plan = planImport(readBackup(request.body, ctx.bounds));
-    if (plan.tables.length > MAX_TABLES) {
-      throw badRequest(
-        "too_many_tables",
-        `A workshop can have at most ${MAX_TABLES} tables, and this backup has ${plan.tables.length}.`,
-      );
-    }
-    const id = newId("ws");
-    const date = SUPPORTED_DATE.test(plan.meta.date) ? plan.meta.date : todayUtc();
-    // Deleted as any workshop of that date would be; a backup older than that is kept as long as a new workshop.
-    const byDate = purgeAfterFor(date, config.retentionDays);
-    const purgeAfter = byDate.getTime() > Date.now() ? byDate : purgeAfterFor(todayUtc(), config.retentionDays);
-    const client = cleanName(plan.meta.client);
-    const tables: TableRecord[] = plan.tables.map((t, position) => ({
-      id: t.id,
-      name: cleanName(t.name) || `Table ${position + 1}`,
-      position,
-    }));
-    checkImportBounds(ctx.bounds, id, plan.entries, tables);
-    // The documents are built here and inserted with the workshop, so a failed import leaves nothing behind. Each
-    // must fit its budget, with room to spare, and all of them the workshop's bound, or nothing is imported.
-    const docs: Array<{ name: string; state: Uint8Array; totals: Totals }> = [];
-    let cost = 0;
-    const writes = importDocWrites(id, {
-      ...plan,
-      meta: { ...plan.meta, client, date },
-      tables: plan.tables.map((t, i) => ({ ...t, name: tables[i]!.name, position: i })),
-    });
-    for (const write of writes) {
-      const doc = new Y.Doc();
-      let state: Uint8Array;
-      let notes: NoteCount;
-      try {
-        write.apply(doc);
-        state = Y.encodeStateAsUpdate(doc);
-        notes = docNotes(write.ref, doc);
-      } finally {
-        doc.destroy();
+  app.post("/api/workshops/import", importRoute, (request, reply) =>
+    working(request, async () => {
+      const staff = await requireStaff(request);
+      const plan = planImport(readBackup(request.body, ctx.bounds));
+      if (plan.tables.length > MAX_TABLES) {
+        throw badRequest(
+          "too_many_tables",
+          `A workshop can have at most ${MAX_TABLES} tables, and this backup has ${plan.tables.length}.`,
+        );
       }
-      const counted = CostTracker.fromState(state, BACKUP_DOC_LIMIT);
-      if (!counted.tracker) throw tooMuchFor(write.name, tables, "nothing was imported");
-      cost += counted.cost;
-      docs.push({ name: write.name, state, totals: { ...notes, cost: counted.cost } });
-      await nextTurn();
-    }
-    // A new workshop's tables get the room any workshop's tables have, under its reserve (bounds.ts).
-    if (cost > ctx.bounds.cost - ctx.bounds.reserve) {
-      throw new HttpError(
-        413,
-        "workshop_too_large",
-        "This backup holds more than one workshop can hold on this server, so nothing was imported.",
-      );
-    }
+      const id = newId("ws");
+      const date = SUPPORTED_DATE.test(plan.meta.date) ? plan.meta.date : todayUtc();
+      // Deleted as any workshop of that date would be; a backup older than that is kept as long as a new workshop.
+      const byDate = purgeAfterFor(date, config.retentionDays);
+      const purgeAfter = byDate.getTime() > Date.now() ? byDate : purgeAfterFor(todayUtc(), config.retentionDays);
+      const client = cleanName(plan.meta.client);
+      const tables: TableRecord[] = plan.tables.map((t, position) => ({
+        id: t.id,
+        name: cleanName(t.name) || `Table ${position + 1}`,
+        position,
+      }));
+      checkImportBounds(ctx.bounds, id, plan.entries, tables);
+      // The documents are built here and inserted with the workshop, so a failed import leaves nothing behind. Each
+      // must fit its budget, with room to spare, and all of them the workshop's bound, or nothing is imported.
+      const docs: Array<{ name: string; state: Uint8Array; totals: Totals }> = [];
+      let cost = 0;
+      const writes = importDocWrites(id, {
+        ...plan,
+        meta: { ...plan.meta, client, date },
+        tables: plan.tables.map((t, i) => ({ ...t, name: tables[i]!.name, position: i })),
+      });
+      for (const write of writes) {
+        const doc = new Y.Doc();
+        let state: Uint8Array;
+        let notes: NoteCount;
+        try {
+          write.apply(doc);
+          state = Y.encodeStateAsUpdate(doc);
+          notes = docNotes(write.ref, doc);
+        } finally {
+          doc.destroy();
+        }
+        const counted = CostTracker.fromState(state, BACKUP_DOC_LIMIT);
+        if (!counted.tracker) throw tooMuchFor(write.name, tables, "nothing was imported");
+        cost += counted.cost;
+        docs.push({ name: write.name, state, totals: { ...notes, cost: counted.cost } });
+        await nextTurn();
+      }
+      // A new workshop's tables get the room any workshop's tables have, under its reserve (bounds.ts).
+      if (cost > ctx.bounds.cost - ctx.bounds.reserve) {
+        throw new HttpError(
+          413,
+          "workshop_too_large",
+          "This backup holds more than one workshop can hold on this server, so nothing was imported.",
+        );
+      }
 
-    const row = await withTransaction(db, async (tx) => {
-      const { rows } = await tx.query<WorkshopRow>(
-        `INSERT INTO workshops (id, title, date, session, created_by, purge_after)
+      const row = await withTransaction(db, async (tx) => {
+        const { rows } = await tx.query<WorkshopRow>(
+          `INSERT INTO workshops (id, title, date, session, created_by, purge_after)
          VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${WORKSHOP_COLUMNS}`,
-        [id, client, date, plan.meta.session, staff.userId, purgeAfter],
-      );
-      await tx.query(
-        `INSERT INTO workshop_tables (workshop_id, id, name, position)
+          [id, client, date, plan.meta.session, staff.userId, purgeAfter],
+        );
+        await tx.query(
+          `INSERT INTO workshop_tables (workshop_id, id, name, position)
          SELECT $1, t.id, t.name, t.position FROM unnest($2::text[], $3::text[], $4::int[]) AS t(id, name, position)`,
-        [id, tables.map((t) => t.id), tables.map((t) => t.name), tables.map((t) => t.position)],
-      );
-      await tx.query(
-        `INSERT INTO workshop_members (workshop_id, email, user_id, role, added_by)
+          [id, tables.map((t) => t.id), tables.map((t) => t.name), tables.map((t) => t.position)],
+        );
+        await tx.query(
+          `INSERT INTO workshop_members (workshop_id, email, user_id, role, added_by)
          VALUES ($1, $2, $3, 'facilitator', $3)`,
-        [id, normalizeEmail(staff.email), staff.userId],
-      );
-      await tx.query(
-        `INSERT INTO documents (name, workshop_id, state, cost, notes, note_bytes)
+          [id, normalizeEmail(staff.email), staff.userId],
+        );
+        await tx.query(
+          `INSERT INTO documents (name, workshop_id, state, cost, notes, note_bytes)
          SELECT d.name, $1, d.state, d.cost, d.notes, d.bytes
            FROM unnest($2::text[], $3::bytea[], $4::float8[], $5::int[], $6::int8[]) AS d(name, state, cost, notes, bytes)`,
-        [
-          id,
-          docs.map((d) => d.name),
-          docs.map((d) => d.state),
-          docs.map((d) => d.totals.cost),
-          docs.map((d) => d.totals.notes),
-          docs.map((d) => d.totals.bytes),
-        ],
-      );
-      await writeAudit(tx, {
-        action: "workshop.imported",
-        actor: auditActor(staff),
-        workshopId: id,
-        detail: { tables: tables.length, entries: plan.entries.length },
+          [
+            id,
+            docs.map((d) => d.name),
+            docs.map((d) => d.state),
+            docs.map((d) => d.totals.cost),
+            docs.map((d) => d.totals.notes),
+            docs.map((d) => d.totals.bytes),
+          ],
+        );
+        await writeAudit(tx, {
+          action: "workshop.imported",
+          actor: auditActor(staff),
+          workshopId: id,
+          detail: { tables: tables.length, entries: plan.entries.length },
+        });
+        return rows[0]!;
       });
-      return rows[0]!;
-    });
 
-    reply.code(201);
-    return {
-      workshop: workshopDto(row, tables, { role: "facilitator", tableIds: [], tableId: null, viaAdmin: false }),
-    };
-  });
+      reply.code(201);
+      return {
+        workshop: workshopDto(row, tables, { role: "facilitator", tableIds: [], tableId: null, viaAdmin: false }),
+      };
+    }),
+  );
 
   app.post<{ Params: { wid: string } }>(
     "/api/workshops/:wid/import",
     { bodyLimit: BACKUP_BODY_LIMIT, preParsing: mergeTurn },
-    async (request) => {
-      const access = await requireWorkshopAccess(ctx, request, request.params.wid, "facilitator");
-      const workshopId = access.workshop.id;
-      const archived = archivedWorkshop;
-      if (access.grant.archived) throw archived();
-      const offline = readBackup(request.body, ctx.bounds);
-      const actor = auditActor(access.principal);
+    (request) =>
+      working(request, async () => {
+        const access = await requireWorkshopAccess(ctx, request, request.params.wid, "facilitator");
+        const workshopId = access.workshop.id;
+        const archived = archivedWorkshop;
+        if (access.grant.archived) throw archived();
+        const offline = readBackup(request.body, ctx.bounds);
+        const actor = auditActor(access.principal);
 
-      return merges.run(workshopId, async () => {
-        const grant: Grant = { workshopId, role: "facilitator", tableIds: [], archived: false };
-        const current = await listTables(db, workshopId);
-        const existing = await readWorkshop(documents, grant, current);
-        const plan = planMerge(existing, offline);
-        // Within the workshop's bounds (bounds.ts), so its own backup can always be imported again, and it fits in
-        // the server's memory: an export or a merge holds all of the workshop's documents at once.
-        const before = notesByDoc(workshopId, existing.entries);
-        const added = notesByDoc(workshopId, plan.entries);
-        const passed = boundPassed(ctx.bounds, before, added);
-        const allTables = (named: readonly TableRecord[]) => [...current, ...named];
-        if (passed) throw overBound(passed, ctx.bounds, before, added, allTables([]));
-        // Every document the merge would change must keep room to spare, or nothing is added. The new tables' names
-        // here may differ from the ones they get below by a number, which the room to spare covers.
-        const named = plan.tables.map((t, i) => ({
-          ...t,
-          name: cleanName(t.name) || `Table ${current.length + i + 1}`,
-        }));
-        const newTables = named.map((t, i) => ({ id: t.id, name: t.name, position: current.length + i }));
-        const room = await checkRoom(
-          documents,
-          mergeDocWrites(workshopId, { ...plan, tables: named }).filter((write) => write.ref.kind !== "tables"),
-          allTables(newTables),
-        );
-        // Held against what devices add meanwhile, until it is written: the notes, and what each document costs more.
-        const adds = new Map<string, Totals>();
-        for (const [name, notes] of added.docs) adds.set(name, { ...notes, cost: 0 });
-        for (const [name, cost] of room) adds.set(name, { ...(added.docs.get(name) ?? { notes: 0, bytes: 0 }), cost });
-        const hold = await documents.hold(workshopId, adds);
-        if (hold.refused) throw overBound(hold.refused, ctx.bounds, before, added, allTables(newTables));
-        try {
-          const addedTables = await withTransaction(db, async (tx) => {
-            const status = await lockWorkshop(tx, workshopId);
-            if (status === null) throw workshopNotFound();
-            if (status === "archived") throw archived();
-            if (!plan.tables.length) return [];
-            const { rows } = await tx.query<{ count: number; next: number }>(
-              `SELECT count(*)::int AS count, COALESCE(max(position) + 1, 0)::int AS next
+        return merges.run(workshopId, async () => {
+          const grant: Grant = { workshopId, role: "facilitator", tableIds: [], archived: false };
+          const current = await listTables(db, workshopId);
+          const existing = await readWorkshop(documents, grant, current);
+          const plan = planMerge(existing, offline);
+          // Within the workshop's bounds (bounds.ts), so its own backup can always be imported again, and it fits in
+          // the server's memory: an export or a merge holds all of the workshop's documents at once.
+          const before = notesByDoc(workshopId, existing.entries);
+          const added = notesByDoc(workshopId, plan.entries);
+          const passed = boundPassed(ctx.bounds, before, added);
+          const allTables = (named: readonly TableRecord[]) => [...current, ...named];
+          if (passed) throw overBound(passed, ctx.bounds, before, added, allTables([]));
+          // Every document the merge would change must keep room to spare, or nothing is added. The new tables' names
+          // here may differ from the ones they get below by a number, which the room to spare covers.
+          const named = plan.tables.map((t, i) => ({
+            ...t,
+            name: cleanName(t.name) || `Table ${current.length + i + 1}`,
+          }));
+          const newTables = named.map((t, i) => ({ id: t.id, name: t.name, position: current.length + i }));
+          const room = await checkRoom(
+            documents,
+            mergeDocWrites(workshopId, { ...plan, tables: named }).filter((write) => write.ref.kind !== "tables"),
+            allTables(newTables),
+          );
+          // Held against what devices add meanwhile, until it is written: the notes, and what each document costs more.
+          const adds = new Map<string, Totals>();
+          for (const [name, notes] of added.docs) adds.set(name, { ...notes, cost: 0 });
+          for (const [name, cost] of room)
+            adds.set(name, { ...(added.docs.get(name) ?? { notes: 0, bytes: 0 }), cost });
+          const hold = await documents.hold(workshopId, adds);
+          if (hold.refused) throw overBound(hold.refused, ctx.bounds, before, added, allTables(newTables));
+          try {
+            const addedTables = await withTransaction(db, async (tx) => {
+              const status = await lockWorkshop(tx, workshopId);
+              if (status === null) throw workshopNotFound();
+              if (status === "archived") throw archived();
+              if (!plan.tables.length) return [];
+              const { rows } = await tx.query<{ count: number; next: number }>(
+                `SELECT count(*)::int AS count, COALESCE(max(position) + 1, 0)::int AS next
                  FROM workshop_tables WHERE workshop_id = $1`,
-              [workshopId],
-            );
-            const { count, next } = rows[0]!;
-            if (count + plan.tables.length > MAX_TABLES) {
-              throw conflict(
-                "too_many_tables",
-                `A workshop can have at most ${MAX_TABLES} tables. This backup would add ${plan.tables.length} to the ${count} it has.`,
+                [workshopId],
               );
-            }
-            const records: TableRecord[] = plan.tables.map((t, i) => ({
-              id: t.id,
-              name: cleanName(t.name) || `Table ${count + i + 1}`,
-              position: next + i,
-            }));
-            const inserted = await tx.query<TableRecord>(
-              `INSERT INTO workshop_tables (workshop_id, id, name, position)
+              const { count, next } = rows[0]!;
+              if (count + plan.tables.length > MAX_TABLES) {
+                throw conflict(
+                  "too_many_tables",
+                  `A workshop can have at most ${MAX_TABLES} tables. This backup would add ${plan.tables.length} to the ${count} it has.`,
+                );
+              }
+              const records: TableRecord[] = plan.tables.map((t, i) => ({
+                id: t.id,
+                name: cleanName(t.name) || `Table ${count + i + 1}`,
+                position: next + i,
+              }));
+              const inserted = await tx.query<TableRecord>(
+                `INSERT INTO workshop_tables (workshop_id, id, name, position)
                SELECT $1, t.id, t.name, t.position FROM unnest($2::text[], $3::text[], $4::int[]) AS t(id, name, position)
                ON CONFLICT (workshop_id, id) DO NOTHING RETURNING id, name, position`,
-              [workshopId, records.map((t) => t.id), records.map((t) => t.name), records.map((t) => t.position)],
-            );
-            for (const table of inserted.rows) {
-              await writeAudit(tx, { action: "table.added", actor, workshopId, detail: { tableId: table.id } });
+                [workshopId, records.map((t) => t.id), records.map((t) => t.name), records.map((t) => t.position)],
+              );
+              for (const table of inserted.rows) {
+                await writeAudit(tx, { action: "table.added", actor, workshopId, detail: { tableId: table.id } });
+              }
+              return inserted.rows;
+            });
+            if (addedTables.length) await bridge.onTablesChanged(workshopId);
+
+            // Players and use cases of the tables this merge added, and the notes, in their documents. The registry
+            // already follows the database.
+            const names = new Map(addedTables.map((t) => [t.id, t.name]));
+            const writes = mergeDocWrites(workshopId, {
+              ...plan,
+              tables: plan.tables.filter((t) => names.has(t.id)).map((t) => ({ ...t, name: names.get(t.id)! })),
+            }).filter((write) => write.ref.kind !== "tables");
+            const stored = new Set<string>();
+            for (const write of writes) {
+              const needs = room.get(write.name) ?? SERVER_WRITE_RESERVE;
+              const written = await documents.write(write.ref, (doc) => write.apply(doc), { needs, held: true });
+              if (written) stored.add(write.name);
             }
-            return inserted.rows;
-          });
-          if (addedTables.length) await bridge.onTablesChanged(workshopId);
+            // A note counts once its document is stored: one whose table was deleted meanwhile was not added.
+            const entries = plan.entries.filter((e) => stored.has(docName(entryDocRef(workshopId, e)))).length;
 
-          // Players and use cases of the tables this merge added, and the notes, in their documents. The registry
-          // already follows the database.
-          const names = new Map(addedTables.map((t) => [t.id, t.name]));
-          const writes = mergeDocWrites(workshopId, {
-            ...plan,
-            tables: plan.tables.filter((t) => names.has(t.id)).map((t) => ({ ...t, name: names.get(t.id)! })),
-          }).filter((write) => write.ref.kind !== "tables");
-          const stored = new Set<string>();
-          for (const write of writes) {
-            const needs = room.get(write.name) ?? SERVER_WRITE_RESERVE;
-            const written = await documents.write(write.ref, (doc) => write.apply(doc), { needs, held: true });
-            if (written) stored.add(write.name);
+            await writeAudit(db, {
+              action: "workshop.imported",
+              actor,
+              workshopId,
+              detail: { merge: true, tables: addedTables.length, entries, skipped: plan.skipped },
+            });
+            return { added: { tables: addedTables.length, entries }, skipped: plan.skipped };
+          } finally {
+            hold.release();
           }
-          // A note counts once its document is stored: one whose table was deleted meanwhile was not added.
-          const entries = plan.entries.filter((e) => stored.has(docName(entryDocRef(workshopId, e)))).length;
-
-          await writeAudit(db, {
-            action: "workshop.imported",
-            actor,
-            workshopId,
-            detail: { merge: true, tables: addedTables.length, entries, skipped: plan.skipped },
-          });
-          return { added: { tables: addedTables.length, entries }, skipped: plan.skipped };
-        } finally {
-          hold.release();
-        }
-      });
-    },
+        });
+      }),
   );
 
   app.get<{ Params: { wid: string } }>("/api/workshops/:wid/export.json", async (request, reply) => {
@@ -552,16 +579,22 @@ export const backupRoutes: FastifyPluginAsync<RouteOptions> = async (app, { ctx 
       throw forbidden("Only facilitators and scribes can download a backup of this workshop.", "export_not_allowed");
     }
     const workshopId = access.workshop.id;
-    await backupWork.enter(access.principal.sessionHandle, reply.raw);
-    const workshop = await readWorkshop(documents, access.grant, await listTables(db, workshopId));
-    const backup = toOfflineBackup(workshop);
-    await writeAudit(db, {
-      action: "workshop.exported",
-      actor: auditActor(access.principal),
-      workshopId,
-      detail: { tables: workshop.tables.length, entries: workshop.entries.length },
+    const turn = await backupWork.enter(access.principal.sessionHandle, reply.raw);
+    const file = await turn.work(async () => {
+      const workshop = await readWorkshop(documents, access.grant, await listTables(db, workshopId));
+      const backup = toOfflineBackup(workshop);
+      await writeAudit(db, {
+        action: "workshop.exported",
+        actor: auditActor(access.principal),
+        workshopId,
+        detail: { tables: workshop.tables.length, entries: workshop.entries.length },
+      });
+      reply.header("content-disposition", `attachment; filename="${backupFileName(workshop)}"`);
+      // The file alone goes on from here: the workshop it was made from is let go with the turn.
+      return Buffer.from(JSON.stringify(backup));
     });
-    reply.header("content-disposition", `attachment; filename="${backupFileName(workshop)}"`);
-    return backup;
+    // The turn is for building the file. Sending it takes as long as the client's connection does, so the turn goes
+    // back first and the file has to keep leaving (http/work-gate.ts).
+    return reply.type("application/json; charset=utf-8").header("content-length", file.length).send(turn.send(file));
   });
 };

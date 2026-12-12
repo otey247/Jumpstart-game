@@ -19,6 +19,43 @@ describe("address keys", () => {
     expect(addressKey("not an address")).toBe("not an address");
   });
 
+  it("read every way an IPv6 address is written", () => {
+    // IPv4 in IPv6 clothing, in each of its spellings.
+    expect(addressKey("::FFFF:203.0.113.7")).toBe("203.0.113.7");
+    expect(addressKey("::ffff:cb00:7107")).toBe("203.0.113.7");
+    expect(addressKey("0:0:0:0:0:ffff:203.0.113.7")).toBe("203.0.113.7");
+    // An address that only ends like IPv4 is IPv6, counted by its /64.
+    expect(addressKey("64:ff9b::203.0.113.7")).toBe("64:ff9b::");
+    // The /64 is written the short way, whatever groups of it are zero.
+    expect(addressKey("2001:0db8:0001:0000:0000:0000:0000:0001")).toBe("2001:db8:1::");
+    expect(addressKey("2001:db8:0:0:1::")).toBe("2001:db8::");
+    expect(addressKey("0:0:0:1::5")).toBe("0:0:0:1::");
+    expect(addressKey("::1")).toBe("::");
+    expect(addressKey("::")).toBe("::");
+    // A zone names the interface the address was seen on, not another network.
+    expect(addressKey("fe80::1%eth0")).toBe("fe80::");
+    expect(addressKey("fe80::2%eth1")).toBe(addressKey("fe80::1%eth0"));
+    expect(addressKey("fe80:0:0:1::2%eth0")).toBe("fe80:0:0:1::");
+    // The zone is no part of the last group, which in a mapped address is the IPv4 address's last number.
+    expect(addressKey("::ffff:203.0.113.7%eth0")).toBe("203.0.113.7");
+  });
+
+  it("keep text that is no address as it is, in lower case, so it still counts as one key", () => {
+    for (const text of [
+      "",
+      ":",
+      ":::",
+      "1.2.3",
+      "999.1.1.1",
+      "2001:db8:1:2:3:4:5:6:7",
+      "::ffff:1.2.3.4:80",
+      "__proto__",
+    ]) {
+      expect(addressKey(text), JSON.stringify(text)).toBe(text);
+    }
+    expect(addressKey("UNKNOWN")).toBe("unknown");
+  });
+
   it("drop the port a proxy may write after an address", () => {
     expect(addressKey("203.0.113.7:51234")).toBe("203.0.113.7");
     expect(addressKey("203.0.113.7:443")).toBe(addressKey("203.0.113.7:51235"));

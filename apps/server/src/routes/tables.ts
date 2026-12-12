@@ -139,7 +139,7 @@ export const tableRoutes: FastifyPluginAsync<RouteOptions> = async (app, { ctx }
     if (!isId(tableId)) throw tableNotFound();
     const docNames = tableDocNames(workshopId, tableId);
 
-    const { ended, members } = await withTransaction(db, async (tx) => {
+    const { ended, members, stored } = await withTransaction(db, async (tx) => {
       await lockForTableChange(tx, workshopId);
       const tables = await listTables(tx, workshopId);
       const table = tables.find((t) => t.id === tableId);
@@ -170,7 +170,11 @@ export const tableRoutes: FastifyPluginAsync<RouteOptions> = async (app, { ctx }
         workshopId,
         table.position,
       ]);
-      await tx.query("DELETE FROM documents WHERE name = ANY($1)", [docNames]);
+      // The rows as they go: the realtime server reads from them which notes had just been moved to this table.
+      const rows = await tx.query<{ name: string; state: Buffer }>(
+        "DELETE FROM documents WHERE name = ANY($1) RETURNING name, state",
+        [docNames],
+      );
       await writeAudit(tx, {
         action: "table.removed",
         actor: auditActor(access.principal),
@@ -180,11 +184,12 @@ export const tableRoutes: FastifyPluginAsync<RouteOptions> = async (app, { ctx }
       return {
         ended: handlesOf(sessions.rows),
         members: members.rows.map((m) => m.user_id).filter((id): id is string => id !== null),
+        stored: new Map<string, Uint8Array>(rows.rows.map((row) => [row.name, row.state])),
       };
     });
 
     await bridge.onSessionsEnded(ended);
-    await bridge.onTableDeleted(workshopId, tableId);
+    await bridge.onTableDeleted(workshopId, tableId, stored);
     // A document store that raced the deletion could have written a row back; the hook has unloaded the documents.
     await db
       .query("DELETE FROM documents WHERE name = ANY($1)", [docNames])

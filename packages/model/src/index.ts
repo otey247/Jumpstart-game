@@ -11,3 +11,5 @@ export * from "./ydoc.ts";
 export * from "./reconcile.ts";
 export * from "./backup.ts";
 export * from "./realtime.ts";
+export * from "./markers.ts";
+export * from "./moves.ts";

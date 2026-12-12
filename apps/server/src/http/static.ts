@@ -13,13 +13,19 @@ const REVALIDATE = "no-cache";
 
 /** Paths the server owns: never answered with the app shell. */
 const isServerPath = (path: string): boolean =>
-  isApiPath(path) || path === "/collab" || path.startsWith("/collab/") || path === "/healthz" || path === "/readyz";
+  isApiPath(path) ||
+  path === "/collab" ||
+  path.startsWith("/collab/") ||
+  path === "/healthz" ||
+  path === "/readyz" ||
+  path === "/servingz";
 
 const notFoundBody = () => errorBody("not_found", "There is nothing at this address.");
 
 /**
- * Serves the built web app from `webDist` and answers unknown paths: the app shell for client routes, JSON 404s for
- * everything else. Without a build (API-only development, tests), app routes answer 404 and a warning says why.
+ * Serves the built web app from `webDist`, compressed for browsers that accept it, and answers unknown paths: the
+ * app shell for client routes, JSON 404s for everything else. Without a build (API-only development, tests), app
+ * routes answer 404 and a warning says why.
  */
 export async function installWebApp(app: FastifyInstance, webDist: string): Promise<void> {
   const hasBuild = existsSync(join(webDist, "index.html"));
@@ -32,6 +38,10 @@ export async function installWebApp(app: FastifyInstance, webDist: string): Prom
       index: "index.html",
       // Cache-Control comes from setHeaders below; send's default would cache index.html.
       cacheControl: false,
+      // The build leaves a Brotli and a gzip copy beside each text file (scripts/compress-web.mjs). A browser that
+      // accepts one gets it, for a file and for the app shell alike, the file as it is otherwise; either way the
+      // answer says it varies by Accept-Encoding. A build without copies is served as it is.
+      preCompressed: true,
       dotfiles: "ignore",
       allowedPath: (path) => !isServerPath(path),
       setHeaders: (reply, filePath) => {

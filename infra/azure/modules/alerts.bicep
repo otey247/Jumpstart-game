@@ -94,7 +94,7 @@ resource serverErrorAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (!em
   location: 'global'
   tags: tags
   properties: {
-    description: 'The app returned more than ${serverErrorThreshold} server errors (5xx) in 5 minutes. A 503 from the ingress usually means /readyz is failing: check the database.'
+    description: 'The app returned more than ${serverErrorThreshold} server errors (5xx) in 5 minutes. A 503 with code unavailable means the database did not answer: check it with /readyz. A 503 from the ingress itself means the replica is starting, stopping, or not answering /servingz.'
     severity: 2
     enabled: true
     scopes: [
@@ -134,14 +134,17 @@ resource serverErrorAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (!em
   }
 }
 
-// WorkingSetBytes is the container's memory in use. The heap limit is 75 percent of the memory, so the alert fires when
-// the heap is close to full, before the process runs out of it.
+// WorkingSetBytes is the container's memory in use. The heap limit is 75 percent of the memory, and the heap runs out
+// at about 83 percent of the container, so this alert catches memory that grows slowly, such as growth from one session
+// to the next. Memory that runs out within seconds, as when several large workshops open or export at once, passes the
+// threshold and the limit before the alert is evaluated: that shows as a restart (exit code 134 or 137), which the
+// restart alert reports.
 resource memoryAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (!empty(containerAppId)) {
   name: 'alert-${namePrefix}-app-memory'
   location: 'global'
   tags: tags
   properties: {
-    description: 'The app container is using more than ${memoryThresholdPercent} percent of its memory. See docs/operations.md, "The app runs out of memory".'
+    description: 'The app container is using more than ${memoryThresholdPercent} percent of its memory. This catches slow growth; memory that runs out within seconds shows as a restart instead. See docs/operations.md, "The app runs out of memory".'
     severity: 2
     enabled: true
     scopes: [

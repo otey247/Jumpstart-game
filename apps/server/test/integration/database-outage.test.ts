@@ -6,7 +6,10 @@
 import net from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { docName, hasEntry, writeEntry } from "@gt/model";
-import { createPool, type Db } from "../../src/db/pool.ts";
+import { buildApp } from "../../src/app.ts";
+import { MIGRATION_LOCK_KEY, MigrationsStopped, runMigrations } from "../../src/db/migrate.ts";
+import { createPool, isQueryTimeout, withTransaction, type Db } from "../../src/db/pool.ts";
+import { MIGRATIONS_DIR } from "../../src/paths.ts";
 import { DATABASE_URL, errorCode, resetDatabase, testConfig, testPool, type Browser } from "./helpers.ts";
 import { FAST_REALTIME, inDays, LiveServer, storedDoc, testEntry } from "./live.ts";
 
@@ -45,6 +48,17 @@ class DatabaseProxy {
     await new Promise<void>((resolve) => server.listen(this.port, "127.0.0.1", resolve));
     this.port = (server.address() as net.AddressInfo).port;
     this.server = server;
+  }
+
+  /**
+   * Stops passing anything on the connections open now, without closing them, while new connections work: a network
+   * path that drops packets, or a failover after which the old address never answers.
+   */
+  freeze(): void {
+    for (const socket of this.sockets) {
+      socket.unpipe();
+      socket.pause();
+    }
   }
 
   async cut(): Promise<void> {
@@ -213,5 +227,137 @@ describe("while the database is out of reach", () => {
       .map((line) => JSON.parse(line) as { doc: string });
     expect(failures.length).toBeGreaterThan(0);
     expect(failures.length).toBe(new Set(failures.map((failure) => failure.doc)).size);
+  }, 30_000);
+});
+
+describe("a database connection that goes silent", () => {
+  /** A pool through the proxy that gives up on a query after a second, where the server's waits 17. */
+  const QUERY_TIMEOUT = 1_000;
+  let quick: Db;
+
+  beforeAll(() => {
+    quick = createPool({ databaseUrl: proxy.url, databaseSsl: false }, undefined, { queryTimeoutMs: QUERY_TIMEOUT });
+  });
+
+  afterAll(async () => {
+    await quick.end();
+  });
+
+  it("fails its query once the query timeout is over, and the next query runs on a new connection", async () => {
+    await quick.query("SELECT 1");
+    expect(quick.totalCount).toBe(1);
+    proxy.freeze();
+    const started = Date.now();
+    await expect(quick.query("SELECT 1")).rejects.toSatisfy(isQueryTimeout);
+    expect(Date.now() - started).toBeLessThan(QUERY_TIMEOUT + 1_000);
+    // The pool let go of the silent connection, so nothing else draws it.
+    expect(quick.totalCount).toBe(0);
+    const { rows } = await quick.query<{ one: number }>("SELECT 1 AS one");
+    expect(rows).toEqual([{ one: 1 }]);
+  });
+
+  it("ends a transaction without a second wait on it for the rollback", async () => {
+    await quick.query("SELECT 1");
+    proxy.freeze();
+    const started = Date.now();
+    await expect(withTransaction(quick, (tx) => tx.query("SELECT 1"))).rejects.toSatisfy(isQueryTimeout);
+    // One timeout, for the statement that got no answer: a rollback sent behind it would wait as long again.
+    expect(Date.now() - started).toBeLessThan(2 * QUERY_TIMEOUT - 300);
+    expect(quick.totalCount).toBe(0);
+  });
+
+  it("answers the request that drew it with 503, and the next request is served", async () => {
+    // A server whose pool gives up after a second, as the real one does after 17.
+    const app = await LiveServer.start(quick, {
+      config: testConfig({ LOG_LEVEL: "info" }),
+      overrides: { realtime: FAST_REALTIME, logStream: { write: (line) => void lines.push(line) } },
+    });
+    try {
+      const browser = app.browser();
+      await browser.signIn("silent@example.com", "Sam Silent");
+      expect((await browser.get("/api/workshops")).statusCode).toBe(200);
+      proxy.freeze();
+      const res = await browser.get("/api/workshops");
+      expect(res.statusCode).toBe(503);
+      expect(errorCode(res)).toBe("unavailable");
+      expect(res.headers["retry-after"]).toBe("30");
+      await vi.waitFor(async () => expect((await browser.get("/api/workshops")).statusCode).toBe(200), {
+        timeout: 10_000,
+        interval: 200,
+      });
+    } finally {
+      await app.close();
+    }
+  }, 30_000);
+
+  it("does not hold up the server's close while a query still waits on it, and says what was left", async () => {
+    // The server with a pool of its own, as it runs: closing the server ends the pool, and a query on a silent
+    // connection would hold that until its timeout, 17 seconds on.
+    const app = await buildApp(testConfig({ DATABASE_URL: proxy.url, LOG_LEVEL: "info" }), {
+      realtime: FAST_REALTIME,
+      logStream: { write: (line) => void lines.push(line) },
+    });
+    let closed = false;
+    try {
+      await app.ctx.db.query("SELECT 1");
+      proxy.freeze();
+      const waiting = app.ctx.db.query("SELECT 1").then(
+        () => "answered",
+        () => "failed",
+      );
+      const started = Date.now();
+      await app.close();
+      closed = true;
+      expect(Date.now() - started).toBeLessThan(5_000);
+      expect(logged("Database connections were still in use at shutdown")).toBe(true);
+      // The connection is cut, as the process's exit cuts it: the query that waited on it fails.
+      await proxy.cut();
+      expect(await waiting).toBe("failed");
+    } finally {
+      await proxy.cut();
+      if (!closed) await app.close();
+    }
+  }, 30_000);
+
+  it("lets a stop end migrations that wait on it, by cutting the connection once the database has had its time", async () => {
+    const LOCK = MIGRATION_LOCK_KEY.toString();
+    const lockWaiters = async (): Promise<number> => {
+      const { rows } = await direct.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM pg_locks
+          WHERE locktype = 'advisory' AND NOT granted
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+      );
+      return rows[0]!.n;
+    };
+    // Another process is migrating: it holds the lock, on a connection of its own.
+    const holder = await direct.connect();
+    const stop = new AbortController();
+    let run: Promise<string[]> | undefined;
+    try {
+      await holder.query("SELECT pg_advisory_lock($1)", [LOCK]);
+      run = runMigrations(quick, MIGRATIONS_DIR, { signal: stop.signal, graceMs: 100 });
+      await vi.waitUntil(async () => (await lockWaiters()) === 1, { timeout: 5_000, interval: 20 });
+      proxy.freeze();
+      const started = Date.now();
+      stop.abort();
+      const stuck = new Promise((resolve) => setTimeout(() => resolve("still waiting"), 10_000).unref());
+      const stopped = await Promise.race([
+        run.then(
+          () => "finished",
+          (err: unknown) => err,
+        ),
+        stuck,
+      ]);
+      expect(stopped).toBeInstanceOf(MigrationsStopped);
+      expect(stopped).toMatchObject({ pending: [], phase: "waiting for another process to finish migrating" });
+      // The grace, then the two seconds the database has to end the session before the connection is cut.
+      expect(Date.now() - started).toBeGreaterThanOrEqual(2_000);
+    } finally {
+      // The database never heard of the stop, and its session waits on: ending the connection ends it.
+      await proxy.cut();
+      await holder.query("SELECT pg_advisory_unlock_all()");
+      holder.release();
+      await run?.catch(() => undefined);
+    }
   }, 30_000);
 });

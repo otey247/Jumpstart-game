@@ -18,7 +18,7 @@
   ],
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "npm run build -w @gt/content && npm run build -w @gt/web && npm run build -w @gt/server",
+    "build": "npm run build -w @gt/content && npm run build -w @gt/web && npm run compress:web -w @gt/server && npm run build -w @gt/server",
     "start": "node apps/server/dist/server.js",
     "typecheck": "npm run typecheck --workspaces --if-present && tsc -p load",
     "lint": "eslint .",

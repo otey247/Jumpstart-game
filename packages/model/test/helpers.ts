@@ -6,17 +6,21 @@ import {
   compareTables,
   docAccess,
   docName,
+  entryIdOfKey,
   initMetaDoc,
   initTableDoc,
   materialize,
   mulberry32,
   normalizeEntry,
   parseDocName,
+  settleMoves,
   writeTablesRegistry,
   type Access,
   type DocRef,
   type DocSource,
   type Entry,
+  type EntryDocs,
+  type EntryHome,
   type Grant,
   type Role,
   type Workshop,
@@ -134,6 +138,39 @@ export function sync(a: DocStore, b: DocStore): void {
     Y.applyUpdate(db, toB, REMOTE);
     Y.applyUpdate(da, toA, REMOTE);
   }
+}
+
+/** Every entry document a store holds, as the passes that finish a move read them, and the notes they speak of. */
+export function entryDocsOf(store: DocStore, workshopId = WID): { docs: EntryDocs; ids: Set<string> } {
+  const byHome = new Map<string, Y.Doc>();
+  const homes: EntryHome[] = [];
+  const ids = new Set<string>();
+  const key = (home: EntryHome): string => `${home.tableId} ${home.confidential}`;
+  for (const [name, doc] of [...store.docs].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const ref = parseDocName(name);
+    if (!ref || ref.workshopId !== workshopId || (ref.kind !== "table" && ref.kind !== "private")) continue;
+    const home: EntryHome = { tableId: ref.tableId!, confidential: ref.kind === "private" };
+    homes.push(home);
+    byHome.set(key(home), doc);
+    for (const k of doc.getMap("entries").keys()) {
+      const id = entryIdOfKey(k);
+      if (id !== null) ids.add(id);
+    }
+  }
+  return { docs: { homes, doc: (home) => byHome.get(key(home)) ?? null }, ids };
+}
+
+/**
+ * Finish every move and delete as the server does, on a replica that holds every document: fold, take old copies
+ * away, apply late fields. The writes carry the server's origin.
+ */
+export function settle(
+  store: DocStore,
+  workshopId = WID,
+  opts: { now?: number; markers?: number; stale?: (id: string) => boolean } = {},
+): void {
+  const { docs, ids } = entryDocsOf(store, workshopId);
+  settleMoves(docs, ids, SERVER, opts);
 }
 
 /** Record every update a document emits, with its origin. */

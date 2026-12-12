@@ -61,6 +61,7 @@ import {
   iso,
   rng,
   seedWorkshop,
+  settle,
   sync,
   view,
   watch,
@@ -96,7 +97,7 @@ function setup(g: Grant = grant("facilitator")): DocStore {
   return store;
 }
 
-/** The documents of a store that hold an entry with this id, by name. */
+/** The documents of a store that hold an entry with this id, by name. Markers are not entries. */
 function homes(store: DocStore, id: string): string[] {
   return [...store.docs]
     .filter(([, doc]) => doc.getMap(MAP.entries).has(id))
@@ -165,10 +166,15 @@ class Device {
   }
 }
 
+/**
+ * Bring every device in step, with the server's part in between: it finishes moves and deletes on a replica that
+ * holds every document. The first device is a facilitator's, which does.
+ */
 function syncAll(devices: readonly Device[]): void {
-  for (let round = 0; round < 2; round++) {
+  for (let round = 0; round < 3; round++) {
     for (let i = 0; i < devices.length; i++)
       for (let j = i + 1; j < devices.length; j++) sync(devices[i]!.store, devices[j]!.store);
+    settle(devices[0]!.store);
   }
 }
 
@@ -397,17 +403,28 @@ describe("applyChanges", () => {
     ]);
   });
 
-  it("moves a note out of one document and whole into another", () => {
+  it("writes a moved note whole into its new document, and leaves the old copy for the server", () => {
     const store = setup();
     const prev = view(store);
     const next = cloneWorkshop(prev);
     Object.assign(find(next, "e_1"), { table: "t_b", confidential: true, text: "Moved and edited" });
+    const old = watch(store.raw(ref.table("t_a")));
     const result = applyChanges(store, diffWorkshop(prev, next));
     expect(result.applied.map((c) => c.kind)).toEqual(["entry-move"]);
-    expect(readEntries(store.raw(ref.table("t_a")), { tableId: "t_a", confidential: false })).toEqual([]);
+    // In the document the note leaves, the mover says only that it is leaving: the note itself is untouched.
+    expect(old).toEqual([{ origin: LOCAL_ORIGIN }]);
+    expect(readEntries(store.raw(ref.table("t_a")), { tableId: "t_a", confidential: false })).toEqual([
+      find(prev, "e_1"),
+    ]);
+    expect(homes(store, "e_1")).toEqual([docName(ref.private("t_b")), docName(ref.table("t_a"))].sort());
     expect(readEntries(store.raw(ref.private("t_b")), { tableId: "t_b", confidential: true })).toEqual([
       find(next, "e_1"),
     ]);
+    // Every reader shows the moved note, once.
+    expect(canon(view(store))).toEqual(canon(next));
+    settle(store);
+    expect(readEntries(store.raw(ref.table("t_a")), { tableId: "t_a", confidential: false })).toEqual([]);
+    expect(homes(store, "e_1")).toEqual([docName(ref.private("t_b"))]);
     expect(canon(view(store))).toEqual(canon(next));
   });
 
@@ -685,7 +702,7 @@ describe("convergence", () => {
     expect([1, 2].map((seed) => newSpotlight({ session: "current-state", table: "t_b", seed }))).toContainEqual(sp);
   });
 
-  it("lets a move win over an edit made at the same time", () => {
+  it("keeps both a move and an edit made at the same time", () => {
     const [a, b] = room([grant("facilitator"), grant("facilitator")]) as [Device, Device];
     a.edit((w) => {
       find(w, "e_1").table = "t_b";
@@ -693,9 +710,12 @@ describe("convergence", () => {
     b.edit((w) => {
       find(w, "e_1").text = "Edited during the move";
     });
-    sync(a.store, b.store);
-    for (const d of [a, b]) expect(find(d.live, "e_1")).toMatchObject({ table: "t_b", text: "Note e_1" });
+    syncAll([a, b]);
+    for (const d of [a, b]) {
+      expect(find(d.live, "e_1")).toMatchObject({ table: "t_b", text: "Edited during the move" });
+    }
     expect(canon(a.live)).toEqual(canon(b.live));
+    expect(homes(a.store, "e_1")).toEqual([docName(ref.table("t_b"))]);
   });
 });
 
@@ -709,7 +729,7 @@ describe("one note moved by two devices at once", () => {
     b.edit((w) => {
       find(w, "e_1").table = "t_c";
     });
-    sync(a.store, b.store);
+    syncAll([a, b]);
     expect(homes(a.store, "e_1")).toEqual([docName(ref.table("t_b")), docName(ref.table("t_c"))]);
     return [a, b];
   }
@@ -746,7 +766,7 @@ describe("one note moved by two devices at once", () => {
     a.edit((w) => {
       Object.assign(find(w, "e_1"), { table: "t_a", confidential: true });
     });
-    sync(a.store, b.store);
+    syncAll([a, b]);
     for (const d of [a, b]) expect(find(d.live, "e_1")).toMatchObject({ table: "t_a", confidential: true });
     expect(homes(a.store, "e_1")).toEqual([docName(ref.private("t_a"))]);
   });
@@ -766,6 +786,8 @@ describe("one note moved by two devices at once", () => {
     f.edit((w) => {
       find(w, "e_2").table = "t_c";
     });
+    expect(find(f.live, "e_2")).toMatchObject({ table: "t_c", confidential: true });
+    settle(f.store);
     expect(homes(f.store, "e_2")).toEqual([docName(ref.private("t_c"))]);
   });
 
@@ -1184,7 +1206,11 @@ function clearUp(f: Device, devices: readonly Device[]): void {
   for (const d of devices) expect(d.live.entries).toEqual([]);
   for (const [name, doc] of f.store.docs) {
     const kind = parseDocName(name)?.kind;
-    if (kind === "table" || kind === "private") expect(doc.getMap(MAP.entries).size, name).toBe(0);
+    if (kind !== "table" && kind !== "private") continue;
+    expect(
+      [...doc.getMap(MAP.entries).keys()].filter((key) => ID_RE.test(key)),
+      name,
+    ).toEqual([]);
   }
 }
 

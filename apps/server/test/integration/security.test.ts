@@ -3,7 +3,9 @@ import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { compressWebBuild } from "../../scripts/compress-web.mjs";
 import type { Db } from "../../src/db/pool.ts";
 import { DEFAULT_RATE_LIMITS } from "../../src/http/rate-limits.ts";
 import {
@@ -340,15 +342,22 @@ describe("behind the platform's ingress (TRUST_PROXY=true)", () => {
 describe("the web app", () => {
   let web: TestServer;
   let dist: string;
+  /** The shell, long enough that a compressed copy is smaller. */
+  const SHELL = `<!doctype html><title>Ground Truth live</title>${'<link rel="modulepreload" href="/assets/x.js">'.repeat(20)}`;
+  const CARDS = `export const cards = [${'{ code: "D7", lens: "data", title: "Sensitive data" }, '.repeat(400)}];`;
 
   beforeAll(async () => {
     dist = mkdtempSync(join(tmpdir(), "gt-web-"));
     mkdirSync(join(dist, "assets"));
-    writeFileSync(join(dist, "index.html"), "<!doctype html><title>Ground Truth live</title>");
+    writeFileSync(join(dist, "index.html"), SHELL);
     writeFileSync(join(dist, "assets", "app-3f9a1c.js"), "console.log('app');");
+    writeFileSync(join(dist, "assets", "cards-7d2e90.js"), CARDS);
+    writeFileSync(join(dist, "assets", "font-51ab33.woff2"), Buffer.alloc(4_000, 0x61));
     writeFileSync(join(dist, "sw.js"), "self.addEventListener('fetch', () => {});");
     writeFileSync(join(dist, "manifest.webmanifest"), "{}");
     writeFileSync(join(dist, ".env"), "SECRET=1");
+    // As the build leaves it: compressed copies beside the files worth compressing.
+    compressWebBuild(dist);
     web = await startServer(db, { config: testConfig({ WEB_DIST: dist }) });
   });
 
@@ -373,6 +382,42 @@ describe("the web app", () => {
     expect(shell.body).toContain("Ground Truth live");
     expect(shell.headers["content-security-policy"]).toBe(CSP);
     expect(shell.headers["permissions-policy"]).toBe("camera=(), microphone=(), geolocation=()");
+  });
+
+  it("sends the compressed copy a browser accepts, for files and for the app shell, and says the answer varies", async () => {
+    const accepting = (url: string, accept?: string) =>
+      web.app.inject({ method: "GET", url, headers: accept === undefined ? {} : { "accept-encoding": accept } });
+    const files: Array<[url: string, body: string, type: RegExp, cache: string]> = [
+      ["/assets/cards-7d2e90.js", CARDS, /javascript/, "public, max-age=31536000, immutable"],
+      ["/", SHELL, /^text\/html/, "no-cache"],
+      ["/index.html", SHELL, /^text\/html/, "no-cache"],
+      // A client route: the shell again, by another way through the server.
+      ["/workshops/ws_abc/tables/t_1", SHELL, /^text\/html/, "no-cache"],
+    ];
+    for (const [url, body, type, cache] of files) {
+      // What Chrome, Firefox, and Safari send.
+      const brotli = await accepting(url, "gzip, deflate, br, zstd");
+      expect([url, brotli.statusCode, brotli.headers["content-encoding"]]).toEqual([url, 200, "br"]);
+      expect(brotli.rawPayload.length, url).toBeLessThan(body.length / 2);
+      expect(brotliDecompressSync(brotli.rawPayload).toString(), url).toBe(body);
+      const gzip = await accepting(url, "gzip, deflate");
+      expect([url, gzip.headers["content-encoding"]]).toEqual([url, "gzip"]);
+      expect(gzip.rawPayload.length, url).toBeLessThan(body.length / 2);
+      expect(gunzipSync(gzip.rawPayload).toString(), url).toBe(body);
+      const plain = await accepting(url);
+      expect([url, plain.headers["content-encoding"], plain.body]).toEqual([url, undefined, body]);
+      // Each answer keeps the file's own type and caching, and tells caches that it depends on what was accepted.
+      for (const res of [brotli, gzip, plain]) {
+        expect(res.headers["content-type"], url).toMatch(type);
+        expect(res.headers["cache-control"], url).toBe(cache);
+        expect(String(res.headers.vary).toLowerCase(), url).toContain("accept-encoding");
+      }
+    }
+    // A file with no smaller copy, and one that is compressed already, go out as they are.
+    for (const url of ["/assets/app-3f9a1c.js", "/assets/font-51ab33.woff2", "/manifest.webmanifest"]) {
+      const res = await accepting(url, "gzip, deflate, br, zstd");
+      expect([url, res.statusCode, res.headers["content-encoding"]]).toEqual([url, 200, undefined]);
+    }
   });
 
   it("serves the app shell for client routes and 404s for everything else", async () => {

@@ -19,6 +19,7 @@ export interface RetentionResult {
 
 export interface RetentionLogger {
   info(obj: object, msg: string): void;
+  warn(obj: object, msg: string): void;
   error(obj: object, msg: string): void;
 }
 
@@ -48,13 +49,23 @@ async function purgeWorkshop(db: Db, bridge: RealtimeBridge, workshopId: string,
  * sessions, and codes that expired or were revoked more than 30 days ago. Each purge is audited with the workshop id
  * only.
  */
-export async function runRetention(db: Db, bridge: RealtimeBridge, now = new Date()): Promise<RetentionResult> {
+export async function runRetention(
+  db: Db,
+  bridge: RealtimeBridge,
+  now = new Date(),
+  /** Asked between one deletion and the next: a run that should stop leaves the rest to the next run. */
+  stopping: () => boolean = () => false,
+): Promise<RetentionResult> {
+  const result: RetentionResult = { workshopsPurged: 0, sessionsDeleted: 0, codesDeleted: 0 };
   const due = await db.query<{ id: string }>(
     "SELECT id FROM workshops WHERE purge_after <= $1 ORDER BY purge_after LIMIT $2",
     [now, PURGE_BATCH],
   );
-  let workshopsPurged = 0;
-  for (const { id } of due.rows) if (await purgeWorkshop(db, bridge, id, now)) workshopsPurged += 1;
+  for (const { id } of due.rows) {
+    if (stopping()) return result;
+    if (await purgeWorkshop(db, bridge, id, now)) result.workshopsPurged += 1;
+  }
+  if (stopping()) return result;
 
   // Rows another transaction holds, such as a workshop deletion in progress, are skipped rather than waited for:
   // waiting on rows locked in another order could deadlock. Whatever is left goes at the next run.
@@ -64,7 +75,9 @@ export async function runRetention(db: Db, bridge: RealtimeBridge, now = new Dat
      ) RETURNING id_hash`,
     [now],
   );
+  result.sessionsDeleted = sessions.rowCount ?? 0;
   await bridge.onSessionsEnded(handlesOf(sessions.rows));
+  if (stopping()) return result;
 
   const cutoff = new Date(now.getTime() - CODE_KEEP_MS);
   const codes = await db.query(
@@ -73,12 +86,19 @@ export async function runRetention(db: Db, bridge: RealtimeBridge, now = new Dat
      )`,
     [cutoff],
   );
-
-  return { workshopsPurged, sessionsDeleted: sessions.rowCount ?? 0, codesDeleted: codes.rowCount ?? 0 };
+  result.codesDeleted = codes.rowCount ?? 0;
+  return result;
 }
 
+/** How long a stop waits for a run in progress: one deletion takes milliseconds. */
+export const RETENTION_STOP_WAIT_MS = 2_000;
+
 export interface RetentionSchedule {
-  /** Stops scheduling and waits for a run in progress to finish. */
+  /**
+   * Stops scheduling. A run in progress stops before its next deletion, and this waits for it, but no longer than
+   * the schedule's `stopWaitMs`: a run waiting on a database that does not answer must not hold up a shutdown. What
+   * a run left undone goes at the next server's first run.
+   */
   stop(): Promise<void>;
 }
 
@@ -89,18 +109,23 @@ export interface RetentionScheduleOptions {
   intervalMs?: number;
   /** Delay before the first run, so startup is not slowed by it. */
   firstRunMs?: number;
+  /** The longest `stop` waits for a run in progress. */
+  stopWaitMs?: number;
+  /** The run itself, for tests. */
+  run?: typeof runRetention;
 }
 
 /** Runs the retention job shortly after startup and then every hour. Runs never overlap. */
 export function scheduleRetention(options: RetentionScheduleOptions): RetentionSchedule {
-  const { db, bridge, log, intervalMs = HOUR_MS, firstRunMs = 60_000 } = options;
+  const { db, bridge, log, intervalMs = HOUR_MS, firstRunMs = 60_000, stopWaitMs = RETENTION_STOP_WAIT_MS } = options;
+  const runOnce = options.run ?? runRetention;
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<void> | null = null;
   let stopped = false;
 
   const run = async () => {
     try {
-      const result = await runRetention(db, bridge);
+      const result = await runOnce(db, bridge, new Date(), () => stopped);
       if (result.workshopsPurged || result.sessionsDeleted || result.codesDeleted) {
         log.info({ ...result }, "Retention run finished");
       }
@@ -126,7 +151,19 @@ export function scheduleRetention(options: RetentionScheduleOptions): RetentionS
     async stop() {
       stopped = true;
       if (timer) clearTimeout(timer);
-      await running;
+      if (!running) return;
+      let wait: NodeJS.Timeout | undefined;
+      const waited = new Promise<"waited">((resolve) => {
+        wait = setTimeout(() => resolve("waited"), stopWaitMs);
+        wait.unref();
+      });
+      try {
+        if ((await Promise.race([running, waited])) === "waited") {
+          log.warn({ waitedMs: stopWaitMs }, "Retention run still in progress at shutdown; going on without it");
+        }
+      } finally {
+        clearTimeout(wait);
+      }
     },
   };
 }

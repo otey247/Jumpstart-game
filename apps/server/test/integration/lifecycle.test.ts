@@ -8,9 +8,9 @@ import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.ts";
 import { MIGRATION_LOCK_KEY, MigrationsStopped, runMigrations } from "../../src/db/migrate.ts";
-import type { Db } from "../../src/db/pool.ts";
+import { createPool, type Db } from "../../src/db/pool.ts";
 import { MIGRATIONS_DIR } from "../../src/paths.ts";
-import { ORIGIN, RecordingBridge, resetDatabase, testConfig, testPool } from "./helpers.ts";
+import { DATABASE_URL, ORIGIN, RecordingBridge, resetDatabase, testConfig, testPool } from "./helpers.ts";
 import { until } from "./live.ts";
 
 let db: Db;
@@ -67,6 +67,41 @@ describe("migrations", () => {
   });
 });
 
+describe("migrations and the pool's query timeout", () => {
+  it("wait for another process to finish migrating for longer than any request's query may take", async () => {
+    // Requests give up on a query after 17 seconds; this pool after 300 ms.
+    const quick = createPool({ databaseUrl: DATABASE_URL, databaseSsl: false }, undefined, { queryTimeoutMs: 300 });
+    const holder = await db.connect();
+    let run: Promise<string[]> | undefined;
+    try {
+      await holder.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK_KEY.toString()]);
+      run = runMigrations(quick, MIGRATIONS_DIR);
+      const settled = run.then(
+        () => "finished",
+        (err: unknown) => err,
+      );
+      await until(async () => {
+        const { rows } = await db.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
+        );
+        return rows[0]!.n === 1;
+      });
+      // Proving that something does not happen: the wait goes on well past the pool's query timeout.
+      const waited = await Promise.race([settled, new Promise((resolve) => setTimeout(() => resolve("waiting"), 900))]);
+      expect(waited).toBe("waiting");
+      await holder.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY.toString()]);
+      expect(await run).toEqual([]);
+      // The pool keeps its timeout for everything else.
+      await expect(quick.query("SELECT pg_sleep(1)")).rejects.toThrow("Query read timeout");
+    } finally {
+      await holder.query("SELECT pg_advisory_unlock_all()");
+      holder.release();
+      await run?.catch(() => undefined);
+      await quick.end();
+    }
+  });
+});
+
 describe("migrations when the process stops", () => {
   const LOCK = MIGRATION_LOCK_KEY.toString();
 
@@ -119,7 +154,11 @@ describe("migrations when the process stops", () => {
       run = runMigrations(db, MIGRATIONS_DIR, { signal: stop.signal, graceMs: 200 });
       await until(async () => (await lockWaiters()) === 1);
       stop.abort();
-      expect(await settledWithin(run)).toBeInstanceOf(MigrationsStopped);
+      const stopped = await settledWithin(run);
+      expect(stopped).toBeInstanceOf(MigrationsStopped);
+      // It says what it was doing and what was left to apply, for the log: nothing, on a migrated database.
+      expect(stopped).toMatchObject({ pending: [], phase: "waiting for another process to finish migrating" });
+      expect((stopped as MigrationsStopped).ms).toBeGreaterThanOrEqual(200);
       // The session ended in the database too, rather than waiting on for a process that has gone.
       await until(async () => (await lockWaiters()) === 0);
     } finally {
@@ -147,7 +186,9 @@ describe("migrations when the process stops", () => {
         return rows[0]!.n === 1;
       });
       stop.abort();
-      expect(await settledWithin(run)).toBeInstanceOf(MigrationsStopped);
+      const stopped = await settledWithin(run);
+      expect(stopped).toBeInstanceOf(MigrationsStopped);
+      expect(stopped).toMatchObject({ pending: ["002_slow"], phase: "running" });
       const { rows } = await db.query<{ table: string | null }>("SELECT to_regclass('slow_probe')::text AS table");
       expect(rows[0]!.table).toBeNull();
       expect((await db.query("SELECT 1 FROM schema_migrations WHERE version = '002_slow'")).rowCount).toBe(0);

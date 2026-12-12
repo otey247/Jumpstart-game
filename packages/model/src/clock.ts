@@ -86,6 +86,8 @@ export function idleClock(presetId: string = DEFAULT_PRESET.id): RoomClock {
     preset: preset.id,
     durationMs: preset.durationMs,
     callAtMs: preset.callAtMs,
+    baseDurationMs: preset.durationMs,
+    baseCallAtMs: preset.callAtMs,
     startedAt: 0,
     pausedAt: 0,
     pausedMs: 0,
@@ -108,6 +110,16 @@ export function normalizeClock(v: unknown): RoomClock {
     CLOCK_LIMITS.maxDurationMs,
   );
   const callAtMs = clamp(num(src.callAtMs, Math.min(base.callAtMs, durationMs)), 0, durationMs);
+  // A named preset's rounds start from its own timings. A custom round's come from the document, or, written by a
+  // device that did not keep them, are the round's timings now.
+  const preset = clockPreset(presetId);
+  const baseDurationMs = preset
+    ? preset.durationMs
+    : clamp(num(src.baseDurationMs, durationMs), CLOCK_LIMITS.minDurationMs, CLOCK_LIMITS.maxDurationMs);
+  const baseCallAtMs = preset
+    ? preset.callAtMs
+    : clamp(num(src.baseCallAtMs, Math.min(callAtMs, baseDurationMs)), 0, baseDurationMs);
+  const timings = { durationMs, callAtMs, baseDurationMs, baseCallAtMs };
   let status = (typeof src.status === "string" && STATUSES.has(src.status) ? src.status : "idle") as ClockStatus;
   const startedAt = Math.max(0, num(src.startedAt, 0));
   let pausedAt = Math.max(0, num(src.pausedAt, 0));
@@ -117,10 +129,10 @@ export function normalizeClock(v: unknown): RoomClock {
   if (status !== "idle" && startedAt <= 0) status = "idle";
   // idleClock knows only the named presets: keep "custom" here, or a custom round set before the start would
   // read back as a standard one and Reset would drop its timings.
-  if (status === "idle") return { ...idleClock(presetId), preset: presetId, durationMs, callAtMs, round };
+  if (status === "idle") return { ...idleClock(presetId), preset: presetId, ...timings, round };
   if (status === "running") pausedAt = 0;
   else if (pausedAt < startedAt) pausedAt = startedAt;
-  return { status, preset: presetId, durationMs, callAtMs, startedAt, pausedAt, pausedMs, calledAt, round };
+  return { status, preset: presetId, ...timings, startedAt, pausedAt, pausedMs, calledAt, round };
 }
 
 /** What every device shows, from stored state and the server time. */
@@ -174,10 +186,24 @@ export function deriveClock(clock: RoomClock, now: number): ClockView {
 // ---------------------------------------------------------------- transitions
 // Each returns a new clock, or the same object when the transition does not apply, so callers can skip the write.
 
-/** Start a new round from idle or after an ended one. */
+/**
+ * Start a new round from idle or after an ended one. A round after an ended one has the round's own timings: the
+ * minutes added to the last round were that round's. A minute added before the start stays.
+ */
 export function startClock(clock: RoomClock, now: number): RoomClock {
   if (clock.status === "running" || clock.status === "paused") return clock;
-  return { ...clock, status: "running", startedAt: now, pausedAt: 0, pausedMs: 0, calledAt: 0, round: clock.round + 1 };
+  const timings =
+    clock.status === "ended" ? { durationMs: clock.baseDurationMs, callAtMs: clock.baseCallAtMs } : undefined;
+  return {
+    ...clock,
+    ...timings,
+    status: "running",
+    startedAt: now,
+    pausedAt: 0,
+    pausedMs: 0,
+    calledAt: 0,
+    round: clock.round + 1,
+  };
 }
 
 export function pauseClock(clock: RoomClock, now: number): RoomClock {
@@ -218,14 +244,13 @@ export function endClock(clock: RoomClock, now: number): RoomClock {
   return { ...clock, status: "ended", pausedAt };
 }
 
-/** Back to the start of a round, with the preset's timings (added minutes are dropped). */
+/** Back to the start of a round, with the round's own timings (added minutes are dropped). */
 export function resetClock(clock: RoomClock, _now?: number): RoomClock {
-  const preset = clockPreset(clock.preset);
   return {
     ...clock,
     status: "idle",
-    durationMs: preset ? preset.durationMs : clock.durationMs,
-    callAtMs: preset ? preset.callAtMs : clock.callAtMs,
+    durationMs: clock.baseDurationMs,
+    callAtMs: clock.baseCallAtMs,
     startedAt: 0,
     pausedAt: 0,
     pausedMs: 0,
@@ -237,7 +262,8 @@ export function resetClock(clock: RoomClock, _now?: number): RoomClock {
 export function setClockPreset(clock: RoomClock, presetId: string): RoomClock {
   const preset = clockPreset(presetId);
   if (!preset) return clock;
-  return { ...clock, preset: preset.id, durationMs: preset.durationMs, callAtMs: preset.callAtMs };
+  const { durationMs, callAtMs } = preset;
+  return { ...clock, preset: preset.id, durationMs, callAtMs, baseDurationMs: durationMs, baseCallAtMs: callAtMs };
 }
 
 /** A custom round length and call time, clamped to CLOCK_LIMITS. */
@@ -248,5 +274,5 @@ export function setCustomClock(clock: RoomClock, timing: { durationMs: number; c
     CLOCK_LIMITS.maxDurationMs,
   );
   const callAtMs = clamp(num(timing.callAtMs, clock.callAtMs), 0, durationMs);
-  return { ...clock, preset: CUSTOM_PRESET, durationMs, callAtMs };
+  return { ...clock, preset: CUSTOM_PRESET, durationMs, callAtMs, baseDurationMs: durationMs, baseCallAtMs: callAtMs };
 }

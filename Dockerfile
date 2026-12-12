@@ -7,7 +7,7 @@
 # Stages:
 #   manifests  package manifests only, so dependency layers rebuild only when dependencies change
 #   deps       full install (dev dependencies included) for the build
-#   build      content, web client, and server bundle
+#   build      content, web client with its compressed copies, and server bundle
 #   prod-deps  the production dependency tree of @gt/server only, without install scripts or files nothing loads
 #   runtime    node, the server bundle, migrations, the web build, and production node_modules; no npm, non-root
 
@@ -96,7 +96,7 @@ COPY --from=build /app/apps/web/dist ./apps/web/dist
 USER 1000:1000
 EXPOSE 8080
 
-# Liveness only: /healthz answers without the database. Orchestrators use /readyz for traffic (see infra/azure).
+# Liveness only: /healthz answers without the database. Orchestrators use /servingz for traffic (see infra/azure).
 # slim images have no curl, so the check uses node's fetch.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/healthz', { signal: AbortSignal.timeout(4000) }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]

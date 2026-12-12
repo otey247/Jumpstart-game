@@ -86,7 +86,42 @@ export function serializeError(err: unknown, depth = 0): unknown {
 }
 
 /** Probes run every few seconds; logging each one would drown everything else. */
-const QUIET_PATHS = new Set(["/healthz", "/readyz"]);
+const QUIET_PATHS = new Set(["/healthz", "/readyz", "/servingz"]);
+
+/**
+ * Route parameters that hold personal data. A request's log line names them and leaves out their values: a member
+ * is addressed by email (`/api/workshops/:wid/members/:email`).
+ */
+export const PRIVATE_PARAMS: ReadonlySet<string> = new Set(["email"]);
+
+/** What the request serializer reads of a request. */
+export interface LoggedRequest {
+  method: string;
+  url: string;
+  ip: string;
+  /** The route the request matched: its pattern, or nothing when no route did. */
+  routeOptions?: { url?: string };
+  params?: unknown;
+}
+
+/**
+ * The path a request is logged with: the path it asked for, without the query string, which can carry an
+ * authorization code or a return path. When its route has a parameter that holds personal data, the route's pattern
+ * instead, with every other parameter filled in, so the line still says which workshop it was about. The pattern is
+ * the router's, so it holds whether the request was served or refused, and however the client spelled the address.
+ */
+export function loggedPath(request: LoggedRequest): string {
+  const path = pathOf(request.url);
+  const pattern = request.routeOptions?.url;
+  const params = request.params;
+  if (!pattern || typeof params !== "object" || params === null) return path;
+  if (!Object.keys(params).some((name) => PRIVATE_PARAMS.has(name))) return path;
+  const values = new Map(Object.entries(params));
+  return pattern.replace(/:([A-Za-z0-9_]+)/g, (named: string, name: string) => {
+    const value = values.get(name);
+    return PRIVATE_PARAMS.has(name) || typeof value !== "string" ? named : encodeURIComponent(value);
+  });
+}
 
 /**
  * The path of pino-pretty, or null when it cannot be loaded. It is a development dependency, so the production image
@@ -119,8 +154,7 @@ export function loggerOptions(config: Config, stream?: LogStream, output: LogOut
     level: config.logLevel,
     redact: { paths: REDACT_PATHS, censor: "[redacted]" },
     serializers: {
-      // The query string is left out: it can carry an authorization code or a return path.
-      req: (request) => ({ method: request.method, url: pathOf(request.url), remoteAddress: request.ip }),
+      req: (request) => ({ method: request.method, url: loggedPath(request), remoteAddress: request.ip }),
       err: (err) => serializeError(err) as { type: string; message: string; stack: string },
     },
   };

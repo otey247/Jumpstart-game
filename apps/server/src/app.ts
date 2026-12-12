@@ -6,7 +6,7 @@ import { installPrincipal } from "./auth/request-principal.ts";
 import type { Config } from "./config.ts";
 import type { AppContext } from "./context.ts";
 import { listMigrations } from "./db/migrate.ts";
-import { createPool, type Db } from "./db/pool.ts";
+import { createPool, endPool, type Db } from "./db/pool.ts";
 import { HttpConnections } from "./http/connections.ts";
 import { installErrorHandler } from "./http/errors.ts";
 import { DEFAULT_RATE_LIMITS, RequestLimits, type RateLimitSettings } from "./http/rate-limits.ts";
@@ -24,7 +24,7 @@ import { auditRoutes } from "./routes/audit.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { backupRoutes } from "./routes/backup.ts";
 import { codeRoutes } from "./routes/codes.ts";
-import { healthRoutes } from "./routes/health.ts";
+import { healthRoutes, type ServingState } from "./routes/health.ts";
 import { joinRoutes } from "./routes/join.ts";
 import { meRoutes } from "./routes/me.ts";
 import { memberRoutes } from "./routes/members.ts";
@@ -37,8 +37,13 @@ declare module "fastify" {
   interface FastifyInstance {
     /** What the routes share: configuration, database, realtime bridge, sign-in. */
     ctx: AppContext;
+    /** Marks the server as stopping: /servingz answers 503 from then on. Closing the app does it too. */
+    stopServing(): void;
   }
 }
+
+/** How long a close waits for the pool to end: a connection that went silent would hold it far longer. */
+const POOL_END_MS = 2_000;
 
 export interface AppOverrides {
   /** A pool owned by the caller. Without one the app creates its own and ends it when the app closes. */
@@ -52,7 +57,10 @@ export interface AppOverrides {
   realtime?: RealtimeOverrides;
   /** How much a workshop may hold (realtime/bounds.ts), for tests: lower bounds reach them sooner. */
   bounds?: Partial<WorkshopBounds>;
-  /** How much backup work runs at once (http/work-gate.ts), for tests: one at a time reaches the limit sooner. */
+  /**
+   * How much backup work runs at once, and the pace its transfers keep (http/work-gate.ts), for tests: one at a time
+   * reaches the limit sooner, and short windows end a transfer that stops sooner.
+   */
   backupWork?: Partial<WorkGateSettings>;
   /**
    * How long after a close begins connections may still wait on their clients (http/connections.ts), for tests. By
@@ -114,6 +122,10 @@ export async function buildApp(config: Config, overrides: AppOverrides = {}): Pr
   const ctx: AppContext = { config, db, bridge, oidc, adminAccess, documents, realtime, bounds, backupWork };
   const limits = new RequestLimits({ ...DEFAULT_RATE_LIMITS, ...overrides.rateLimits }, overrides.rateLimitClock);
   app.decorate("ctx", ctx);
+  const serving: ServingState = { stopping: false };
+  app.decorate("stopServing", () => {
+    serving.stopping = true;
+  });
   // The HTTP server hands WebSocket upgrades to the realtime server; it refuses every path but /collab.
   if (realtime) app.server.on("upgrade", realtime.handleUpgrade);
 
@@ -127,6 +139,7 @@ export async function buildApp(config: Config, overrides: AppOverrides = {}): Pr
   const drainMs = overrides.drainMs ?? realtimeShutdownMs;
   app.addHook("preClose", async () => {
     const drainUntil = Date.now() + drainMs;
+    serving.stopping = true;
     backupWork.close();
     try {
       await bridge.close();
@@ -136,11 +149,15 @@ export async function buildApp(config: Config, overrides: AppOverrides = {}): Pr
     connections.close(drainUntil - Date.now());
   });
   app.addHook("onClose", async () => {
-    if (ownsPool) await db.end();
+    if (!ownsPool) return;
+    const clients = db.totalCount - db.idleCount;
+    if (!(await endPool(db, POOL_END_MS))) {
+      app.log.warn({ clients }, "Database connections were still in use at shutdown; they end with the process");
+    }
   });
 
   try {
-    await registerEverything(app, ctx, limits, overrides.migrationsDir ?? MIGRATIONS_DIR);
+    await registerEverything(app, ctx, limits, serving, overrides.migrationsDir ?? MIGRATIONS_DIR);
   } catch (err) {
     // A half-built app never serves; release what it opened.
     await realtime?.close().catch(() => undefined);
@@ -154,6 +171,7 @@ async function registerEverything(
   app: FastifyInstance,
   ctx: AppContext,
   limits: RequestLimits,
+  serving: ServingState,
   migrationsDir: string,
 ): Promise<void> {
   const { config, db } = ctx;
@@ -165,7 +183,7 @@ async function registerEverything(
   installPrincipal(app, { config, db });
 
   const migrations = listMigrations(migrationsDir);
-  await app.register(healthRoutes, { ctx, migrations });
+  await app.register(healthRoutes, { ctx, migrations, serving });
   await app.register(authRoutes, { ctx, limits });
   await app.register(joinRoutes, { ctx, limits });
   await app.register(meRoutes, { ctx });

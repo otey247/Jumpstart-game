@@ -31,13 +31,17 @@ import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import * as Y from "yjs";
 import {
   docName,
+  entryIdOfKey,
   MAP,
+  orphanedEdits,
   parseDocName,
   REALTIME_CLOSE,
   sanitizeAwarenessState,
   tableDocRefs,
+  writeLateFields,
   writeTablesRegistry,
   type DocRef,
+  type EntryHome,
   type RealtimeClose,
   type Role,
 } from "@gt/model";
@@ -60,7 +64,14 @@ import {
   type Viewer,
 } from "./auth.ts";
 import { countConnection, emptyPresence, type PresenceSnapshot, type RealtimeBridge } from "./bridge.ts";
-import { DEFAULT_DEDUPE_SETTINGS, DuplicateCleaner, isDedupeOrigin, type DedupeSettings } from "./dedupe.ts";
+import {
+  DEFAULT_DEDUPE_SETTINGS,
+  DuplicateCleaner,
+  isDedupeOrigin,
+  movedInto,
+  type DedupeSettings,
+  type MovedIn,
+} from "./dedupe.ts";
 import { storedDoc, type DocumentService, type WriteOptions } from "./documents.ts";
 import { KeyedLocks, type Release } from "./lock.ts";
 import {
@@ -76,6 +87,7 @@ import {
 } from "./bounds.ts";
 import { Liveness, type LivenessSettings } from "./liveness.ts";
 import { isSyncMessageType, readEnvelope } from "./protocol.ts";
+import { processMemory, sendQueueBudget } from "./send-queue.ts";
 import { byteLengthOf, clientAddress, refuseUpgrade } from "./sockets.ts";
 import {
   COST_WEIGHTS,
@@ -90,6 +102,9 @@ import { inspectUpdate, MAX_STEP2_BYTES, MAX_UPDATE_BYTES, type UpdateProblem } 
 
 /** The WebSocket endpoint. */
 export const COLLAB_PATH = "/collab";
+
+/** The origin of the late fields the server writes itself (watch): a change of its own, looked at by its next pass. */
+const LATE_ORIGIN = Object.freeze({ source: "local", context: Object.freeze({ server: true }) });
 
 /**
  * Largest WebSocket message accepted; ws closes the socket with 1009 above it. A sync step 2 of MAX_STEP2_BYTES fits,
@@ -106,6 +121,16 @@ const MAX_OTHER_MESSAGE_BYTES = 16 * 1024;
 
 /** Awareness client ids one document connection may speak for (a device has one per tab, rarely more). */
 const MAX_AWARENESS_CLIENTS = 4;
+
+/**
+ * What a socket may send for documents whose sync answer waits its turn: Hocuspocus holds those messages until the
+ * answer is sent. A device's own are a few small updates typed meanwhile; its sync step 2 follows the answer.
+ */
+const MAX_HELD_MESSAGES = 1_000;
+const MAX_HELD_BYTES = 4 * 1024 * 1024;
+
+/** Once over its budget, the server closes sockets until what waits to be sent is under this share of it. */
+const QUEUE_SHED_TO = 0.75;
 
 /** Connections one socket may hold to one document: a provider opens each document once. */
 const MAX_CONNECTIONS_PER_DOCUMENT = 4;
@@ -199,10 +224,30 @@ export interface RealtimeSettings extends LivenessSettings {
    */
   maxSocketsPerAddress: number;
   /**
-   * Bytes a socket may have waiting to be sent. A device that asks for documents and stops reading would otherwise
+   * Bytes a socket may have waiting to be sent: written to it and not confirmed by its device (`waiting`), so the
+   * operating system's send buffer counts too. A device that asks for documents and stops reading would otherwise
    * make the server keep every reply; past this the socket closes.
    */
   maxBufferedBytes: number;
+  /**
+   * Bytes all sockets together may have waiting to be sent; 0 sizes it from the memory outside the heap
+   * (send-queue.ts). Past it, the sockets holding the most close until the total is under three quarters of it.
+   */
+  maxQueuedBytes: number;
+  /**
+   * A socket holding more than this waiting to be sent gets its next sync answer once its device has taken enough
+   * of it, in the order it asked. Each answer encodes up to a whole document.
+   */
+  answerQueueMark: number;
+  /**
+   * A socket with more than this waiting to be sent is pinged at once, not at the next check, so the server learns
+   * how much its device has taken as soon as the device can say. A device that has not said for confirmGraceMs is
+   * the first to go when all sockets together pass their budget.
+   */
+  confirmMark: number;
+  confirmGraceMs: number;
+  /** How often the server measures what waits to be sent, and lets waiting sync answers go. */
+  queueCheckMs: number;
   /** Document connections one socket may hold (a device opens each document of a workshop once). */
   maxDocumentConnections: number;
   /**
@@ -239,6 +284,11 @@ export const DEFAULT_REALTIME_SETTINGS: RealtimeSettings = {
   socketBytes: { rate: 4 * 1024 * 1024, burst: 32 * 1024 * 1024 },
   maxSocketsPerAddress: 600,
   maxBufferedBytes: 16 * 1024 * 1024,
+  maxQueuedBytes: 0,
+  answerQueueMark: 1024 * 1024,
+  confirmMark: 16 * 1024,
+  confirmGraceMs: 2_000,
+  queueCheckMs: 100,
   maxDocumentConnections: 1_000,
   // A dropped device's socket is cut 6 to 8 seconds after the drop, unless data sent before it may still be reaching
   // it at 128 kbit/s; a device has at least 5 seconds to answer a ping.
@@ -279,6 +329,33 @@ interface SocketEntry {
   readonly sessions: Set<string>;
   /** Whether its device still answers (liveness.ts). */
   readonly liveness: Liveness;
+  /** Sync answers waiting for the socket to take what was sent before them, in the order they were asked for. */
+  readonly answerWaits: AnswerWait[];
+  /** An answer was let go this turn of the event loop: the next waits until it is counted in what the socket holds. */
+  releasing: boolean;
+  /**
+   * Per document with a sync answer that waits, here or for its session's budget: what the device sent for it
+   * meanwhile, which Hocuspocus holds until the answer is sent.
+   */
+  readonly waitingDocs: Map<string, HeldMessages>;
+  /** The sums over `waitingDocs`. */
+  heldMessages: number;
+  heldBytes: number;
+}
+
+/** A sync answer that waits for its socket to take what was sent before it. */
+interface AnswerWait {
+  readonly resolve: () => void;
+  readonly reject: (close: RealtimeClose) => void;
+  /** When the server gives up on the socket: set once the answer is first in line, from what the socket holds. */
+  deadline: number | null;
+}
+
+/** The answers of one document connection that wait, and the messages for that document held behind them. */
+interface HeldMessages {
+  waits: number;
+  messages: number;
+  bytes: number;
 }
 
 /** A session with document connections: its cost budgets, and the timer that closes them when it expires. */
@@ -396,6 +473,16 @@ export class RealtimeServer {
   private peakSockets = 0;
   /** Sockets cut since the last `Realtime load` line because their device stopped answering. */
   private droppedSockets = 0;
+  /** What all sockets together may have waiting to be sent (maxQueuedBytes). */
+  private readonly queueBudget: number;
+  /**
+   * What waits to be sent, over all sockets (`waiting`): measured every queueCheckMs, and counted up as the server
+   * sends.
+   */
+  private queued = 0;
+  /** For `Realtime load`: the most `queued` since the last line, and the sockets cut to keep it within budget. */
+  private peakQueued = 0;
+  private shedSockets = 0;
   private lastCpu = process.cpuUsage();
   private lastLoadAt = performance.now();
   private closing = false;
@@ -411,6 +498,8 @@ export class RealtimeServer {
       auth: { ...DEFAULT_REALTIME_SETTINGS.auth, ...overrides.auth },
       dedupe: { ...DEFAULT_REALTIME_SETTINGS.dedupe, ...overrides.dedupe },
     };
+    this.queueBudget =
+      this.settings.maxQueuedBytes > 0 ? this.settings.maxQueuedBytes : sendQueueBudget(processMemory());
     this.store = new DocumentStore(deps.db, deps.config.retentionDays);
     this.auth = new RealtimeAuth(deps, this.settings.auth);
     this.counts = new WorkshopCounts({
@@ -429,7 +518,9 @@ export class RealtimeServer {
       {
         db: deps.db,
         liveDoc: (name) => this.hocuspocus.documents.get(name) ?? null,
-        write: (ref, fn, context) => this.documents.write(ref, fn, { context }),
+        snapshot: (ref) => storedDoc(this.store, ref),
+        write: (ref, fn, options) => this.documents.write(ref, fn, options),
+        store: (ref) => this.track(this.storeNow(ref)),
         settling: (workshopId) => this.settling(workshopId),
         warn: (obj, msg) => deps.log.warn(obj, msg),
       },
@@ -462,6 +553,7 @@ export class RealtimeServer {
       this.timers.push(timer);
     };
     every(this.settings.pingIntervalMs, () => this.checkSockets());
+    every(this.settings.queueCheckMs, () => this.measureQueue());
     every(this.settings.retryStoresMs, () => {
       this.retryStores();
       this.pruneAuthTimes();
@@ -485,6 +577,11 @@ export class RealtimeServer {
     this.peakSockets = this.sockets.size;
     const droppedSockets = this.droppedSockets;
     this.droppedSockets = 0;
+    this.measureQueue();
+    const peakQueuedBytes = this.peakQueued;
+    this.peakQueued = this.queued;
+    const shedSockets = this.shedSockets;
+    this.shedSockets = 0;
     const delayMs = (ns: number) =>
       this.loopDelay.count ? Math.round(Math.max(0, ns / 1e6 - LOOP_DELAY_RESOLUTION_MS) * 10) / 10 : 0;
     const eventLoopDelayMs = {
@@ -504,11 +601,15 @@ export class RealtimeServer {
         sockets: this.sockets.size,
         peakSockets,
         droppedSockets,
+        shedSockets,
         busiestAddressSockets,
         sessions: this.sessions.size,
         documents: documents.size,
         connections,
         failedStores: failedStores.size,
+        queuedBytes: this.queued,
+        peakQueuedBytes,
+        queueBudgetBytes: this.queueBudget,
         // Of one core: (user + system microseconds) / (elapsed milliseconds * 1000) * 100.
         cpuPercent: Math.round((cpu.user + cpu.system) / elapsedMs / 10),
         rssMb: Math.round(process.memoryUsage.rss() / (1024 * 1024)),
@@ -571,6 +672,11 @@ export class RealtimeServer {
       kill: null,
       sessions: new Set(),
       liveness: new Liveness(this.settings, performance.now()),
+      answerWaits: [],
+      releasing: false,
+      waitingDocs: new Map(),
+      heldMessages: 0,
+      heldBytes: 0,
     };
     this.sockets.add(entry);
     this.peakSockets = Math.max(this.peakSockets, this.sockets.size);
@@ -593,7 +699,7 @@ export class RealtimeServer {
     // Anything from the device shows it is still there: a pong, a message, or part of a large one.
     const heard = () => entry.liveness.heard(performance.now());
     raw.on("data", heard);
-    ws.on("pong", (payload) => entry.liveness.pong(payload, performance.now()));
+    ws.on("pong", (payload) => this.confirmed(entry, payload));
     ws.on("error", (err: Error & { code?: string }) =>
       this.deps.log.debug({ wsError: err.code ?? err.name }, "Realtime socket error"),
     );
@@ -601,6 +707,7 @@ export class RealtimeServer {
       raw.off("data", heard);
       this.sockets.delete(entry);
       if (entry.kill) clearTimeout(entry.kill);
+      this.failAnswers(entry);
       this.leaveSessions(entry);
       try {
         client.handleClose({ code, reason: reason.toString() });
@@ -624,16 +731,28 @@ export class RealtimeServer {
       this.closeSocket(entry, INVALID_MESSAGE);
       return;
     }
+    const held = entry.waitingDocs.size > 0 ? entry.waitingDocs.get(envelope.name) : undefined;
+    if (held) {
+      held.messages += 1;
+      held.bytes += message.byteLength;
+      entry.heldMessages += 1;
+      entry.heldBytes += message.byteLength;
+      if (entry.heldMessages > MAX_HELD_MESSAGES || entry.heldBytes > MAX_HELD_BYTES) {
+        this.stoppedReading(entry);
+        return;
+      }
+    }
     entry.client.handleMessage(message);
   }
 
   /**
    * Sends what Hocuspocus writes to a socket. A socket that already holds more than it may is not reading what it
-   * asked for (each sync step 1 brings a whole document back): it gets nothing more, and closes as over budget.
+   * receives: it gets nothing more, and closes as over budget. So does the socket, when what all sockets hold would
+   * pass their budget, if it is one of those holding the most (makeQueueRoom).
    */
   private send(entry: SocketEntry, data: Parameters<WebSocketLike["send"]>[0]): void {
     if (entry.overflowed) return;
-    const waiting = entry.ws.bufferedAmount;
+    const waiting = this.waiting(entry);
     if (waiting > this.settings.maxBufferedBytes) {
       entry.overflowed = true;
       this.deps.log.warn({ waiting }, "Closed a realtime socket that stopped reading");
@@ -641,8 +760,188 @@ export class RealtimeServer {
       setImmediate(() => this.closeSocket(entry, REALTIME_CLOSE.tooManyMessages));
       return;
     }
+    const bytes = byteLengthOf(data);
+    if (this.queued + bytes > this.queueBudget && !this.makeQueueRoom(entry, bytes)) return;
     entry.ws.send(data);
-    entry.liveness.sent(byteLengthOf(data));
+    this.queued += bytes;
+    if (this.queued > this.peakQueued) this.peakQueued = this.queued;
+    entry.liveness.sent(bytes, performance.now());
+    if (entry.liveness.unconfirmed() > this.settings.confirmMark) this.pingNow(entry);
+  }
+
+  /**
+   * What waits to be sent to a socket: what the server wrote to it and its device has not confirmed. The operating
+   * system takes megabytes for each socket before anything waits in the server, and that memory counts toward the
+   * container's as well, so the server counts from what the device confirms: a pong shows that everything sent
+   * before its ping has arrived (liveness.ts). Some of it may be on the network already.
+   */
+  private waiting(entry: SocketEntry): number {
+    return Math.max(entry.ws.bufferedAmount, entry.liveness.unconfirmed());
+  }
+
+  /** Pings a socket now, unless it still owes the answer to an earlier ping. */
+  private pingNow(entry: SocketEntry): void {
+    if (entry.closing || entry.liveness.awaitsPong() || entry.ws.readyState !== entry.ws.OPEN) return;
+    const verdict = entry.liveness.check(performance.now());
+    if (verdict.kind !== "ping") return;
+    try {
+      entry.ws.ping(verdict.payload);
+    } catch {
+      // The socket is closing; its close event cleans up.
+    }
+  }
+
+  /** A pong arrived: the device has taken what was sent before its ping, so answers that waited for that may go. */
+  private confirmed(entry: SocketEntry, payload: Uint8Array): void {
+    const now = performance.now();
+    entry.liveness.pong(payload, now);
+    if (entry.closing || entry.overflowed) return;
+    if (entry.answerWaits.length > 0) this.releaseAnswers(entry, now);
+    if (entry.liveness.unconfirmed() > this.settings.confirmMark) this.pingNow(entry);
+  }
+
+  /** Every queueCheckMs: measures what waits to be sent, and lets go the sync answers whose socket has taken enough. */
+  private measureQueue(): void {
+    const now = performance.now();
+    let queued = 0;
+    for (const entry of this.sockets) {
+      if (entry.overflowed) continue;
+      queued += this.waiting(entry);
+      if (entry.answerWaits.length > 0) this.releaseAnswers(entry, now);
+    }
+    this.queued = queued;
+    if (queued > this.peakQueued) this.peakQueued = queued;
+  }
+
+  /**
+   * Makes room within the budget of what all sockets may have waiting to be sent, for `bytes` more to `entry`. When
+   * what they hold is over it, cuts the sockets holding the most until it is under QUEUE_SHED_TO of it: a device
+   * that stops reading what it receives holds more than any that reads, however slow its network. Sockets whose
+   * device was asked to confirm and has not for confirmGraceMs go first, so a device that was sent a document a
+   * moment ago does not go in place of one that stopped reading. Returns whether `entry` may still be sent to.
+   */
+  private makeQueueRoom(entry: SocketEntry, bytes: number): boolean {
+    const now = performance.now();
+    const { confirmMark, confirmGraceMs } = this.settings;
+    const holding: Array<[SocketEntry, number, boolean]> = [];
+    let queued = 0;
+    for (const other of this.sockets) {
+      if (other.overflowed) continue;
+      const waiting = this.waiting(other);
+      queued += waiting;
+      if (waiting === 0) continue;
+      const late = waiting > confirmMark && other.liveness.unconfirmedFor(now) > confirmGraceMs;
+      holding.push([other, waiting, late]);
+    }
+    this.queued = queued;
+    if (queued + bytes <= this.queueBudget) return true;
+    holding.sort((a, b) => Number(b[2]) - Number(a[2]) || b[1] - a[1]);
+    const target = this.queueBudget * QUEUE_SHED_TO;
+    let sockets = 0;
+    let freedBytes = 0;
+    for (const [other, waiting] of holding) {
+      if (queued + bytes <= target) break;
+      this.shed(other);
+      queued -= waiting;
+      freedBytes += waiting;
+      sockets += 1;
+    }
+    this.queued = queued;
+    this.deps.log.warn(
+      { sockets, freedBytes, queuedBytes: queued, budgetBytes: this.queueBudget },
+      "Closed the realtime sockets with the most waiting to be sent",
+    );
+    return !entry.overflowed;
+  }
+
+  /**
+   * Cuts a socket to free what waits to be sent to it now: a close frame would wait behind it. Its document
+   * connections close with the socket, as over budget.
+   */
+  private shed(entry: SocketEntry): void {
+    entry.overflowed = true;
+    entry.closing = true;
+    this.shedSockets += 1;
+    this.failAnswers(entry);
+    entry.ws.terminate();
+  }
+
+  /** Closes a socket whose device does not take what it is sent, while it keeps asking or sending. */
+  private stoppedReading(entry: SocketEntry): void {
+    this.deps.log.warn(
+      { waiting: this.waiting(entry), heldMessages: entry.heldMessages },
+      "Closed a realtime socket that stopped reading",
+    );
+    this.closeSocket(entry, REALTIME_CLOSE.tooManyMessages);
+  }
+
+  /**
+   * Holds a sync answer while its socket has more than answerQueueMark waiting to be sent. Each answer encodes up to
+   * a whole document, so a device that keeps asking and stops reading would otherwise have the server keep every
+   * one. Answers go in the order they were asked for, each once the socket has taken enough of what was sent before
+   * it (releaseAnswers).
+   */
+  private async answerTurn(connection: Connection, socket: SocketEntry): Promise<void> {
+    if (socket.answerWaits.length === 0 && this.waiting(socket) <= this.settings.answerQueueMark) return;
+    const name = connection.document.name;
+    this.beginWait(socket, name);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        socket.answerWaits.push({ resolve, reject, deadline: null });
+        // The device's next pong lets the answer go.
+        this.pingNow(socket);
+      });
+    } finally {
+      this.endWait(socket, name);
+    }
+    if (socket.closing || !connection.document.hasConnection(connection)) throw { ...REALTIME_CLOSE.tooManyMessages };
+  }
+
+  /**
+   * Lets the first waiting sync answer of a socket go once the socket holds no more than answerQueueMark. The answer
+   * is sent within this turn of the event loop; the next one waits for it to be counted. An answer first in line
+   * waits at most as long as what the socket holds takes at the slowest network speed devices are given
+   * (slowNetworkBytesPerSecond), plus maxAnswerWaitMs; past that the socket closes.
+   */
+  private releaseAnswers(entry: SocketEntry, now: number): void {
+    const first = entry.answerWaits[0];
+    if (!first || entry.releasing || entry.closing) return;
+    const waiting = this.waiting(entry);
+    if (waiting <= this.settings.answerQueueMark) {
+      entry.answerWaits.shift();
+      first.resolve();
+      entry.releasing = true;
+      setImmediate(() => {
+        entry.releasing = false;
+        this.releaseAnswers(entry, performance.now());
+      });
+      return;
+    }
+    const { slowNetworkBytesPerSecond, maxAnswerWaitMs } = this.settings;
+    first.deadline ??= now + (waiting / slowNetworkBytesPerSecond) * 1000 + maxAnswerWaitMs;
+    if (now >= first.deadline) this.stoppedReading(entry);
+  }
+
+  /** Ends the sync answers that wait on a socket that closes: their connections close with it. */
+  private failAnswers(entry: SocketEntry): void {
+    for (const wait of entry.answerWaits.splice(0)) wait.reject({ ...REALTIME_CLOSE.tooManyMessages });
+  }
+
+  /** Notes that an answer for `name` waits: Hocuspocus holds what the device sends for it meanwhile. */
+  private beginWait(socket: SocketEntry, name: string): void {
+    const held = socket.waitingDocs.get(name);
+    if (held) held.waits += 1;
+    else socket.waitingDocs.set(name, { waits: 1, messages: 0, bytes: 0 });
+  }
+
+  private endWait(socket: SocketEntry, name: string): void {
+    const held = socket.waitingDocs.get(name);
+    if (!held) return;
+    held.waits -= 1;
+    if (held.waits > 0) return;
+    socket.waitingDocs.delete(name);
+    socket.heldMessages -= held.messages;
+    socket.heldBytes -= held.bytes;
   }
 
   /**
@@ -652,6 +951,7 @@ export class RealtimeServer {
   private closeSocket(entry: SocketEntry, close: { code: number; reason: string }): void {
     if (entry.closing) return;
     entry.closing = true;
+    this.failAnswers(entry);
     try {
       entry.client?.handleClose(close);
     } catch (err) {
@@ -923,21 +1223,50 @@ export class RealtimeServer {
     setImmediate(() => this.closeSocket(socket, REALTIME_CLOSE.tooManyMessages));
   }
 
-  /** Watches a table or private document for entries that may now have a copy elsewhere. */
+  /**
+   * Watches a table or private document for notes the server has something to finish for: a note that was moved or
+   * deleted, or that may now have a copy elsewhere (dedupe.ts).
+   */
   private watch(ref: DocRef, document: Y.Doc): void {
-    if (ref.kind !== "table" && ref.kind !== "private") return;
+    if ((ref.kind !== "table" && ref.kind !== "private") || ref.tableId === undefined) return;
+    const home: EntryHome = { tableId: ref.tableId, confidential: ref.kind === "private" };
     const entries = document.getMap(MAP.entries);
+    const idsOf = (keys: Iterable<string>): Set<string> => {
+      const ids = new Set<string>();
+      for (const key of keys) {
+        // A note that is there, or a marker about one: a move, a delete, or a late field.
+        const id = entries.has(key) ? entryIdOfKey(key) : null;
+        if (id !== null) ids.add(id);
+      }
+      return ids;
+    };
     entries.observe((event, transaction) => {
       try {
         if (isDedupeOrigin(transaction.origin)) return;
-        const ids: string[] = [];
-        for (const key of event.keysChanged) if (entries.has(key)) ids.push(key);
-        if (ids.length) this.cleaner.note(ref.workshopId, ids);
+        const ids = idsOf(event.keysChanged);
+        if (ids.size) this.cleaner.note(ref.workshopId, ids);
       } catch (err) {
-        this.deps.log.error({ err }, "Could not watch a document for duplicated notes");
+        this.deps.log.error({ err }, "Could not watch a document for moved notes");
       }
     });
-    if (entries.size) this.cleaner.note(ref.workshopId, entries.keys());
+    // The server holds every edit it confirmed. When a device takes a copy of a note away that held one the device
+    // never saw (it moved the note back into this document while it was offline), the server says so itself, beside
+    // the copy's tombstone: the person who made the edit may never come back to say it. "afterTransaction" comes
+    // before Yjs drops what the deleted copy held.
+    document.on("afterTransaction", (transaction: Y.Transaction) => {
+      try {
+        if (isDedupeOrigin(transaction.origin) || transaction.origin === SEED_ORIGIN) return;
+        for (const orphan of orphanedEdits(document, transaction, home, { carried: true })) {
+          if (orphan.kind === "late") writeLateFields(document, orphan.id, orphan.item, orphan.fields, LATE_ORIGIN);
+        }
+      } catch (err) {
+        this.deps.log.error({ err }, "Could not keep the edits of a moved note");
+      }
+    });
+    this.cleaner.loaded(ref.workshopId, docName(ref));
+    // After a restart, whatever was left half done is found again as its documents load.
+    const ids = idsOf(entries.keys());
+    if (ids.size) this.cleaner.note(ref.workshopId, ids);
   }
 
   private async onStoreDocument({ document, documentName }: onStoreDocumentPayload<RealtimeContext>): Promise<void> {
@@ -1104,6 +1433,7 @@ export class RealtimeServer {
         throw { ...REALTIME_CLOSE.updateRefused };
       }
       await this.payForAnswer(connection, viewer, context.socket, this.costOf(document).answerCost(payload));
+      await this.answerTurn(connection, context.socket);
       return;
     }
     if (type !== 1 && type !== 2) return;
@@ -1215,7 +1545,13 @@ export class RealtimeServer {
       throw { ...REALTIME_CLOSE.tooManyMessages };
     }
     if (wait <= 0) return;
-    await delay(Math.ceil(wait), undefined, { ref: false });
+    const name = connection.document.name;
+    this.beginWait(socket, name);
+    try {
+      await delay(Math.ceil(wait), undefined, { ref: false });
+    } finally {
+      this.endWait(socket, name);
+    }
     if (socket.closing || !connection.document.hasConnection(connection)) throw { ...REALTIME_CLOSE.tooManyMessages };
   }
 
@@ -1471,6 +1807,15 @@ export class RealtimeServer {
     }
   }
 
+  /** Stores a loaded document as it is now; true when it is stored, or was not loaded. */
+  private async storeNow(ref: DocRef): Promise<boolean> {
+    const name = docName(ref);
+    const document = await this.liveDoc(name);
+    if (!document) return true;
+    const result = await document.saveMutex.runExclusive(() => this.persist(ref, name, document));
+    return result === "stored";
+  }
+
   /** Throws DocumentFull unless the document has `needs` of its cost budget left. */
   private makeRoom(name: string, document: Document, needs: number): void {
     if (needs <= 0) return;
@@ -1502,6 +1847,40 @@ export class RealtimeServer {
     const done = () => this.writes.delete(work);
     work.then(done, done);
     return work;
+  }
+
+  /**
+   * The notes a table that is being removed holds that were moved there from another table: read from its loaded
+   * documents, which hold the latest, else from the rows that were deleted with it.
+   */
+  private movedIntoTable(
+    workshopId: string,
+    tableId: string,
+    stored: ReadonlyMap<string, Uint8Array> | undefined,
+  ): MovedIn[] {
+    const moved: MovedIn[] = [];
+    for (const ref of tableDocRefs(workshopId, tableId)) {
+      if (ref.kind !== "table" && ref.kind !== "private") continue;
+      const name = docName(ref);
+      const live = this.hocuspocus.documents.get(name);
+      if (live) {
+        moved.push(...movedInto(live, tableId));
+        continue;
+      }
+      const state = stored?.get(name);
+      if (!state) continue;
+      const doc = new Y.Doc();
+      try {
+        Y.applyUpdate(doc, loadableState(state, name));
+        moved.push(...movedInto(doc, tableId));
+      } catch (err) {
+        // A row that cannot be read (over its cost budget): its notes went with the table all the same.
+        this.deps.log.warn({ err, doc: name }, "Could not read the notes moved to a removed table");
+      } finally {
+        doc.destroy();
+      }
+    }
+    return moved;
   }
 
   /**
@@ -1542,11 +1921,13 @@ export class RealtimeServer {
             needs: SERVER_WRITE_RESERVE,
           });
         }),
-      onTableDeleted: async (workshopId, tableId) => {
+      onTableDeleted: async (workshopId, tableId, stored) => {
         this.auth.revocations.add(`t:${workshopId}:${tableId}`);
         this.auth.forgetWorkshop(workshopId);
+        const moved = this.movedIntoTable(workshopId, tableId, stored);
         for (const ref of tableDocRefs(workshopId, tableId)) await this.dropDocument(docName(ref));
         this.counts.forgetTable(workshopId, tableId);
+        await this.track(this.cleaner.tableRemoved(workshopId, moved));
       },
       onWorkshopDeleted: async (workshopId) => {
         this.auth.revocations.add(`d:${workshopId}`);

@@ -127,6 +127,12 @@ export interface RoomClock {
   durationMs: number;
   /** When time is called, from the round start. */
   callAtMs: number;
+  /**
+   * The timings set for every round (the preset's, or a custom round's), before any minutes were added: the next
+   * round starts with them, and Reset goes back to them.
+   */
+  baseDurationMs: number;
+  baseCallAtMs: number;
   startedAt: number;
   /** 0 when not paused. An ended round keeps the time it ended here, so its elapsed time stays put. */
   pausedAt: number;
@@ -235,7 +241,7 @@ export type Change =
   | (ChangeBase & { kind: "entry-insert"; entry: Entry })
   | EntryUpdate
   | (ChangeBase & { kind: "entry-delete"; id: string; table: TableId; confidential: boolean })
-  /** A new table or confidentiality: deleted from the old home document, written whole into the new one. */
+  /** A new table or confidentiality: written whole into the new home document; the server takes the old copy away. */
   | (ChangeBase & { kind: "entry-move"; entry: Entry; from: { table: TableId; confidential: boolean } })
   | (ChangeBase & { kind: "spotlight-set"; table: TableId; value: Spotlight })
   | (ChangeBase & { kind: "spotlight-play"; table: TableId; value: SpotlightPlay })

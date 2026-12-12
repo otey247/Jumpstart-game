@@ -11,12 +11,12 @@ import { listTables } from "../workshops/queries.ts";
 import { tableNotFound } from "./tables.ts";
 
 const SendSuggestion = z.strictObject({
-  tableId: z.string({ error: "Pick the table the suggestion is for." }),
-  kind: z.enum(["find-out", "parked"], { error: "A suggestion is something to find out or a parked idea." }),
-  text: z.string({ error: "Write the suggestion as text." }),
+  tableId: z.string({ error: "Pick the table to send your question or idea to." }),
+  kind: z.enum(["find-out", "parked"], { error: "Send a question to find out or an idea for the parking lot." }),
+  text: z.string({ error: "Write your question or idea as text." }),
 });
 
-const notYourTable = () => forbidden("You can send suggestions to your own table only.", "not_your_table");
+const notYourTable = () => forbidden("You can send questions and ideas to your own table only.", "not_your_table");
 
 export const suggestionRoutes: FastifyPluginAsync<RouteOptions & { limits: RequestLimits }> = async (
   app,
@@ -37,10 +37,13 @@ export const suggestionRoutes: FastifyPluginAsync<RouteOptions & { limits: Reque
       const { grant, principal } = access;
       const body = parseBody(SendSuggestion, request.body);
       if (grant.archived) {
-        throw conflict("workshop_archived", "This workshop is archived, so it doesn't take suggestions anymore.");
+        throw conflict(
+          "workshop_archived",
+          "This workshop is archived, so it doesn't take questions or ideas anymore.",
+        );
       }
       const text = cleanText(body.text, LIMITS.text);
-      if (!text) throw badRequest("invalid_request", "Write the suggestion before you send it.", "text");
+      if (!text) throw badRequest("invalid_request", "Write your question or idea before you send it.", "text");
       const tables = await listTables(db, grant.workshopId);
       if (!tables.some((t) => t.id === body.tableId)) throw tableNotFound();
       if (grant.role === "participant" && (principal.kind !== "guest" || principal.tableId !== body.tableId)) {
@@ -49,7 +52,11 @@ export const suggestionRoutes: FastifyPluginAsync<RouteOptions & { limits: Reque
       if (grant.role === "scribe" && !grant.tableIds.includes(body.tableId)) throw notYourTable();
       const wait = perTable.take(`${grant.workshopId}:${body.tableId}`);
       if (wait > 0) {
-        return refuse(reply, wait, "This table has had a lot of suggestions just now. Wait a minute and try again.");
+        return refuse(
+          reply,
+          wait,
+          "This table has had a lot of questions and ideas just now. Wait a minute and try again.",
+        );
       }
 
       const suggestion: Suggestion = {
@@ -77,13 +84,13 @@ export const suggestionRoutes: FastifyPluginAsync<RouteOptions & { limits: Reque
           throw new DocumentFull(
             err.doc,
             err.cost,
-            "This table can't take more suggestions: it holds as much as one table can.",
+            "This table can't take more questions or ideas: it holds as much as one table can.",
           );
         }
         if (err instanceof WorkshopFull) {
           throw new WorkshopFull(
             err.doc,
-            "This workshop can't take more suggestions: it holds as much as one workshop can.",
+            "This workshop can't take more questions or ideas: it holds as much as one workshop can.",
           );
         }
         throw err;

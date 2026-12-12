@@ -134,6 +134,26 @@ describe("sending a suggestion", () => {
     expect(errorCode(archived)).toBe("workshop_archived");
   });
 
+  it("says what went wrong in the words the participant view uses: questions and ideas", async () => {
+    const message = (res: { json(): unknown }) => (res.json() as { error: { message: string } }).error.message;
+    const refusals = [
+      await send(participant, { tableId: t0, kind: "parked", text: " \n " }),
+      await send(participant, { tableId: t0, kind: "parked", text: 4 }),
+      await send(participant, { tableId: t0, kind: "question", text: "Hi" }),
+      await send(participant, { kind: "parked", text: "Hi" }),
+      await send(participant, { tableId: t1, kind: "parked", text: "Not my table" }),
+    ];
+    await facilitator.patch(`/api/workshops/${workshop.id}`, { status: "archived" });
+    const archived = await send(participant, { tableId: t0, kind: "parked", text: "Too late" });
+    expect(archived.statusCode).toBe(409);
+    expect(message(archived)).toBe("This workshop is archived, so it doesn't take questions or ideas anymore.");
+    expect(message(refusals[0]!)).toBe("Write your question or idea before you send it.");
+    for (const res of [...refusals, archived]) {
+      expect(message(res)).toMatch(/question|idea/);
+      expect(message(res)).not.toMatch(/suggestion/i);
+    }
+  });
+
   it("allows ten a minute per session", async () => {
     for (let i = 0; i < 10; i += 1) {
       expect((await send(participant, { tableId: t0, kind: "parked", text: `Idea ${i}` })).statusCode).toBe(201);
@@ -169,7 +189,13 @@ describe("sending a suggestion", () => {
             text: `Idea ${i}`,
           });
           statuses.push(res.statusCode);
-          if (res.statusCode === 429) expect(errorCode(res)).toBe("rate_limited");
+          if (res.statusCode === 429) {
+            expect(errorCode(res)).toBe("rate_limited");
+            // In the participant view's words, as every other refusal is.
+            expect((res.json() as { error: { message: string } }).error.message).toBe(
+              "This table has had a lot of questions and ideas just now. Wait a minute and try again.",
+            );
+          }
         }
       }
       expect(statuses.filter((s) => s === 201)).toHaveLength(5);

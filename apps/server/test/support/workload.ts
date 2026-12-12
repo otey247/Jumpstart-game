@@ -199,6 +199,8 @@ export function runWorkload(counted: CountedYjs, options: WorkloadOptions): Work
     preset: "standard",
     durationMs: 15 * 60_000,
     callAtMs: 13 * 60_000,
+    baseDurationMs: 15 * 60_000,
+    baseCallAtMs: 13 * 60_000,
     startedAt: now,
     pausedAt: status === "paused" ? now : 0,
     pausedMs: 0,

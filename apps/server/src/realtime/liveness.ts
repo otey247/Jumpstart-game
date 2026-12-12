@@ -3,7 +3,8 @@
 // something notices that nothing comes back. Hocuspocus notices after a minute or two without a message; the server
 // pings every socket and cuts one whose device stops answering within seconds. Browsers answer pings from their
 // network stack, so a background tab whose timers barely run still answers. A phone on a slow network gets the time
-// that the data sent ahead of its ping needs to reach it.
+// that the data sent ahead of its ping needs to reach it. The same pongs tell the server how much of what it sent a
+// device has taken, which is what its bound on bytes waiting to be sent counts ("What waits to be sent").
 
 /** When the server gives up on a socket. */
 export interface LivenessSettings {
@@ -57,6 +58,12 @@ export class Liveness {
   private heardAt: number;
   /** Bytes sent to the socket so far. */
   private sentBytes = 0;
+  /** How many of them the device has confirmed: those sent before the last ping it answered. */
+  private confirmedBytes = 0;
+  /** When the oldest byte the device has not confirmed was sent; null while it has confirmed everything. */
+  private unconfirmedAt: number | null = null;
+  /** When the first byte after the outstanding ping was sent; null while there is none. */
+  private sentAfterPingAt: number | null = null;
   /** The first `drained` bytes sent would have reached the device by `drainAt`, on a slow network. */
   private drained = 0;
   private drainAt: number;
@@ -72,8 +79,28 @@ export class Liveness {
   }
 
   /** Bytes were sent to the socket. */
-  sent(bytes: number): void {
+  sent(bytes: number, now: number): void {
     this.sentBytes += bytes;
+    this.unconfirmedAt ??= now;
+    if (this.outstanding) this.sentAfterPingAt ??= now;
+  }
+
+  /**
+   * Bytes sent that the device has not confirmed yet. They wait in the server, in the operating system's buffer for
+   * the socket, or on the network: nothing tells these apart until a pong arrives.
+   */
+  unconfirmed(): number {
+    return this.sentBytes - this.confirmedBytes;
+  }
+
+  /** How long the oldest byte the device has not confirmed has waited; 0 while it has confirmed everything. */
+  unconfirmedFor(now: number): number {
+    return this.unconfirmedAt === null ? 0 : now - this.unconfirmedAt;
+  }
+
+  /** Whether a ping still waits for its pong: the next ping can go only once it is answered. */
+  awaitsPong(): boolean {
+    return this.outstanding !== null;
   }
 
   /** Something arrived from the device: a pong, a message, or part of one. */
@@ -89,6 +116,9 @@ export class Liveness {
     if (new DataView(payload.buffer, payload.byteOffset, PAYLOAD_BYTES).getUint32(0) !== ping.seq) return;
     // Everything sent before the ping has arrived: only what was sent after it may still be on its way.
     this.drainAt = Math.min(this.drainAt, now + this.transferMs(this.drained - ping.after));
+    this.confirmedBytes = ping.after;
+    this.unconfirmedAt = this.sentAfterPingAt;
+    this.sentAfterPingAt = null;
     this.outstanding = null;
   }
 

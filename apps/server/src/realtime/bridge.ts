@@ -49,8 +49,10 @@ export interface RealtimeBridge {
   /**
    * A table was deleted: close every connection to its three documents and unload them without storing. Its document
    * rows are already deleted; the route deletes them once more after this hook, in case a store raced the deletion.
+   * `stored` holds those rows as they were deleted, by document name: a note that had just been moved to the table
+   * went with it, and the copy it was moved out of must not stay behind in another table (dedupe.ts).
    */
-  onTableDeleted(workshopId: string, tableId: string): Promise<void>;
+  onTableDeleted(workshopId: string, tableId: string, stored?: ReadonlyMap<string, Uint8Array>): Promise<void>;
   /** A workshop was deleted or purged: close every connection to it and unload its documents without storing. */
   onWorkshopDeleted(workshopId: string): Promise<void>;
   /** A workshop was archived or reactivated: reconnect its connections so access is computed again. */

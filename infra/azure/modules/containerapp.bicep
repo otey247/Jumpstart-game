@@ -311,11 +311,14 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
               failureThreshold: 3
             }
             {
-              // The database is reachable and migrations are current. Failing takes the replica out of traffic,
-              // without a restart.
+              // The server takes requests: /servingz answers without the database, and 503 from the moment the
+              // server is told to stop. Failing takes the replica out of the ingress, and it is the only one, so
+              // this probe must not use /readyz: that asks the database, and a database outage would turn every
+              // answer into the ingress's own 503, the page that tells people to wait included
+              // (infra/azure/check-probes.mjs checks the compiled template).
               type: 'Readiness'
               httpGet: {
-                path: '/readyz'
+                path: '/servingz'
                 port: targetPort
                 scheme: 'HTTP'
               }

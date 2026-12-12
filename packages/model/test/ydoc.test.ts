@@ -11,6 +11,7 @@ import {
   MAP,
   SPOTLIGHT_FIELDS,
   SPOTLIGHT_PLAY_FIELDS,
+  addClockMinute,
   blanksIn,
   challengeKey,
   decideSuggestion,
@@ -33,6 +34,7 @@ import {
   removeEntry,
   removeRegistryTable,
   removeSuggestion,
+  resetClock,
   setCustomClock,
   setTimeSource,
   spotlightAdvance,
@@ -563,6 +565,17 @@ describe("room clock and banner", () => {
     writeClock(doc, clock);
     expect(readClock(doc)).toEqual(clock);
     expect(doc.getMap(MAP.clock).get("preset")).toBe(CUSTOM_PRESET);
+  });
+
+  it("keeps a custom round's own timings in the document, beside the minutes added to it", () => {
+    const doc = new Y.Doc();
+    const custom = setCustomClock(idleClock(), { durationMs: 7 * 60_000, callAtMs: 5 * 60_000 });
+    const longer = addClockMinute(startClock(custom, BASE_TIME), BASE_TIME + 1_000);
+    expect([longer.durationMs, longer.baseDurationMs]).toEqual([8 * 60_000, 7 * 60_000]);
+    writeClock(doc, longer);
+    // Another device reads the round's own timings, not the longer ones, and its Reset goes back to them.
+    expect(readClock(doc)).toEqual(longer);
+    expect(resetClock(readClock(doc))).toMatchObject({ durationMs: 7 * 60_000, callAtMs: 5 * 60_000 });
   });
 
   it("normalizes a damaged clock", () => {

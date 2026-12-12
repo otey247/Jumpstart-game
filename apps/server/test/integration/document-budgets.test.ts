@@ -274,7 +274,7 @@ describe("suggestions", () => {
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toEqual({
       code: "document_full",
-      message: "This table can't take more suggestions: it holds as much as one table can.",
+      message: "This table can't take more questions or ideas: it holds as much as one table can.",
     });
     expect(await unchanged(ref, state)).toBe(true);
   });
