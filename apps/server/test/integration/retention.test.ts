@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sessionHandle, sessionIdHash } from "../../src/crypto.ts";
 import type { Db } from "../../src/db/pool.ts";
-import { runRetention, scheduleRetention } from "../../src/jobs/retention.ts";
+import { runRetention, scheduleRetention, type RetentionResult } from "../../src/jobs/retention.ts";
 import { RecordingBridge, resetDatabase, startServer, testPool, type Browser, type TestServer } from "./helpers.ts";
 
 let db: Db;
@@ -131,6 +131,46 @@ describe("retention", () => {
     } finally {
       holder.release();
     }
+  });
+
+  it("purges each workshop once when two runs overlap, as runs in two replicas would", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i += 1) ids.push((await facilitator.createWorkshop()).id);
+    const code = await facilitator.createCode(ids[0]!, { kind: "room" });
+    const guest = server.browser();
+    await guest.join(code.code, "Pat");
+    // Due a minute apart, so both runs come to the first workshop first.
+    for (const [i, id] of ids.entries()) {
+      await db.query("UPDATE workshops SET purge_after = now() - make_interval(mins => $2) WHERE id = $1", [
+        id,
+        ids.length - i,
+      ]);
+    }
+
+    // Another transaction holds the first workshop until both runs wait for it; then they go on together.
+    const bridges = [new RecordingBridge(), new RecordingBridge()];
+    const lockWaits = () => count("pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+    let runs: Promise<RetentionResult[]>;
+    const holder = await db.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT 1 FROM workshops WHERE id = $1 FOR UPDATE", [ids[0]]);
+      runs = Promise.all(bridges.map((bridge) => runRetention(db, bridge)));
+      await vi.waitFor(async () => expect(await lockWaits()).toBe(2), { timeout: 5000 });
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+    const results = await runs;
+
+    expect(results.reduce((sum, r) => sum + r.workshopsPurged, 0)).toBe(ids.length);
+    for (const id of ids) {
+      expect(await count("workshops WHERE id = $1", [id])).toBe(0);
+      expect(await count("audit_events WHERE workshop_id = $1 AND action = 'workshop.purged'", [id])).toBe(1);
+    }
+    const deleted = bridges.flatMap((bridge) => bridge.of("onWorkshopDeleted").map(([id]) => id as string));
+    expect(deleted.sort()).toEqual([...ids].sort());
+    expect(bridges.flatMap((bridge) => bridge.endedHandles())).toEqual([handleOf(guest)]);
   });
 
   it("runs on a schedule until stopped", async () => {

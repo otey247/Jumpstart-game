@@ -97,7 +97,7 @@ param logLevel string = 'info'
 @description('Pass APP_SECRET_PREVIOUS (from the app-secret-previous secret) to the app during an APP_SECRET rotation.')
 param appSecretPreviousEnabled bool = false
 
-@description('vCPU for the app container; memory is twice this in GiB, as the Consumption profile requires. Size from CPU and memory metrics under a full room (docs/operations.md, "Monitoring").')
+@description('vCPU for the app container; memory is twice this in GiB, as the Consumption profile requires, and Node\'s heap limit is three quarters of the memory. Size from CPU and memory metrics under a full room (docs/operations.md, "Monitoring").')
 @allowed([
   '0.5'
   '1.0'
@@ -220,6 +220,11 @@ param alertServerErrorThreshold int = 10
 @maxValue(95)
 param alertDatabaseStoragePercent int = 80
 
+@description('Percentage of the app container\'s memory above which the memory alert fires. The heap limit is 75 percent.')
+@minValue(50)
+@maxValue(95)
+param alertMemoryPercent int = 80
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Names
 // ---------------------------------------------------------------------------------------------------------------------
@@ -244,12 +249,17 @@ var postgresDatabaseName = 'groundtruth'
 var deployApp = !empty(imageTag)
 
 // Consumption profile sizes: memory is twice the vCPU.
-var containerMemory = {
-  '0.5': '1Gi'
-  '1.0': '2Gi'
-  '1.5': '3Gi'
-  '2.0': '4Gi'
+var containerMemoryMiBBySize = {
+  '0.5': 1024
+  '1.0': 2048
+  '1.5': 3072
+  '2.0': 4096
 }
+var containerMemoryMiB = containerMemoryMiBBySize[containerCpu]
+// Node's heap limit: three quarters of the memory, which leaves the rest for memory outside the heap (buffers, sockets,
+// the code). Left to itself, Node takes about half of the memory it can see (docs/operations.md, "The app runs out of
+// memory").
+var heapLimitMiB = containerMemoryMiB * 3 / 4
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Resources
@@ -370,7 +380,8 @@ module app 'modules/containerapp.bicep' = if (deployApp) {
     customDomain: customDomain
     customDomainValidation: customDomainValidation
     cpu: containerCpu
-    memory: containerMemory[containerCpu]
+    memory: '${containerMemoryMiB / 1024}Gi'
+    heapLimitMiB: heapLimitMiB
     oidcIssuer: oidcIssuer
     oidcClientId: oidcClientId
     oidcScopes: oidcScopes
@@ -394,6 +405,8 @@ module alerts 'modules/alerts.bicep' = {
     tags: tags
     containerAppId: app.?outputs.id ?? ''
     serverErrorThreshold: alertServerErrorThreshold
+    memoryThresholdPercent: alertMemoryPercent
+    memoryThresholdBytes: containerMemoryMiB * 1048576 * alertMemoryPercent / 100
     postgresServerId: postgres.outputs.id
     postgresStorageThresholdPercent: alertDatabaseStoragePercent
   }

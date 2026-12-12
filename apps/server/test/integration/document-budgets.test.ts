@@ -32,7 +32,12 @@ beforeAll(async () => {
   await resetDatabase(db);
   server = await LiveServer.start(db, {
     config: testConfig({ LOG_LEVEL: "info" }),
-    overrides: { logStream: { write: (line) => void lines.push(line) } },
+    overrides: {
+      logStream: { write: (line) => void lines.push(line) },
+      // Bounds no test here reaches: within a workshop's bounds every backup fits its documents' budgets
+      // (workshop-bounds.test.ts), so only the budgets refuse here.
+      bounds: { notes: 1_000_000, tableNotes: 1_000_000, noteBytes: 1e12, cost: 1e12 },
+    },
   });
   facilitator = server.browser();
   await facilitator.signIn("fac@example.com");

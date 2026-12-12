@@ -7,14 +7,17 @@ import type { Config } from "./config.ts";
 import type { AppContext } from "./context.ts";
 import { listMigrations } from "./db/migrate.ts";
 import { createPool, type Db } from "./db/pool.ts";
+import { HttpConnections } from "./http/connections.ts";
 import { installErrorHandler } from "./http/errors.ts";
 import { DEFAULT_RATE_LIMITS, RequestLimits, type RateLimitSettings } from "./http/rate-limits.ts";
 import { installSecurity, trustIngressHop } from "./http/security.ts";
 import { installWebApp } from "./http/static.ts";
+import { defaultWorkGateSettings, WorkGate, type WorkGateSettings } from "./http/work-gate.ts";
 import { logController, loggerOptions, type LogStream } from "./logger.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 import { createNoopBridge, guardBridge, type RealtimeBridge } from "./realtime/bridge.ts";
 import { StoredDocuments } from "./realtime/documents.ts";
+import { DEFAULT_WORKSHOP_BOUNDS, type WorkshopBounds } from "./realtime/bounds.ts";
 import { DEFAULT_REALTIME_SETTINGS, RealtimeServer, type RealtimeOverrides } from "./realtime/server.ts";
 import { DocumentStore } from "./realtime/store.ts";
 import { auditRoutes } from "./routes/audit.ts";
@@ -47,6 +50,15 @@ export interface AppOverrides {
   bridge?: RealtimeBridge;
   /** Realtime server settings, for tests: shorter debounces and grace periods. */
   realtime?: RealtimeOverrides;
+  /** How much a workshop may hold (realtime/bounds.ts), for tests: lower bounds reach them sooner. */
+  bounds?: Partial<WorkshopBounds>;
+  /** How much backup work runs at once (http/work-gate.ts), for tests: one at a time reaches the limit sooner. */
+  backupWork?: Partial<WorkGateSettings>;
+  /**
+   * How long after a close begins connections may still wait on their clients (http/connections.ts), for tests. By
+   * default as long as the realtime server waits for its stores, so the close ends inside the process's deadline.
+   */
+  drainMs?: number;
   /** Replaces some rate limits, for tests. */
   rateLimits?: Partial<RateLimitSettings>;
   /** The clock the request budgets refill by, for tests. */
@@ -72,6 +84,7 @@ export async function buildApp(config: Config, overrides: AppOverrides = {}): Pr
   if (overrides.oidcAllowInsecureRequests && config.isProduction) {
     throw new Error("Insecure OIDC requests are a test seam and are refused in production.");
   }
+  const realtimeShutdownMs = overrides.realtime?.shutdownMs ?? DEFAULT_REALTIME_SETTINGS.shutdownMs;
   const app = fastify({
     logger: loggerOptions(config, overrides.logStream),
     logController: logController(),
@@ -79,38 +92,48 @@ export async function buildApp(config: Config, overrides: AppOverrides = {}): Pr
     // Fastify gives each start and close hook this long. The realtime server's close hook waits up to its shutdownMs
     // for documents to store (a database outage makes it wait it all), so a close never ends early with a timeout
     // and skips the hooks after it.
-    pluginTimeout: closeHookTimeoutMs(overrides.realtime?.shutdownMs ?? DEFAULT_REALTIME_SETTINGS.shutdownMs),
+    pluginTimeout: closeHookTimeoutMs(realtimeShutdownMs),
   });
 
   const ownsPool = overrides.db === undefined;
   const db = overrides.db ?? createPool(config, app.log);
   const adminAccess = new AdminAccessAuditor(db);
+  const bounds: WorkshopBounds = { ...DEFAULT_WORKSHOP_BOUNDS, ...overrides.bounds };
   const realtime = overrides.bridge
     ? null
-    : new RealtimeServer({ config, db, adminAccess, log: app.log }, overrides.realtime);
+    : new RealtimeServer({ config, db, adminAccess, log: app.log, bounds }, overrides.realtime);
   const bridge = guardBridge(realtime?.bridge ?? overrides.bridge ?? createNoopBridge(), app.log);
-  const documents = realtime?.documents ?? new StoredDocuments(new DocumentStore(db, config.retentionDays));
+  const documents = realtime?.documents ?? new StoredDocuments(new DocumentStore(db, config.retentionDays), bounds);
   const oidc =
     config.authMode === "oidc" && config.oidc
       ? new OidcService(config.oidc, config.keys, config.appOrigin, {
           allowInsecureRequests: overrides.oidcAllowInsecureRequests === true,
         })
       : null;
-  const ctx: AppContext = { config, db, bridge, oidc, adminAccess, documents, realtime };
+  const backupWork = new WorkGate({ ...defaultWorkGateSettings(), ...overrides.backupWork }, app.log);
+  const ctx: AppContext = { config, db, bridge, oidc, adminAccess, documents, realtime, bounds, backupWork };
   const limits = new RequestLimits({ ...DEFAULT_RATE_LIMITS, ...overrides.rateLimits }, overrides.rateLimitClock);
   app.decorate("ctx", ctx);
   // The HTTP server hands WebSocket upgrades to the realtime server; it refuses every path but /collab.
   if (realtime) app.server.on("upgrade", realtime.handleUpgrade);
 
-  // Realtime connections are upgraded sockets, and the HTTP server waits for every socket to end before any onClose
-  // hook runs. So the bridge closes its connections and flushes its stores in preClose, before the server drains,
-  // and the pool ends last, once requests in flight are done.
+  // The HTTP server waits for every connection to end before any onClose hook runs. Backup work that has not started
+  // is refused first. Realtime connections are upgraded sockets, so the bridge closes them and flushes its stores in
+  // preClose, before the server drains. Then every connection with no request in flight ends, and the others once
+  // their requests are answered: one that never sent a request would otherwise hold the close. Requests have until
+  // drainMs after the close began to finish arriving, and answers to finish leaving; requests the server is still
+  // working on then finish. The pool ends last, once requests in flight are done.
+  const connections = new HttpConnections(app.server, app.log);
+  const drainMs = overrides.drainMs ?? realtimeShutdownMs;
   app.addHook("preClose", async () => {
+    const drainUntil = Date.now() + drainMs;
+    backupWork.close();
     try {
       await bridge.close();
     } catch (err) {
       app.log.error({ err }, "The realtime bridge did not close cleanly");
     }
+    connections.close(drainUntil - Date.now());
   });
   app.addHook("onClose", async () => {
     if (ownsPool) await db.end();

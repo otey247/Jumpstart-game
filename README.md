@@ -25,7 +25,7 @@ npm run dev             # open http://localhost:5173
 
 ## Run the production image locally
 
-`docker-compose.yml` runs the production image with its own PostgreSQL 16, reachable only from your machine. Compose reads `APP_SECRET` (required) and `LOG_LEVEL` from `.env` and ignores the rest.
+`docker-compose.yml` runs the production image with its own PostgreSQL 16, reachable only from your machine. The app gets 2 GiB of memory and a heap limit of 1,536 MiB, as a default Azure container does. Compose reads `APP_SECRET` (required) and `LOG_LEVEL` from `.env` and ignores the rest.
 
 ```bash
 cp .env.example .env    # if you have none; then set APP_SECRET
@@ -50,7 +50,7 @@ Open http://localhost:8080 and sign in with any email address. Every compose com
 | `npm test`                 | Unit tests                                                                                                                                                            |
 | `npm run test:integration` | Server and web client tests against PostgreSQL, in the databases `gt_test` and `gt_web_test` (set `DATABASE_URL` and `WEB_DATABASE_URL` to use others)                |
 | `npm run test:e2e`         | Playwright tests in Chromium, against the Vite dev server and against the production build on its own database (`GT_HOSTED_DATABASE_URL`). Run `npm run build` first. |
-| `npm run test:bundle`      | Builds the server bundle, starts it, and checks that it answers, refuses a realtime connection from another origin, and stops cleanly                                 |
+| `npm run test:bundle`      | Builds the server bundle, starts it, and checks that it answers, refuses a realtime connection from another origin, and stops cleanly, even during its migrations     |
 | `npm run test:load`        | Plays whole workshops against the production bundle and measures them; `-- --scenario all` runs the failure scenarios instead                                         |
 
 `test:bundle` and `test:load` empty the database they use, `gt_load` unless you pass `--database`. [Load and resilience](docs/capacity.md) explains the load driver's options and how to read its results.

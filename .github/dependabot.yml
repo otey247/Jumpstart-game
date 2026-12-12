@@ -2,7 +2,8 @@
 # so these pull requests are how security fixes reach the image: merge them promptly.
 #
 # Not covered: npm dependencies, which the app maintainers update; the PostgreSQL service image in ci.yml, which must
-# move together with docker-compose.yml; and BICEP_VERSION in deploy.yml.
+# move together with docker-compose.yml; and the tool versions in ci.yml and deploy.yml (BICEP_VERSION in both,
+# HADOLINT_VERSION and ACTIONLINT_VERSION in ci.yml).
 version: 2
 updates:
   - package-ecosystem: github-actions

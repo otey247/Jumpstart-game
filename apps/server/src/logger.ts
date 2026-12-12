@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { LogController, type FastifyServerOptions } from "fastify";
 import type { Config } from "./config.ts";
 import { pathOf } from "./http/security.ts";
@@ -87,7 +88,33 @@ export function serializeError(err: unknown, depth = 0): unknown {
 /** Probes run every few seconds; logging each one would drown everything else. */
 const QUIET_PATHS = new Set(["/healthz", "/readyz"]);
 
-export function loggerOptions(config: Config, stream?: LogStream): LoggerOptions {
+/**
+ * The path of pino-pretty, or null when it cannot be loaded. It is a development dependency, so the production image
+ * has none.
+ */
+export function findPrettyPrinter(
+  resolve: (id: string) => string = createRequire(import.meta.url).resolve,
+): string | null {
+  try {
+    return resolve("pino-pretty");
+  } catch {
+    return null;
+  }
+}
+
+/** Where the process writes its log: whether stdout is a terminal, and how to find pino-pretty. */
+export interface LogOutput {
+  terminal: boolean;
+  findPrettyPrinter: () => string | null;
+}
+
+const PROCESS_OUTPUT: LogOutput = { terminal: process.stdout.isTTY === true, findPrettyPrinter };
+
+/**
+ * One JSON object a line, or readable lines in development on a terminal when pino-pretty can be loaded. Without it,
+ * as in the production image started with NODE_ENV=development, the log stays JSON rather than failing to start.
+ */
+export function loggerOptions(config: Config, stream?: LogStream, output: LogOutput = PROCESS_OUTPUT): LoggerOptions {
   const options: LoggerOptions = {
     level: config.logLevel,
     redact: { paths: REDACT_PATHS, censor: "[redacted]" },
@@ -98,8 +125,10 @@ export function loggerOptions(config: Config, stream?: LogStream): LoggerOptions
     },
   };
   if (stream) options.stream = stream;
-  else if (config.nodeEnv === "development" && process.stdout.isTTY) {
-    options.transport = { target: "pino-pretty", options: { translateTime: "HH:MM:ss", ignore: "pid,hostname" } };
+  else if (config.nodeEnv === "development" && output.terminal) {
+    // The path itself, so pino loads the very file found here.
+    const target = output.findPrettyPrinter();
+    if (target) options.transport = { target, options: { translateTime: "HH:MM:ss", ignore: "pid,hostname" } };
   }
   return options;
 }

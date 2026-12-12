@@ -43,6 +43,8 @@ services:
       db:
         condition: service_healthy
     environment:
+      # Node's heap limit: three quarters of the memory below, as on Azure (infra/azure/main.bicep).
+      NODE_OPTIONS: --max-old-space-size=1536
       NODE_ENV: development
       AUTH_MODE: dev
       APP_ORIGIN: http://localhost:8080
@@ -52,6 +54,9 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
     ports:
       - "127.0.0.1:8080:8080"
+    # The memory of a default Azure container, with no swap.
+    mem_limit: 2g
+    memswap_limit: 2g
     # docker-init forwards signals and reaps any child processes.
     init: true
     read_only: true

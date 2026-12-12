@@ -48,6 +48,9 @@ param cpu string
 @description('Memory for the container, twice the vCPU in GiB.')
 param memory string
 
+@description('Heap limit for Node.js in MiB, below the container\'s memory.')
+param heapLimitMiB int
+
 @description('OIDC issuer URL.')
 param oidcIssuer string
 
@@ -96,10 +99,16 @@ var secretNames = concat(
   appSecretPreviousEnabled ? ['app-secret-previous'] : []
 )
 
-// Every variable in docs/architecture.md (Configuration). Optional values that are empty are left out, which the
-// server treats as unset.
+// Every variable in docs/architecture.md (Configuration), and Node's heap limit. Optional values that are empty are left
+// out, which the server treats as unset.
 var env = concat(
   [
+    {
+      // Running out of heap stops the process with exit code 134 and "JavaScript heap out of memory" on stderr, before
+      // the container's memory limit kills it (exit code 137) with nothing logged.
+      name: 'NODE_OPTIONS'
+      value: '--max-old-space-size=${heapLimitMiB}'
+    }
     {
       name: 'NODE_ENV'
       value: 'production'

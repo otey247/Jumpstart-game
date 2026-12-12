@@ -24,6 +24,13 @@ const STATUS_TEXT: Record<number, string> = {
   503: "Service Unavailable",
 };
 
+/** The bytes of a message sent over a WebSocket, as `ws` sends them without the frame's header. */
+export function byteLengthOf(data: string | ArrayBufferLike | Blob | ArrayBufferView): number {
+  if (typeof data === "string") return Buffer.byteLength(data);
+  if (data instanceof Blob) return data.size;
+  return data.byteLength;
+}
+
 /** Answers an upgrade request with a bare HTTP status and closes the socket once the answer is written. */
 export function refuseUpgrade(socket: Duplex, status: number): void {
   if (socket.destroyed) return;

@@ -26,6 +26,26 @@ export const BACKUP_VERSION = 1;
 /** The most an import takes in, well beyond any real workshop. */
 export const BACKUP_LIMITS = Object.freeze({ tables: 200, entries: 50_000 });
 
+/**
+ * The largest backup file any import reads, on a device or on the server: larger files are refused before they
+ * are read. The server takes request bodies up to this size, and a hosted workshop at its bounds exports below it.
+ */
+export const BACKUP_MAX_BYTES = 32 * 1024 * 1024;
+
+/**
+ * What one workshop on the server can hold: fewer tables and notes than the backup format allows. The server
+ * enforces these (MAX_TABLES and DEFAULT_WORKSHOP_BOUNDS there say why they are set where they are), and hosted
+ * views quote them when they refuse a backup.
+ */
+export const HOSTED_WORKSHOP_LIMITS: Readonly<{ tables: number; notes: number }> = Object.freeze({
+  tables: 50,
+  notes: 15_000,
+});
+
+/** Why a backup is too large to import, with what a workshop where it would go can hold. */
+export const backupTooLargeMessage = (limits: { readonly tables: number; readonly notes: number }): string =>
+  `That backup is too large to import. A workshop can have up to ${limits.tables} tables and ${limits.notes.toLocaleString("en-US")} notes.`;
+
 /** The game this app plays, as a backup records it. */
 export const GAME_INFO: Readonly<{ name: string; version: string }> = Object.freeze({
   name: GAME.game.name,
@@ -38,7 +58,7 @@ export const BACKUP_MESSAGES = Object.freeze({
   notJson: "That file isn’t valid JSON.",
   notBackup: "That file isn’t a Ground Truth companion backup.",
   newer: "That backup comes from a newer version of the companion. Update the companion, then try again.",
-  tooLarge: `That backup is too large to import. A workshop can have up to ${BACKUP_LIMITS.tables} tables and ${BACKUP_LIMITS.entries.toLocaleString("en-US")} notes.`,
+  tooLarge: backupTooLargeMessage({ tables: BACKUP_LIMITS.tables, notes: BACKUP_LIMITS.entries }),
 });
 
 export class BackupError extends Error {

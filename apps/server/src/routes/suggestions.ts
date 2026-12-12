@@ -3,7 +3,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { requireWorkshopAccess } from "../access.ts";
 import type { RouteOptions } from "../context.ts";
-import { badRequest, conflict, DocumentFull, forbidden } from "../http/errors.ts";
+import { badRequest, conflict, DocumentFull, forbidden, WorkshopFull } from "../http/errors.ts";
 import { Buckets, refuse, type RequestLimits } from "../http/rate-limits.ts";
 import { parseBody } from "../http/validate.ts";
 import { SERVER_WRITE_RESERVE } from "../realtime/cost.ts";
@@ -65,11 +65,12 @@ export const suggestionRoutes: FastifyPluginAsync<RouteOptions & { limits: Reque
       };
       let written: boolean;
       try {
-        // A suggestion never takes the table's private document over its cost budget.
+        // A suggestion never takes the table's private document over its cost budget, and leaves the workshop's
+        // notes their room under its bounds.
         written = await documents.write(
           { kind: "private", workshopId: grant.workshopId, tableId: body.tableId },
           (doc) => writeSuggestion(doc, suggestion),
-          { needs: SERVER_WRITE_RESERVE },
+          { needs: SERVER_WRITE_RESERVE, leave: ctx.bounds.notesRoom },
         );
       } catch (err) {
         if (err instanceof DocumentFull) {
@@ -77,6 +78,12 @@ export const suggestionRoutes: FastifyPluginAsync<RouteOptions & { limits: Reque
             err.doc,
             err.cost,
             "This table can't take more suggestions: it holds as much as one table can.",
+          );
+        }
+        if (err instanceof WorkshopFull) {
+          throw new WorkshopFull(
+            err.doc,
+            "This workshop can't take more suggestions: it holds as much as one workshop can.",
           );
         }
         throw err;

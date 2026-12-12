@@ -75,6 +75,8 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
         /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v* \
     && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
+# No NODE_OPTIONS heap limit here: it depends on the container's memory, so whoever sets the memory sets the heap limit
+# with it (infra/azure/main.bicep, docker-compose.yml).
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=8080 \

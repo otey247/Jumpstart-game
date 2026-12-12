@@ -1,4 +1,4 @@
-// Alerts by email: container restarts, server errors, and database storage.
+// Alerts by email: container restarts, server errors, the app's memory, and database storage.
 
 @description('Prefix for alert rule names, such as groundtruth-prod.')
 param namePrefix string
@@ -21,6 +21,12 @@ param containerAppId string
 
 @description('5xx responses in 5 minutes above which the server-error alert fires.')
 param serverErrorThreshold int
+
+@description('Percentage of the container\'s memory above which the memory alert fires, for its description.')
+param memoryThresholdPercent int
+
+@description('That percentage of the container\'s memory, in bytes.')
+param memoryThresholdBytes int
 
 @description('PostgreSQL server to watch.')
 param postgresServerId string
@@ -116,6 +122,44 @@ resource serverErrorAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (!em
           operator: 'GreaterThan'
           threshold: serverErrorThreshold
           timeAggregation: 'Total'
+        }
+      ]
+    }
+    autoMitigate: true
+    actions: [
+      {
+        actionGroupId: actionGroup.id
+      }
+    ]
+  }
+}
+
+// WorkingSetBytes is the container's memory in use. The heap limit is 75 percent of the memory, so the alert fires when
+// the heap is close to full, before the process runs out of it.
+resource memoryAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = if (!empty(containerAppId)) {
+  name: 'alert-${namePrefix}-app-memory'
+  location: 'global'
+  tags: tags
+  properties: {
+    description: 'The app container is using more than ${memoryThresholdPercent} percent of its memory. See docs/operations.md, "The app runs out of memory".'
+    severity: 2
+    enabled: true
+    scopes: [
+      containerAppId
+    ]
+    evaluationFrequency: 'PT1M'
+    windowSize: 'PT5M'
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          criterionType: 'StaticThresholdCriterion'
+          name: 'memory'
+          metricNamespace: 'Microsoft.App/containerApps'
+          metricName: 'WorkingSetBytes'
+          operator: 'GreaterThan'
+          threshold: memoryThresholdBytes
+          timeAggregation: 'Maximum'
         }
       ]
     }

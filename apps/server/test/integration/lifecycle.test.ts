@@ -1,14 +1,17 @@
+import { once } from "node:events";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { connect, type AddressInfo } from "node:net";
+import { connect, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
+import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.ts";
-import { runMigrations } from "../../src/db/migrate.ts";
+import { MIGRATION_LOCK_KEY, MigrationsStopped, runMigrations } from "../../src/db/migrate.ts";
 import type { Db } from "../../src/db/pool.ts";
 import { MIGRATIONS_DIR } from "../../src/paths.ts";
-import { RecordingBridge, resetDatabase, testConfig, testPool } from "./helpers.ts";
+import { ORIGIN, RecordingBridge, resetDatabase, testConfig, testPool } from "./helpers.ts";
+import { until } from "./live.ts";
 
 let db: Db;
 
@@ -49,16 +52,115 @@ describe("migrations", () => {
       const results = await Promise.all([runMigrations(db, MIGRATIONS_DIR), runMigrations(other, MIGRATIONS_DIR)]);
       expect(results.map((applied) => applied.join(",")).sort()).toEqual([
         "",
-        "001_init,002_workshop_session,003_document_version",
+        "001_init,002_workshop_session,003_document_version,004_document_totals",
       ]);
       const { rows } = await db.query<{ version: string }>("SELECT version FROM schema_migrations ORDER BY version");
       expect(rows).toEqual([
         { version: "001_init" },
         { version: "002_workshop_session" },
         { version: "003_document_version" },
+        { version: "004_document_totals" },
       ]);
     } finally {
       await other.end();
+    }
+  });
+});
+
+describe("migrations when the process stops", () => {
+  const LOCK = MIGRATION_LOCK_KEY.toString();
+
+  /** Sessions of this database waiting for an advisory lock, as the migrations do while another process migrates. */
+  async function lockWaiters(): Promise<number> {
+    const { rows } = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_locks
+        WHERE locktype = 'advisory' AND NOT granted
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+    );
+    return rows[0]!.n;
+  }
+
+  /** Resolves with what `run` settles with, or "still running" after three seconds. */
+  function settledWithin(run: Promise<string[]>): Promise<unknown> {
+    const stuck = new Promise((resolve) => setTimeout(() => resolve("still running"), 3_000).unref());
+    return Promise.race([
+      run.then(
+        (applied) => applied,
+        (err: unknown) => err,
+      ),
+      stuck,
+    ]);
+  }
+
+  it("finish when they can within the stop's grace", async () => {
+    const holder = await db.connect();
+    const stop = new AbortController();
+    let run: Promise<string[]> | undefined;
+    try {
+      await holder.query("SELECT pg_advisory_lock($1)", [LOCK]);
+      run = runMigrations(db, MIGRATIONS_DIR, { signal: stop.signal, graceMs: 10_000 });
+      await until(async () => (await lockWaiters()) === 1);
+      stop.abort();
+      await holder.query("SELECT pg_advisory_unlock($1)", [LOCK]);
+      expect(await settledWithin(run)).toEqual([]);
+    } finally {
+      await holder.query("SELECT pg_advisory_unlock_all()");
+      holder.release();
+      await run?.catch(() => undefined);
+    }
+  });
+
+  it("stop waiting for another process once the stop's grace is over, and let go of the lock", async () => {
+    const holder = await db.connect();
+    const stop = new AbortController();
+    let run: Promise<string[]> | undefined;
+    try {
+      await holder.query("SELECT pg_advisory_lock($1)", [LOCK]);
+      run = runMigrations(db, MIGRATIONS_DIR, { signal: stop.signal, graceMs: 200 });
+      await until(async () => (await lockWaiters()) === 1);
+      stop.abort();
+      expect(await settledWithin(run)).toBeInstanceOf(MigrationsStopped);
+      // The session ended in the database too, rather than waiting on for a process that has gone.
+      await until(async () => (await lockWaiters()) === 0);
+    } finally {
+      await holder.query("SELECT pg_advisory_unlock_all()");
+      holder.release();
+      await run?.catch(() => undefined);
+    }
+  });
+
+  it("roll back a migration still running once the stop's grace is over", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gt-migrations-"));
+    const stop = new AbortController();
+    let run: Promise<string[]> | undefined;
+    // Matched as a parameter, so the queries that look for the migration never match themselves.
+    const slow = "%CREATE TABLE slow_probe%";
+    try {
+      copyFileSync(join(MIGRATIONS_DIR, "001_init.sql"), join(dir, "001_init.sql"));
+      writeFileSync(join(dir, "002_slow.sql"), "CREATE TABLE slow_probe (id int); SELECT pg_sleep(30);");
+      run = runMigrations(db, dir, { signal: stop.signal, graceMs: 200 });
+      await until(async () => {
+        const { rows } = await db.query<{ n: number }>(
+          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE state = 'active' AND query LIKE $1",
+          [slow],
+        );
+        return rows[0]!.n === 1;
+      });
+      stop.abort();
+      expect(await settledWithin(run)).toBeInstanceOf(MigrationsStopped);
+      const { rows } = await db.query<{ table: string | null }>("SELECT to_regclass('slow_probe')::text AS table");
+      expect(rows[0]!.table).toBeNull();
+      expect((await db.query("SELECT 1 FROM schema_migrations WHERE version = '002_slow'")).rowCount).toBe(0);
+    } finally {
+      // Whatever happened above, end the slow migration rather than wait out its sleep.
+      await db.query(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE state = 'active' AND query LIKE $1",
+        [slow],
+      );
+      await run?.catch(() => undefined);
+      rmSync(dir, { recursive: true, force: true });
+      await db.query("DROP TABLE IF EXISTS slow_probe");
+      await db.query("DELETE FROM schema_migrations WHERE version = '002_slow'");
     }
   });
 });
@@ -99,6 +201,87 @@ describe("shutdown", () => {
       client.destroy();
       for (const socket of sockets) socket.destroy();
       await (closing ?? app.close());
+    }
+  });
+
+  /** Resolves with "closed" once the app has closed, or "still waiting" after three seconds. */
+  function closeWithin(app: FastifyInstance): { result: Promise<string>; closing: Promise<void> } {
+    const closing = app.close();
+    const stuck = new Promise<string>((resolve) => setTimeout(() => resolve("still waiting"), 3_000).unref());
+    return { result: Promise.race([closing.then(() => "closed"), stuck]), closing };
+  }
+
+  /** A raw client connection to the app, returned once the app has accepted it. */
+  async function rawConnection(app: FastifyInstance): Promise<Socket> {
+    const accepted = once(app.server, "connection");
+    const socket = connect((app.server.address() as AddressInfo).port, "127.0.0.1");
+    socket.setEncoding("utf8");
+    await accepted;
+    return socket;
+  }
+
+  it("ends a connection that never sent a request, as a browser's preconnect does", async () => {
+    const app = await buildApp(testConfig(), { db });
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const socket = await rawConnection(app);
+    const ended = once(socket, "close");
+    const { result, closing } = closeWithin(app);
+    try {
+      expect(await result).toBe("closed");
+      await ended;
+    } finally {
+      socket.destroy();
+      await closing;
+    }
+  });
+
+  it("answers a request in flight when it begins, then ends that connection", async () => {
+    const app = await buildApp(testConfig(), { db });
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const socket = await rawConnection(app);
+    let received = "";
+    socket.on("data", (chunk: string) => (received += chunk));
+    const body = JSON.stringify({ email: "pat@example.com", name: "Pat" });
+    const arrived = once(app.server, "request");
+    // The headers and half the body: the request is in flight until the rest arrives.
+    socket.write(
+      `POST /api/auth/dev HTTP/1.1\r\nHost: gt.test\r\nOrigin: ${ORIGIN}\r\nConnection: keep-alive\r\n` +
+        `Content-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body.slice(0, 10)}`,
+    );
+    await arrived;
+    const ended = once(socket, "close");
+    const { result, closing } = closeWithin(app);
+    try {
+      socket.write(body.slice(10));
+      expect(await result).toBe("closed");
+      await ended;
+      expect(received).toMatch(/^HTTP\/1\.1 200 OK\r\n/);
+      expect(received).toContain('"email":"pat@example.com"');
+    } finally {
+      socket.destroy();
+      await closing;
+    }
+  });
+
+  it("ends a request whose body stops arriving, once requests have had their time", async () => {
+    const app = await buildApp(testConfig(), { db, drainMs: 200 });
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const socket = await rawConnection(app);
+    const arrived = once(app.server, "request");
+    // The headers and a little of the body, and nothing more: a slow client, or one that left without closing.
+    socket.write(
+      `POST /api/auth/dev HTTP/1.1\r\nHost: gt.test\r\nOrigin: ${ORIGIN}\r\n` +
+        `Content-Type: application/json\r\nContent-Length: 1000\r\n\r\n{"email":`,
+    );
+    await arrived;
+    const ended = once(socket, "close");
+    const { result, closing } = closeWithin(app);
+    try {
+      expect(await result).toBe("closed");
+      await ended;
+    } finally {
+      socket.destroy();
+      await closing;
     }
   });
 });

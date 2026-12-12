@@ -99,16 +99,52 @@ export async function installSecurity(app: FastifyInstance, config: Config, limi
     return payload;
   });
 
-  // JSON is the only body the API accepts. An empty body counts as no body, so bodyless DELETE requests can still
-  // carry the JSON content type the check above asks for.
+  app.removeAllContentTypeParsers();
+  addJsonParser(app);
+}
+
+/**
+ * The most values and keys a JSON text can hold, counted from its punctuation without parsing it: one for each `{`,
+ * `[`, `,`, and `:` outside strings, and one more. Every value but the first of an array or object follows a comma,
+ * the first follows the bracket that opens it, and every key's value follows a colon. Counting stops past `most`.
+ */
+export function jsonValues(text: string, most = Infinity): number {
+  let count = 1;
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (inString) {
+      if (c === 0x5c) i++;
+      else if (c === 0x22) inString = false;
+    } else if (c === 0x22) {
+      inString = true;
+    } else if ((c === 0x2c || c === 0x3a || c === 0x5b || c === 0x7b) && ++count > most) {
+      return count;
+    }
+  }
+  return count;
+}
+
+/** A route's own limit on the values of its JSON bodies: what JSON.parse builds grows with them, not with bytes alone. */
+export interface JsonValueLimit {
+  values: number;
+  refusal: () => HttpError;
+}
+
+/**
+ * JSON is the only body the API accepts. An empty body counts as no body, so bodyless DELETE requests can still carry
+ * the JSON content type the checks above ask for. With `limit`, for the routes registered in the same plugin, a body
+ * with more values is refused before it is parsed.
+ */
+export function addJsonParser(app: FastifyInstance, limit?: JsonValueLimit): void {
   const parseJson = app.getDefaultJsonParser("error", "error") as (
     request: FastifyRequest,
     body: string,
     done: (err: Error | null, body?: unknown) => void,
   ) => void;
-  app.removeAllContentTypeParsers();
   app.addContentTypeParser<string>("application/json", { parseAs: "string" }, (request, body, done) => {
     if (body.length === 0) return done(null, undefined);
+    if (limit && jsonValues(body, limit.values) > limit.values) return done(limit.refusal());
     parseJson(request, body, done);
   });
 }

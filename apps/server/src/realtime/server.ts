@@ -45,7 +45,7 @@ import type { AdminAccessAuditor } from "../access.ts";
 import type { Config } from "../config.ts";
 import { idHashFromHandle, sessionHandle } from "../crypto.ts";
 import type { Db } from "../db/pool.ts";
-import { DocumentFull } from "../http/errors.ts";
+import { DocumentFull, WorkshopFull } from "../http/errors.ts";
 import { addressKey } from "../http/rate-limits.ts";
 import { pathOf } from "../http/security.ts";
 import { TokenBucket } from "../token-bucket.ts";
@@ -63,8 +63,20 @@ import { countConnection, emptyPresence, type PresenceSnapshot, type RealtimeBri
 import { DEFAULT_DEDUPE_SETTINGS, DuplicateCleaner, isDedupeOrigin, type DedupeSettings } from "./dedupe.ts";
 import { storedDoc, type DocumentService, type WriteOptions } from "./documents.ts";
 import { KeyedLocks, type Release } from "./lock.ts";
+import {
+  DEFAULT_WORKSHOP_BOUNDS,
+  noteGrowth,
+  NOTHING_HELD,
+  WorkshopCounts,
+  type Bound,
+  type EntryWrite,
+  type Hold,
+  type Totals,
+  type WorkshopBounds,
+} from "./bounds.ts";
+import { Liveness, type LivenessSettings } from "./liveness.ts";
 import { isSyncMessageType, readEnvelope } from "./protocol.ts";
-import { clientAddress, refuseUpgrade } from "./sockets.ts";
+import { byteLengthOf, clientAddress, refuseUpgrade } from "./sockets.ts";
 import {
   COST_WEIGHTS,
   CostTracker,
@@ -73,7 +85,7 @@ import {
   SERVER_WRITE_RESERVE,
   UPDATE_COST_BUDGET,
 } from "./cost.ts";
-import { DocumentStore, loadableState, MERGE_ORIGIN, SEED_ORIGIN, type PersistResult } from "./store.ts";
+import { DocumentStore, docNotes, loadableState, MERGE_ORIGIN, SEED_ORIGIN, type PersistResult } from "./store.ts";
 import { inspectUpdate, MAX_STEP2_BYTES, MAX_UPDATE_BYTES, type UpdateProblem } from "./validate.ts";
 
 /** The WebSocket endpoint. */
@@ -148,7 +160,8 @@ export interface Rate {
   burst: number;
 }
 
-export interface RealtimeSettings {
+/** The realtime server's settings; `LivenessSettings` decide when a socket whose device stopped answering is cut. */
+export interface RealtimeSettings extends LivenessSettings {
   /** onStoreDocument debounce and its upper bound (docs/architecture.md: 2 seconds, at most 10). */
   debounceMs: number;
   maxDebounceMs: number;
@@ -192,8 +205,12 @@ export interface RealtimeSettings {
   maxBufferedBytes: number;
   /** Document connections one socket may hold (a device opens each document of a workshop once). */
   maxDocumentConnections: number;
-  /** WebSocket ping interval; Hocuspocus ends a socket that stays silent for a minute. */
-  pingIntervalMs: number;
+  /**
+   * Hocuspocus's own timeout: it ends a socket that sends no message for this long, checked as often, and one that
+   * has not authenticated this long after it opened. `checkSockets` keeps it from ending a socket whose device still
+   * answers pings.
+   */
+  idleTimeoutMs: number;
   /** How long a closed socket may take to finish its close handshake before it is cut. */
   closeGraceMs: number;
   /** How long after a device authenticates its documents are treated as still syncing. */
@@ -223,7 +240,13 @@ export const DEFAULT_REALTIME_SETTINGS: RealtimeSettings = {
   maxSocketsPerAddress: 600,
   maxBufferedBytes: 16 * 1024 * 1024,
   maxDocumentConnections: 1_000,
-  pingIntervalMs: 25_000,
+  // A dropped device's socket is cut 6 to 8 seconds after the drop, unless data sent before it may still be reaching
+  // it at 128 kbit/s; a device has at least 5 seconds to answer a ping.
+  pingIntervalMs: 2_000,
+  answerMs: 5_000,
+  slowNetworkBytesPerSecond: 16 * 1024,
+  // Checked as often: 60 to 120 seconds of silence, or 60 to 120 seconds to authenticate.
+  idleTimeoutMs: 60_000,
   closeGraceMs: 2_000,
   authSettleMs: 2_000,
   shutdownMs: 20_000,
@@ -254,6 +277,8 @@ interface SocketEntry {
   kill: NodeJS.Timeout | null;
   /** The sessions with a document connection on this socket. */
   readonly sessions: Set<string>;
+  /** Whether its device still answers (liveness.ts). */
+  readonly liveness: Liveness;
 }
 
 /** A session with document connections: its cost budgets, and the timer that closes them when it expires. */
@@ -294,6 +319,8 @@ interface ConnectionState {
   synced: boolean;
   /** The document lock held while one of its messages is applied. */
   release: Release | null;
+  /** Room held in the workshop's bounds for the update accepted last, until it is applied. */
+  held: (() => void) | null;
 }
 
 const viewerOf = (connection: Connection): Viewer | undefined => (connection.context as RealtimeContext).viewer;
@@ -328,6 +355,8 @@ export interface RealtimeDeps {
   db: Db;
   adminAccess: AdminAccessAuditor;
   log: FastifyBaseLogger;
+  /** How much a workshop may hold (bounds.ts); the import and merge routes check the same bounds. */
+  bounds?: WorkshopBounds;
 }
 
 export class RealtimeServer {
@@ -338,6 +367,8 @@ export class RealtimeServer {
   private readonly settings: RealtimeSettings;
   private readonly auth: RealtimeAuth;
   private readonly cleaner: DuplicateCleaner;
+  /** What each workshop holds, against its bounds. */
+  readonly counts: WorkshopCounts;
   private readonly wss: WebSocketServer;
   private readonly sockets = new Set<SocketEntry>();
   private readonly perAddress = new Map<string, number>();
@@ -363,6 +394,8 @@ export class RealtimeServer {
   /** For `Realtime load`: the event loop's delay, the most sockets open, and the CPU time since the last line. */
   private readonly loopDelay: IntervalHistogram = monitorEventLoopDelay({ resolution: LOOP_DELAY_RESOLUTION_MS });
   private peakSockets = 0;
+  /** Sockets cut since the last `Realtime load` line because their device stopped answering. */
+  private droppedSockets = 0;
   private lastCpu = process.cpuUsage();
   private lastLoadAt = performance.now();
   private closing = false;
@@ -380,11 +413,17 @@ export class RealtimeServer {
     };
     this.store = new DocumentStore(deps.db, deps.config.retentionDays);
     this.auth = new RealtimeAuth(deps, this.settings.auth);
+    this.counts = new WorkshopCounts({
+      bounds: deps.bounds ?? DEFAULT_WORKSHOP_BOUNDS,
+      stored: (workshopId) => this.store.totals(workshopId),
+      warn: (obj, msg) => deps.log.warn(obj, msg),
+    });
     this.documents = {
       read: (refs, fn) => this.read(refs, fn),
       write: (ref, fn, options) => this.track(this.write(ref, fn, options)),
       ensure: (ref) => this.ensure(ref),
       states: (refs) => this.encodedStates(refs),
+      hold: (workshopId, adds) => this.counts.hold(workshopId, adds),
     };
     this.cleaner = new DuplicateCleaner(
       {
@@ -399,7 +438,10 @@ export class RealtimeServer {
     this.hocuspocus = new Hocuspocus({
       name: "ground-truth-live",
       quiet: true,
-      timeout: 60_000,
+      // Hocuspocus ends a socket that sends nothing for this long, checked as often. `checkSockets` cuts a silent socket
+      // far sooner and keeps this from ending one whose device still answers; it also stays the deadline for a socket
+      // to authenticate.
+      timeout: this.settings.idleTimeoutMs,
       debounce: this.settings.debounceMs,
       maxDebounce: this.settings.maxDebounceMs,
       unloadImmediately: true,
@@ -419,7 +461,7 @@ export class RealtimeServer {
       timer.unref();
       this.timers.push(timer);
     };
-    every(this.settings.pingIntervalMs, () => this.ping());
+    every(this.settings.pingIntervalMs, () => this.checkSockets());
     every(this.settings.retryStoresMs, () => {
       this.retryStores();
       this.pruneAuthTimes();
@@ -441,6 +483,8 @@ export class RealtimeServer {
     this.lastLoadAt = now;
     const peakSockets = this.peakSockets;
     this.peakSockets = this.sockets.size;
+    const droppedSockets = this.droppedSockets;
+    this.droppedSockets = 0;
     const delayMs = (ns: number) =>
       this.loopDelay.count ? Math.round(Math.max(0, ns / 1e6 - LOOP_DELAY_RESOLUTION_MS) * 10) / 10 : 0;
     const eventLoopDelayMs = {
@@ -459,6 +503,7 @@ export class RealtimeServer {
       {
         sockets: this.sockets.size,
         peakSockets,
+        droppedSockets,
         busiestAddressSockets,
         sessions: this.sessions.size,
         documents: documents.size,
@@ -509,10 +554,11 @@ export class RealtimeServer {
       if (left > 0) this.perAddress.set(address, left);
       else this.perAddress.delete(address);
     });
-    this.wss.handleUpgrade(request, socket, head, (ws) => this.accept(ws, request));
+    this.wss.handleUpgrade(request, socket, head, (ws) => this.accept(ws, request, socket));
   };
 
-  private accept(ws: WebSocket, request: IncomingMessage): void {
+  /** Takes a socket `ws` has upgraded; `raw` is the connection under it. */
+  private accept(ws: WebSocket, request: IncomingMessage, raw: Duplex): void {
     const { socketMessages, socketBytes } = this.settings;
     const entry: SocketEntry = {
       ws,
@@ -524,6 +570,7 @@ export class RealtimeServer {
       overflowed: false,
       kill: null,
       sessions: new Set(),
+      liveness: new Liveness(this.settings, performance.now()),
     };
     this.sockets.add(entry);
     this.peakSockets = Math.max(this.peakSockets, this.sockets.size);
@@ -543,11 +590,15 @@ export class RealtimeServer {
     const client = this.hocuspocus.handleConnection(sink, fetchRequest, context);
     entry.client = client;
     ws.on("message", (data, isBinary) => this.receive(entry, data, isBinary));
-    ws.on("pong", () => client.touch());
+    // Anything from the device shows it is still there: a pong, a message, or part of a large one.
+    const heard = () => entry.liveness.heard(performance.now());
+    raw.on("data", heard);
+    ws.on("pong", (payload) => entry.liveness.pong(payload, performance.now()));
     ws.on("error", (err: Error & { code?: string }) =>
       this.deps.log.debug({ wsError: err.code ?? err.name }, "Realtime socket error"),
     );
     ws.once("close", (code, reason) => {
+      raw.off("data", heard);
       this.sockets.delete(entry);
       if (entry.kill) clearTimeout(entry.kill);
       this.leaveSessions(entry);
@@ -591,6 +642,7 @@ export class RealtimeServer {
       return;
     }
     entry.ws.send(data);
+    entry.liveness.sent(byteLengthOf(data));
   }
 
   /**
@@ -627,15 +679,44 @@ export class RealtimeServer {
     }
   }
 
-  private ping(): void {
+  /**
+   * Every `pingIntervalMs`: pings each socket that owes no answer, and cuts each whose device has not answered in time
+   * (liveness.ts). A cut socket closes like any other: its document connections end, and Hocuspocus tells the
+   * other devices that its awareness states are gone, so its presence leaves the room at once.
+   */
+  private checkSockets(): void {
+    const now = performance.now();
+    const overdue: SocketEntry[] = [];
     for (const entry of this.sockets) {
       if (entry.closing || entry.ws.readyState !== entry.ws.OPEN) continue;
+      // Hocuspocus also ends a connection that sends nothing for its timeout; this check decides instead.
+      entry.client?.touch();
+      const verdict = entry.liveness.check(now);
+      if (verdict.kind === "overdue") {
+        overdue.push(entry);
+        continue;
+      }
+      if (verdict.kind !== "ping") continue;
       try {
-        entry.ws.ping();
+        entry.ws.ping(verdict.payload);
       } catch {
         // The socket is closing; its close event cleans up.
       }
     }
+    if (overdue.length === 0) return;
+    // A server busy for seconds has not read what devices sent meanwhile: decide once what has arrived is read.
+    setImmediate(() => {
+      const later = performance.now();
+      for (const entry of overdue) if (!entry.closing && entry.liveness.overdue(later)) this.dropSocket(entry);
+    });
+  }
+
+  /** Cuts a socket whose device stopped answering: nothing reaches the device, so there is no close handshake. */
+  private dropSocket(entry: SocketEntry): void {
+    entry.closing = true;
+    this.droppedSockets += 1;
+    this.deps.log.debug("Dropped a realtime socket whose device stopped answering");
+    entry.ws.terminate();
   }
 
   // ------------------------------------------------------------------ Hocuspocus hooks
@@ -765,6 +846,7 @@ export class RealtimeServer {
     if (ref.tableId !== undefined) gone.push(`t:${ref.workshopId}:${ref.tableId}`);
     if (this.auth.revocations.since(seq, gone)) throw GONE();
     this.watch(ref, document);
+    this.counts.track(ref, documentName, document, () => this.costs.get(document)?.total ?? 0);
     this.capBroadcasts(document);
     this.loadedAt.set(document, Date.now());
   }
@@ -904,6 +986,12 @@ export class RealtimeServer {
       },
       // What answering a sync step 1 costs follows the size of the document's state.
       (bytes) => this.costs.get(document)?.encoded(bytes),
+      // What the row keeps of it: the counts as they stand, or, before it is counted, its notes and tracked cost.
+      () => {
+        const counted = this.counts.totals(ref, name);
+        if (counted) return counted;
+        return { ...docNotes(ref, document), cost: this.costOf(document).total };
+      },
     );
   }
 
@@ -962,8 +1050,13 @@ export class RealtimeServer {
 
   private releaseLock(connection: Connection): void {
     const state = this.states.get(connection);
-    const release = state?.release;
-    if (!state || !release) return;
+    if (!state) return;
+    // The update is applied, or was refused: the document's count holds it now, or never will.
+    const held = state.held;
+    state.held = null;
+    held?.();
+    const release = state.release;
+    if (!release) return;
     state.release = null;
     release();
   }
@@ -978,6 +1071,7 @@ export class RealtimeServer {
         accepted: null,
         synced: false,
         release: null,
+        held: null,
       };
       this.states.set(connection, state);
     }
@@ -1022,20 +1116,34 @@ export class RealtimeServer {
       await this.payForAnswer(connection, viewer, context.socket, this.costOf(document).readOnlyCost(payload));
       return;
     }
+    // The workshop's bounds need its documents counted, once, before its first update.
+    const counting = this.counts.pending(viewer.ref.workshopId);
+    if (counting) {
+      await counting;
+      // The connection closed meanwhile, which let go of the document's lock: the device sends the update again
+      // when it reconnects.
+      if (state.release === null) throw { ...REALTIME_CLOSE.tooManyMessages };
+    }
     const session = this.joinSession(context.socket, viewer);
     const inspected = inspectUpdate(payload, viewer.ref.kind, document, maxBytes);
-    let problem: UpdateProblem | null = inspected.problem;
+    let problem: UpdateProblem | Bound | null = inspected.problem;
     let charge = inspected.work;
     if (inspected.problem === null) {
       const cost = this.costOf(document);
       const pending = cost.account(inspected.input, DOC_COST_BUDGET, UPDATE_COST_BUDGET);
-      if (pending) {
+      // Room in the workshop's bounds for what it adds, held until it is applied (releaseLock).
+      const held = pending ? this.holdRoom(viewer.ref, document, inspected.writes, pending.added) : null;
+      if (pending && held?.refused) {
+        pending.rollback();
+        problem = held.refused;
+      } else if (pending && held) {
         // What applying it costs the server besides Yjs' work, when it changes the document: one that changes
         // nothing, such as the sync step 2 of a device that missed nothing, only gets its acknowledgement.
         const changes = inspected.input.structs.length > 0 || inspected.input.deleted > 0;
         const charged = pending.estimate + (changes ? COST_WEIGHTS.applied : 0);
         if (!session.cost.take(charged)) {
           pending.rollback();
+          held.release!();
           throw this.overSessionBudget(context.socket, document.name, charged);
         }
         pending.commit();
@@ -1045,11 +1153,13 @@ export class RealtimeServer {
           structs: inspected.input.structs.length,
           estimate: Math.round(pending.estimate),
         };
+        state.held = held.release!;
         if (type === 1) state.synced = true;
         return;
+      } else {
+        problem = "cost";
+        charge += UPDATE_COST_BUDGET;
       }
-      problem = "cost";
-      charge += UPDATE_COST_BUDGET;
     }
     if (!session.cost.take(charge)) throw this.overSessionBudget(context.socket, document.name, charge);
     if (problem === "unresolved" && type === 2 && !state.synced) {
@@ -1060,6 +1170,19 @@ export class RealtimeServer {
     }
     this.deps.log.warn({ doc: document.name, problem, bytes: payload.byteLength }, "Refused a realtime update");
     throw { ...REALTIME_CLOSE.updateRefused };
+  }
+
+  /**
+   * Holds room in the workshop's bounds for what an update adds: its cost, and to a table or private document, its
+   * notes and their bytes. Past a bound it is refused like any other update; the device keeps the change.
+   */
+  private holdRoom(ref: DocRef, document: Document, writes: readonly EntryWrite[], cost: number): Hold {
+    const notes =
+      writes.length && (ref.kind === "table" || ref.kind === "private")
+        ? noteGrowth(document, { tableId: ref.tableId!, confidential: ref.kind === "private" }, writes)
+        : { notes: 0, bytes: 0 };
+    if (notes.notes <= 0 && notes.bytes <= 0 && cost <= 0) return NOTHING_HELD;
+    return this.counts.tryHold(ref.workshopId, new Map<string, Totals>([[document.name, { ...notes, cost }]]));
   }
 
   /** Closes the socket of a session over its cost budget; returns the close to throw to Hocuspocus. */
@@ -1306,7 +1429,17 @@ export class RealtimeServer {
       if (stored?.state) loadableState(stored.state, name);
       throw new Error("The document could not be opened", { cause: err });
     }
+    // A write that needs room in its document needs it under its workshop's bounds too, unless the caller holds it.
+    let room: Hold = NOTHING_HELD;
     try {
+      if (options.needs && !options.held) {
+        room = await this.counts.hold(
+          ref.workshopId,
+          new Map([[name, { notes: 0, bytes: 0, cost: options.needs }]]),
+          options.leave,
+        );
+        if (room.refused) throw new WorkshopFull(name);
+      }
       const document = connection.document!;
       let changed = false;
       const mark = () => {
@@ -1331,6 +1464,7 @@ export class RealtimeServer {
       const result = await document.saveMutex.runExclusive(() => this.persist(ref, name, document));
       return result === "stored";
     } finally {
+      room.release?.();
       await connection.disconnect().catch((err: unknown) => {
         this.deps.log.error({ err, doc: name }, "Could not release a realtime document");
       });
@@ -1412,6 +1546,7 @@ export class RealtimeServer {
         this.auth.revocations.add(`t:${workshopId}:${tableId}`);
         this.auth.forgetWorkshop(workshopId);
         for (const ref of tableDocRefs(workshopId, tableId)) await this.dropDocument(docName(ref));
+        this.counts.forgetTable(workshopId, tableId);
       },
       onWorkshopDeleted: async (workshopId) => {
         this.auth.revocations.add(`d:${workshopId}`);
@@ -1424,6 +1559,7 @@ export class RealtimeServer {
           ),
         );
         for (const name of names) await this.dropDocument(name);
+        this.counts.forgetWorkshop(workshopId);
       },
       onWorkshopStatusChanged: async (workshopId) => {
         this.auth.revocations.add(`a:${workshopId}`);

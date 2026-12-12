@@ -1,15 +1,25 @@
 import * as Y from "yjs";
 import { docName, type DocRef } from "@gt/model";
+import { WorkshopFull } from "../http/errors.ts";
+import { NOTHING_HELD, WorkshopCounts, type Hold, type Totals, type WorkshopBounds } from "./bounds.ts";
 import { loadableState, type DocumentStore } from "./store.ts";
 
 export interface WriteOptions {
   /** Passed to the realtime server's hooks with the server's own connection. */
   context?: Record<string, unknown>;
   /**
-   * Cost units the write needs left in the document's budget. Without them the write throws DocumentFull and changes
-   * nothing, so a write that costs at most this never takes a document over its budget.
+   * Cost units the write needs left in the document's budget, and under its workshop's bound (bounds.ts). Without
+   * them the write throws DocumentFull, or WorkshopFull, and changes nothing, so a write that costs at most this
+   * never takes a document over its budget or its workshop past its bound.
    */
   needs?: number;
+  /**
+   * Cost units the write leaves under its workshop's cost bound besides what it needs, so it never takes the last of
+   * it: a suggestion leaves the notes their room (WorkshopBounds.notesRoom).
+   */
+  leave?: number;
+  /** The caller holds room under the workshop's bounds for this write already (hold): only the document's counts. */
+  held?: boolean;
 }
 
 /**
@@ -37,6 +47,12 @@ export interface DocumentService {
    * otherwise the stored one; null when the document was never stored, or its table or workshop is gone.
    */
   states(refs: readonly DocRef[]): Promise<Map<string, Uint8Array | null>>;
+  /**
+   * Holds room under a workshop's bounds (bounds.ts) for what is about to be written to its documents, by name,
+   * against what they hold and what devices add meanwhile. Refused with the bound it would pass; otherwise release
+   * the hold once it is written.
+   */
+  hold(workshopId: string, adds: ReadonlyMap<string, Totals>): Promise<Hold>;
 }
 
 /** Reads a document from its stored row, or as it would start; null when its workshop or table is gone. */
@@ -56,7 +72,19 @@ export async function storedDoc(store: DocumentStore, ref: DocRef, name = docNam
 
 /** The documents service without a realtime server: every read and write goes to the stored rows. */
 export class StoredDocuments implements DocumentService {
-  constructor(private readonly store: DocumentStore) {}
+  /** Counted from the rows at each hold: without a realtime server, nothing else changes them. */
+  private readonly counts: WorkshopCounts;
+
+  constructor(
+    private readonly store: DocumentStore,
+    bounds: WorkshopBounds,
+  ) {
+    this.counts = new WorkshopCounts({
+      bounds,
+      stored: (workshopId) => store.totals(workshopId),
+      warn: () => undefined,
+    });
+  }
 
   async read<T>(refs: readonly DocRef[], fn: (docs: ReadonlyMap<string, Y.Doc>) => T): Promise<T> {
     const docs = new Map<string, Y.Doc>();
@@ -72,8 +100,22 @@ export class StoredDocuments implements DocumentService {
     }
   }
 
-  write(ref: DocRef, fn: (doc: Y.Doc) => void, options: WriteOptions = {}): Promise<boolean> {
-    return this.store.update(ref, docName(ref), (doc) => doc.transact(() => fn(doc), "server"), options.needs);
+  async write(ref: DocRef, fn: (doc: Y.Doc) => void, options: WriteOptions = {}): Promise<boolean> {
+    const name = docName(ref);
+    const room =
+      options.needs && !options.held
+        ? await this.counts.hold(
+            ref.workshopId,
+            new Map([[name, { notes: 0, bytes: 0, cost: options.needs }]]),
+            options.leave,
+          )
+        : NOTHING_HELD;
+    if (room.refused) throw new WorkshopFull(name);
+    try {
+      return await this.store.update(ref, name, (doc) => doc.transact(() => fn(doc), "server"), options.needs);
+    } finally {
+      room.release();
+    }
   }
 
   ensure(ref: DocRef): Promise<void> {
@@ -87,5 +129,9 @@ export class StoredDocuments implements DocumentService {
       states.set(name, (await this.store.load(ref, name))?.state ?? null);
     }
     return states;
+  }
+
+  hold(workshopId: string, adds: ReadonlyMap<string, Totals>): Promise<Hold> {
+    return this.counts.hold(workshopId, adds);
   }
 }

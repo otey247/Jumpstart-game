@@ -4,13 +4,16 @@
 import type { FastifyInstance } from "fastify";
 import { buildApp } from "./app.ts";
 import { ConfigError, loadConfig, type Config } from "./config.ts";
-import { runMigrations } from "./db/migrate.ts";
+import { runMigrations, type MigrationStop } from "./db/migrate.ts";
 import { loadDotEnv } from "./env.ts";
 import { scheduleRetention, type RetentionSchedule } from "./jobs/retention.ts";
 import { MIGRATIONS_DIR } from "./paths.ts";
 
 /** The platform stops a container this long after SIGTERM; finish well inside it. */
 const SHUTDOWN_DEADLINE_MS = 25_000;
+
+/** How long a stop lets migrations in progress finish before it ends them, well inside the deadline. */
+const MIGRATION_STOP_GRACE_MS = 20_000;
 
 function readConfig(): Config {
   loadDotEnv();
@@ -27,15 +30,19 @@ function readConfig(): Config {
 
 /**
  * Registers SIGTERM and SIGINT before the database is migrated, so a stop that arrives while the server is still
- * starting ends the process at once instead of waiting out the platform's grace period. The retention job is attached
- * once it runs.
+ * starting lets the migrations in progress finish, for up to MIGRATION_STOP_GRACE_MS, and exits without listening
+ * instead of waiting out the platform's grace period. The migrations and the retention job are attached as they start.
  */
 function handleShutdown(app: FastifyInstance): {
   readonly stopping: () => boolean;
+  readonly migrationStop: MigrationStop;
+  migrating(run: Promise<unknown>): void;
   attach(job: RetentionSchedule): void;
 } {
   let stopping = false;
+  let migrations: Promise<unknown> | null = null;
   let retention: RetentionSchedule | null = null;
+  const stop = new AbortController();
   const shutdown = async (signal: NodeJS.Signals) => {
     if (stopping) return;
     stopping = true;
@@ -45,10 +52,13 @@ function handleShutdown(app: FastifyInstance): {
       process.exit(1);
     }, SHUTDOWN_DEADLINE_MS);
     deadline.unref();
+    stop.abort();
     try {
+      // Migrations in progress finish, or end and roll back once their grace is over, while the pool is still open.
+      await migrations?.catch(() => undefined);
       await retention?.stop();
       // Closes realtime connections and flushes their stores, stops accepting connections, waits for requests in
-      // flight, and closes the pool. A migration still running holds its client until it finishes.
+      // flight, and closes the pool.
       await app.close();
       process.exit(0);
     } catch (err) {
@@ -60,6 +70,10 @@ function handleShutdown(app: FastifyInstance): {
   process.on("SIGINT", (signal) => void shutdown(signal));
   return {
     stopping: () => stopping,
+    migrationStop: { signal: stop.signal, graceMs: MIGRATION_STOP_GRACE_MS },
+    migrating(run) {
+      migrations = run;
+    },
     attach(job) {
       retention = job;
     },
@@ -81,7 +95,9 @@ async function main(): Promise<void> {
   const shutdown = handleShutdown(app);
 
   try {
-    const applied = await runMigrations(app.ctx.db, MIGRATIONS_DIR);
+    const run = runMigrations(app.ctx.db, MIGRATIONS_DIR, shutdown.migrationStop);
+    shutdown.migrating(run);
+    const applied = await run;
     if (applied.length) app.log.info({ applied }, "Applied database migrations");
     // A stop during startup is already closing the app and exits the process when it is done.
     if (shutdown.stopping()) return;

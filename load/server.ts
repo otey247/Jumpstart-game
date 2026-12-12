@@ -81,6 +81,23 @@ export class ServerProcess {
 
   /** Starts the bundle and resolves once /readyz answers 200. */
   async start(timeoutMs = 60_000): Promise<void> {
+    this.launch();
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (!this.child) throw new Error("The server exited while starting");
+      try {
+        const res = await fetch(`${this.base}/readyz`);
+        if (res.status === 200) return;
+      } catch {
+        // Not listening yet.
+      }
+      if (Date.now() > deadline) throw new Error("The server did not become ready");
+      await sleep(200);
+    }
+  }
+
+  /** Starts the bundle without waiting for it: it is still loading, migrating, or starting to listen. */
+  launch(): void {
     if (this.child) throw new Error("The server is already running");
     mkdirSync(this.options.cwd, { recursive: true });
     const child = spawn(process.execPath, [SERVER_BUNDLE], {
@@ -116,18 +133,6 @@ export class ServerProcess {
         resolve({ code, signal });
       });
     });
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      if (!this.child) throw new Error("The server exited while starting");
-      try {
-        const res = await fetch(`${this.base}/readyz`);
-        if (res.status === 200) return;
-      } catch {
-        // Not listening yet.
-      }
-      if (Date.now() > deadline) throw new Error("The server did not become ready");
-      await sleep(200);
-    }
   }
 
   /** Sends a signal and waits for the process to exit. */

@@ -5,6 +5,9 @@ import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from
  * `{ "error": { "code": "snake_case", "message": "Sentence a person can act on." } }`.
  */
 export class HttpError extends Error {
+  /** Seconds to wait before trying again, sent as Retry-After when set. */
+  retryAfterS: number | undefined;
+
   constructor(
     readonly statusCode: number,
     readonly code: string,
@@ -45,6 +48,17 @@ export class DocumentFull extends HttpError {
   }
 }
 
+/** A server-side change refused: it would take its workshop past its bounds (realtime/bounds.ts). */
+export class WorkshopFull extends HttpError {
+  constructor(
+    readonly doc: string,
+    message = "This workshop holds as much as one workshop can, so it can't take this change.",
+  ) {
+    super(409, "workshop_full", message);
+    this.name = "WorkshopFull";
+  }
+}
+
 export const badRequest = (code: string, message: string, field?: string) => new HttpError(400, code, message, field);
 export const unauthenticated = (message = "Sign in to continue.") => new HttpError(401, "unauthenticated", message);
 export const forbidden = (message: string, code = "forbidden") => new HttpError(403, code, message);
@@ -61,6 +75,7 @@ export function errorBody(code: string, message: string, field?: string): ErrorB
 }
 
 function sendError(reply: FastifyReply, err: HttpError): void {
+  if (err.retryAfterS !== undefined) void reply.header("retry-after", String(err.retryAfterS));
   void reply.code(err.statusCode).send(errorBody(err.code, err.message, err.field));
 }
 

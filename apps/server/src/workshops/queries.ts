@@ -1,4 +1,4 @@
-import type { Role } from "@gt/model";
+import { HOSTED_WORKSHOP_LIMITS, type Role } from "@gt/model";
 import type { Queryable } from "../db/pool.ts";
 import type { TableRecord } from "../realtime/bridge.ts";
 
@@ -9,8 +9,8 @@ export type MemberRole = "facilitator" | "scribe";
 export const SESSION_IDS = ["current-state", "use-cases", "deep-dive", "full"] as const;
 export type SessionId = (typeof SESSION_IDS)[number];
 
-/** A workshop may hold at most this many tables. */
-export const MAX_TABLES = 50;
+/** A workshop may hold at most this many tables. Hosted views quote the same number (HOSTED_WORKSHOP_LIMITS). */
+export const MAX_TABLES = HOSTED_WORKSHOP_LIMITS.tables;
 
 /** Data can be kept at most this long after the workshop date. */
 export const MAX_RETENTION_DAYS = 365;

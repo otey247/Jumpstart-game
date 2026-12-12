@@ -4,7 +4,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type * as Y from "yjs";
 import {
   BACKUP_FORMAT,
-  BACKUP_LIMITS,
   BACKUP_MESSAGES,
   BACKUP_VERSION,
   docName,
@@ -18,6 +17,7 @@ import {
   type OfflineBackup,
 } from "@gt/model";
 import type { Db } from "../../src/db/pool.ts";
+import { DEFAULT_WORKSHOP_BOUNDS } from "../../src/realtime/bounds.ts";
 import {
   auditRows,
   errorCode,
@@ -166,6 +166,17 @@ describe("importing a backup as a new workshop", () => {
     expect((await importBackup(guest, backupFile([{ id: "t_a", name: "A" }], []))).statusCode).toBe(401);
   });
 
+  it("refuses a backup past the format's limits with what a workshop here can hold", async () => {
+    // 201 tables is past what any backup holds (BACKUP_LIMITS); the companion's message would give those limits.
+    const tables = Array.from({ length: 201 }, (_, i) => ({ id: `t_${i}`, name: `Table ${i + 1}` }));
+    const res = await importBackup(facilitator, backupFile(tables, []));
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toMatchObject({
+      code: "invalid_backup",
+      message: "That backup is too large to import. A workshop can have up to 50 tables and 15,000 notes.",
+    });
+  });
+
   it("leaves nothing behind when the import fails partway", async () => {
     const client = "Atomic Imports Ltd";
     const imports = async () =>
@@ -280,7 +291,10 @@ describe("merging a backup into a workshop", () => {
 
   it("adds a backup once when it is sent twice at the same time", async () => {
     const file = backupFile([{ id: "t_twice", name: "Twice" }], [testEntry("t_twice", "Only once")]);
-    const results = await Promise.all([merge(facilitator, file), merge(facilitator, file)]);
+    // From two of the facilitator's devices: one device sends one backup at a time (backup-work.test.ts).
+    const otherDevice = server.browser();
+    await otherDevice.signIn("fac@example.com", "Fran Facilitator");
+    const results = await Promise.all([merge(facilitator, file), merge(otherDevice, file)]);
     expect(results.map((r) => r.json()).sort((a, b) => b.added.tables - a.added.tables)).toEqual([
       { added: { tables: 1, entries: 1 }, skipped: 0 },
       { added: { tables: 0, entries: 0 }, skipped: 1 },
@@ -375,15 +389,15 @@ describe("merging a backup into a workshop", () => {
     expect(texts((await exportOf(facilitator, workshop.id)).workshop.entries)).toEqual(texts(all));
   });
 
-  it("refuses a merge that would leave the workshop with more notes than a backup can carry", async () => {
+  it("refuses a merge that would leave the workshop with more notes than a workshop can have", async () => {
     expect(
       (await merge(facilitator, backupFile([{ id: ops, name: "Ops" }], [testEntry(ops, "Already here")]))).json(),
     ).toEqual({ added: { tables: 0, entries: 1 }, skipped: 0 });
-    // As many notes as a backup can carry, as small as a file can carry them, over eight new tables so that no
-    // document comes near its cost budget; half of them confidential.
+    // As many notes as a workshop can have, as small as a file can carry them, over eight new tables so that no
+    // table comes near its own bound; half of them confidential.
     const tables = Array.from({ length: 8 }, (_, i) => ({ id: `t_full_${i}`, name: `Full ${i + 1}` }));
     const notes = Array.from(
-      { length: BACKUP_LIMITS.entries },
+      { length: DEFAULT_WORKSHOP_BOUNDS.notes },
       (_, i) =>
         ({
           id: `n${i}`,
@@ -396,7 +410,7 @@ describe("merging a backup into a workshop", () => {
     expect(res.statusCode).toBe(409);
     expect(res.json().error).toEqual({
       code: "too_many_notes",
-      message: "A workshop can have at most 50,000 notes. This backup would add 50,000 to the 1 it has.",
+      message: "A workshop can have at most 15,000 notes. This backup would add 15,000 to the 1 it has.",
     });
     const exported = await exportOf(facilitator, workshop.id);
     expect(texts(exported.workshop.entries)).toEqual(["Already here"]);

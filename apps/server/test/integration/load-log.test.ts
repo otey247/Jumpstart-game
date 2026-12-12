@@ -57,6 +57,7 @@ describe("the realtime load line", () => {
       level: 30,
       sockets: 2,
       peakSockets: 2,
+      droppedSockets: 0,
       busiestAddressSockets: 2,
       sessions: 1,
       connections: 2,

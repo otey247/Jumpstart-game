@@ -1,9 +1,18 @@
 // Where realtime documents live between connections: the `documents` table (docs/architecture.md, "Realtime").
 
 import * as Y from "yjs";
-import { initMetaDoc, initTableDoc, readMeta, writeTablesRegistry, type DocRef, type MetaState } from "@gt/model";
+import {
+  initMetaDoc,
+  initTableDoc,
+  parseDocName,
+  readMeta,
+  writeTablesRegistry,
+  type DocRef,
+  type MetaState,
+} from "@gt/model";
 import { withTransaction, type Db, type Queryable } from "../db/pool.ts";
 import { DocumentFull, DocumentTooLarge } from "../http/errors.ts";
+import { countNotes, type NoteCount, type Totals } from "./bounds.ts";
 import { CostTracker, DOC_COST_BUDGET } from "./cost.ts";
 import {
   getWorkshop,
@@ -32,6 +41,37 @@ export interface StoredDocument {
 
 /** Whether `persist` wrote the document, or found its workshop or table deleted and wrote nothing. */
 export type PersistResult = "stored" | "gone";
+
+/** The notes of a table or private document; none for the other kinds. */
+export function docNotes(ref: DocRef, doc: Y.Doc): NoteCount {
+  return ref.kind === "table" || ref.kind === "private"
+    ? countNotes(doc, { tableId: ref.tableId!, confidential: ref.kind === "private" })
+    : { notes: 0, bytes: 0 };
+}
+
+/** What a document holds, for its row: its notes, counted, and its cost, from its state. */
+export function docTotals(ref: DocRef, doc: Y.Doc, state: Uint8Array): Totals {
+  return { ...docNotes(ref, doc), cost: CostTracker.fromState(state, Infinity).cost };
+}
+
+/**
+ * What a stored state holds, without a document to count: its cost, counted up to the document budget, and its
+ * notes, unless it is over that budget, which no device can open or change.
+ */
+export function stateTotals(ref: DocRef, state: Uint8Array): Totals {
+  const { cost } = CostTracker.fromState(state);
+  if (!(cost <= DOC_COST_BUDGET)) return { notes: 0, bytes: 0, cost: Number.isFinite(cost) ? cost : DOC_COST_BUDGET };
+  const doc = new Y.Doc();
+  try {
+    Y.applyUpdate(doc, state);
+    return { ...docNotes(ref, doc), cost };
+  } finally {
+    doc.destroy();
+  }
+}
+
+/** Lets the event loop serve others between two rows of a count. */
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 async function tableExists(db: Queryable, workshopId: string, tableId: string, lock = false): Promise<boolean> {
   const { rowCount } = await db.query(
@@ -75,6 +115,32 @@ export class DocumentStore {
   }
 
   /**
+   * What each stored document of a workshop holds, by name, as its row says. A row written before rows kept their
+   * totals (migration 004) is counted from its state, one at a time.
+   */
+  async totals(workshopId: string): Promise<Map<string, Totals>> {
+    const { rows } = await this.db.query<{
+      name: string;
+      cost: number | null;
+      notes: number | null;
+      note_bytes: string | null;
+    }>("SELECT name, cost, notes, note_bytes FROM documents WHERE workshop_id = $1", [workshopId]);
+    const totals = new Map<string, Totals>();
+    for (const row of rows) {
+      if (row.cost !== null && row.notes !== null && row.note_bytes !== null) {
+        totals.set(row.name, { notes: row.notes, bytes: Number(row.note_bytes), cost: row.cost });
+        continue;
+      }
+      const ref = parseDocName(row.name);
+      if (!ref) continue;
+      const stored = await this.db.query<{ state: Buffer }>("SELECT state FROM documents WHERE name = $1", [row.name]);
+      if (stored.rows[0]) totals.set(row.name, stateTotals(ref, stored.rows[0].state));
+      await nextTurn();
+    }
+    return totals;
+  }
+
+  /**
    * Writes the content a document starts with. The meta document takes the workshop row's client, date, and
    * session; the tables registry takes the workshop's tables; a table document gets its empty players and use case.
    * The other kinds start empty.
@@ -115,7 +181,8 @@ export class DocumentStore {
    * is. Otherwise another process wrote the row since: its state is applied to the document first (with `merge`,
    * which by default applies it with MERGE_ORIGIN; for a loaded document this reaches the connected devices), and
    * the result is written. For a meta document, the workshop row takes its client, date, and session too.
-   * `encoded` hears the size of the state written.
+   * `encoded` hears the size of the state written. The row keeps what the document holds (`totals`, after any merge;
+   * by default counted from the document and its state).
    */
   async persist(
     ref: DocRef,
@@ -123,13 +190,14 @@ export class DocumentStore {
     doc: Y.Doc,
     merge: (stored: Uint8Array) => void = (stored) => Y.applyUpdate(doc, stored, MERGE_ORIGIN),
     encoded?: (bytes: number) => void,
+    totals?: () => Totals,
   ): Promise<PersistResult> {
     let written: string | null = null;
     const result = await withTransaction(this.db, async (tx): Promise<PersistResult> => {
       const workshop = await getWorkshopShared(tx, ref.workshopId);
       if (!workshop) return "gone";
       if (ref.tableId !== undefined && !(await tableExists(tx, ref.workshopId, ref.tableId, true))) return "gone";
-      written = await this.writeRow(tx, ref, name, doc, merge, encoded);
+      written = await this.writeRow(tx, ref, name, doc, merge, encoded, totals);
       if (ref.kind === "meta") await this.mirrorMeta(tx, workshop, readMeta(doc));
       return "stored";
     });
@@ -146,12 +214,15 @@ export class DocumentStore {
     doc: Y.Doc,
     merge: (stored: Uint8Array) => void,
     encoded?: (bytes: number) => void,
+    totals?: () => Totals,
   ): Promise<string> {
     const known = this.versions.get(doc);
-    const encode = () => {
+    /** The row's state and totals. */
+    const encode = (): [Uint8Array, number, number, number] => {
       const state = Y.encodeStateAsUpdate(doc);
       encoded?.(state.byteLength);
-      return state;
+      const held = totals ? totals() : docTotals(ref, doc, state);
+      return [state, held.cost, held.notes, held.bytes];
     };
     // Twice at most: a row another process inserts between the lookup and the insert is merged on the second pass.
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -165,15 +236,16 @@ export class DocumentStore {
           merge(stored.rows[0]!.state);
         }
         const updated = await tx.query<{ version: string }>(
-          "UPDATE documents SET state = $2, updated_at = now() WHERE name = $1 RETURNING version",
-          [name, encode()],
+          `UPDATE documents SET state = $2, cost = $3, notes = $4, note_bytes = $5, updated_at = now()
+            WHERE name = $1 RETURNING version`,
+          [name, ...encode()],
         );
         return updated.rows[0]!.version;
       }
       const inserted = await tx.query<{ version: string }>(
-        `INSERT INTO documents (name, workshop_id, state) VALUES ($1, $2, $3)
+        `INSERT INTO documents (name, workshop_id, state, cost, notes, note_bytes) VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (name) DO NOTHING RETURNING version`,
-        [name, ref.workshopId, encode()],
+        [name, ref.workshopId, ...encode()],
       );
       if (inserted.rows[0]) return inserted.rows[0].version;
     }

@@ -21,8 +21,9 @@
 // returns (inspectUpdate).
 
 import * as Y from "yjs";
-import { DOC_MAPS, REALTIME_LIMITS, type DocKind } from "@gt/model";
+import { DOC_MAPS, MAP, REALTIME_LIMITS, type DocKind } from "@gt/model";
 import { COST_WEIGHTS, contentCost, UPDATE_COST_BUDGET, type CostInput, type CostStruct } from "./cost.ts";
+import type { EntryWrite } from "./bounds.ts";
 
 /** The largest update a device may send once it is in sync. */
 export const MAX_UPDATE_BYTES = REALTIME_LIMITS.updateBytes;
@@ -63,7 +64,8 @@ type Place =
   | { kind: "gone" }
   | { kind: "deep" }
   | { kind: "root"; name: string; sub: string | null }
-  | { kind: "nested"; map: string; owner: Y.ID; sub: string | null };
+  /** In the map that `owner` holds, under `key` of the root map `root`. */
+  | { kind: "nested"; map: string; owner: Y.ID; sub: string | null; root: string; key: string };
 
 const GONE: Place = { kind: "gone" };
 const DEEP: Place = { kind: "deep" };
@@ -72,6 +74,9 @@ const DEEP: Place = { kind: "deep" };
 type Target = { inDoc: true; struct: Struct } | { inDoc: false; node: number };
 
 const idKey = (id: Y.ID): string => `${id.client}:${id.clock}`;
+
+/** The root map of a table or private document that holds its notes. */
+const ENTRIES = MAP.entries;
 
 // ---------------------------------------------------------------- decoding
 
@@ -172,7 +177,7 @@ function placeIn(kind: DocKind, type: Y.AbstractType<unknown>, sub: string | nul
   if (!(ownerParent instanceof Y.AbstractType) || ownerParent._item !== null || owner.parentSub === null) return DEEP;
   const root = rootPlace(ownerParent as Y.AbstractType<unknown>, owner.parentSub);
   return root.kind === "root" && DOC_MAPS[kind].includes(root.name)
-    ? { kind: "nested", map: idKey(owner.id), owner: owner.id, sub }
+    ? { kind: "nested", map: idKey(owner.id), owner: owner.id, sub, root: root.name, key: owner.parentSub }
     : DEEP;
 }
 
@@ -226,14 +231,18 @@ function inspectionWork(bytes: number, decoded: Decoded | null): number {
 /**
  * checkUpdate, and for an update that may be applied, what it adds to the document as cost.ts reads it: the new
  * part of each struct, in an order Yjs could integrate them, and the deletions. `work` is what the check itself
- * cost (inspectionWork), for an update refused here; an accepted update's estimate counts the same work.
+ * cost (inspectionWork), for an update refused here; an accepted update's estimate counts the same work. `writes`:
+ * the values it writes into the notes of a table or private document, and the fields it removes from notes it
+ * keeps, which bounds.ts counts against the bounds.
  */
 export function inspectUpdate(
   update: Uint8Array,
   kind: DocKind,
   doc: Y.Doc,
   maxBytes = MAX_UPDATE_BYTES,
-): { problem: UpdateProblem; work: number; input?: undefined } | { problem: null; work: number; input: CostInput } {
+):
+  | { problem: UpdateProblem; work: number; input?: undefined; writes?: undefined }
+  | { problem: null; work: number; input: CostInput; writes: EntryWrite[] } {
   if (update.byteLength > maxBytes) return { problem: "too-large", work: 0 };
   const decoded = decode(update);
   const work = inspectionWork(update.byteLength, decoded);
@@ -419,7 +428,7 @@ export function inspectUpdate(
     const own = places[t.node]!;
     if (own.kind === "gone") return GONE;
     return own.kind === "root" && own.sub !== null
-      ? { kind: "nested", map: idKey(node.id), owner: node.id, sub }
+      ? { kind: "nested", map: idKey(node.id), owner: node.id, sub, root: own.name, key: own.sub }
       : DEEP;
   }
 
@@ -487,6 +496,7 @@ export function inspectUpdate(
   // What the update adds, as cost.ts reads it: the part of each struct the document does not hold yet, and what
   // decoding all of it costs.
   const structs: CostStruct[] = [];
+  const writes: EntryWrite[] = [];
   let content = 0;
   for (const i of order) {
     const s = nodes[i]!;
@@ -498,6 +508,23 @@ export function inspectUpdate(
     const offset = Math.max(0, known - s.id.clock);
     const clock = s.id.clock + offset;
     const base = { client, clock, length: s.length - offset };
+    const place = places[i]!;
+    // A value in the entries map, or in a note's map, that the update does not delete itself.
+    if (
+      s instanceof Y.Item &&
+      !(s.content instanceof Y.ContentDeleted) &&
+      !deletedByUpdate(client, clock, s.id.clock + s.length)
+    ) {
+      if (place.kind === "root" && place.name === ENTRIES && place.sub !== null) {
+        const map = s.content instanceof Y.ContentType;
+        const values = s.content instanceof Y.ContentAny ? (s.content.arr as unknown[]) : [];
+        writes.push({ key: place.sub, field: null, value: values[values.length - 1], map, existing: false });
+      } else if (place.kind === "nested" && place.root === ENTRIES && place.sub !== null) {
+        const values = s.content instanceof Y.ContentAny ? (s.content.arr as unknown[]) : [];
+        const existing = place.owner.clock < state(place.owner.client);
+        writes.push({ key: place.key, field: place.sub, value: values[values.length - 1], map: false, existing });
+      }
+    }
     if (!(s instanceof Y.Item) || places[i]!.kind === "gone") {
       structs.push({
         ...base,
@@ -549,6 +576,19 @@ export function inspectUpdate(
   const cascades: Y.ID[] = [];
   const sites = new Set<Y.Item>();
   const removedItems = new Set<Y.Item>();
+  /**
+   * The current values of notes' fields that a deletion range removes, with the note's map: a field that is gone
+   * reads as its default, which can take up more than the value did (a session, a type, an outcome, a star), and a
+   * type that is gone can bring a lens from the card. Counted as writes once the update's deletions are known.
+   */
+  const entriesMap = roots.includes(ENTRIES) ? (doc.share.get(ENTRIES) ?? null) : null;
+  const removedFields: Array<{ note: Y.Item; key: string; field: string }> = [];
+  const noteFieldOf = (item: Y.Item): void => {
+    if (entriesMap === null || item.parentSub === null || !(item.parent instanceof Y.AbstractType)) return;
+    const note = (item.parent as Y.AbstractType<unknown>)._item;
+    if (note === null || note.parent !== entriesMap || note.parentSub === null) return;
+    removedFields.push({ note, key: note.parentSub, field: item.parentSub });
+  };
   const splitClocks = new Map<number, Set<number>>();
   let splits = 0;
   let shifted = 0;
@@ -636,6 +676,7 @@ export function inspectUpdate(
           if (s instanceof Y.Item && !s.deleted) {
             if (s.id.clock < d.clock) split(client, d.clock, s, list.length - at);
             if (end < s.id.clock + s.length) split(client, end, s, list.length - at);
+            if (!removedItems.has(s)) noteFieldOf(s);
             deleteItem(s, at);
           } else {
             visited += 1;
@@ -682,6 +723,12 @@ export function inspectUpdate(
       if (over()) break;
     }
   }
+  // A field the update removes from a note it keeps: the note may grow (bounds.ts counts it as a write of nothing).
+  // A note the update removes, or replaces, takes its fields with it and frees what they took up.
+  for (const { note, key, field } of removedFields) {
+    if (note.deleted || removedItems.has(note)) continue;
+    writes.push({ key, field, value: undefined, map: false, existing: true });
+  }
   // A split shifts the slots after it as the list stands then: the update's own structs and the other splits of the
   // client may be among them.
   for (const [client, clocks] of splitClocks)
@@ -691,6 +738,7 @@ export function inspectUpdate(
   return {
     problem: null,
     work,
+    writes,
     input: {
       structs,
       deletes: removed,

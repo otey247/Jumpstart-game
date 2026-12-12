@@ -6,7 +6,9 @@ import {
   BACKUP_MESSAGES,
   BACKUP_VERSION,
   BackupError,
+  backupTooLargeMessage,
   GAME_INFO,
+  HOSTED_WORKSHOP_LIMITS,
   ID_RE,
   docName,
   fitUseCase,
@@ -171,6 +173,19 @@ describe("fromOfflineBackup", () => {
       BACKUP_MESSAGES.tooLarge,
     );
     expect(new BackupError("x").name).toBe("BackupError");
+  });
+
+  it("refuses a backup too large to import with what a workshop where it would go can hold", () => {
+    expect(BACKUP_MESSAGES.tooLarge).toBe(
+      "That backup is too large to import. A workshop can have up to 200 tables and 50,000 notes.",
+    );
+    expect(backupTooLargeMessage(HOSTED_WORKSHOP_LIMITS)).toBe(
+      "That backup is too large to import. A workshop can have up to 50 tables and 15,000 notes.",
+    );
+    // A workshop on the server holds less than the format allows, so every backup the server exports imports on a
+    // device as well.
+    expect(HOSTED_WORKSHOP_LIMITS.tables).toBeLessThan(BACKUP_LIMITS.tables);
+    expect(HOSTED_WORKSHOP_LIMITS.notes).toBeLessThan(BACKUP_LIMITS.entries);
   });
 
   it("fills in what a bare companion workshop leaves out", () => {
