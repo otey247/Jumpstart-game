@@ -63,7 +63,7 @@ Choose **Control room** at the top of the workshop (facilitators only). It holds
 
 1. Choose the round before you start it: **Standard round**, **Shortened round**, **Full game**, **Lightning round**, or **Custom**. For **Custom**, enter your own length (1 to 180 minutes) and call minute, then choose **Use this length**. The game's guide says which round fits each session. While a round runs or is paused, the round can't change: **Add a minute** lengthens it instead. The choice opens again between rounds, once the round ends, runs out, or is reset.
 2. Choose **Start round**. The clock shows on every screen: the control room, every scribe's header, and the top of every phone.
-3. Time is called at the call minute, and the clock switches to **Final lap**. A Lightning round has no final lap: the clock reads **Time called**, and fewest cards wins. To call time early, choose **Call time**. **Add a minute** gives the round one more minute, and moves the call with it if time hasn't been called yet.
+3. Time is called at the call minute, and the clock switches to **Final lap**. A Lightning round has no final lap: the clock reads **Time called**, and fewest cards wins. To call time early, choose **Call time**. **Add a minute** gives the round one more minute, and moves the call with it if time hasn't been called yet. Added minutes are that round's alone: the next round starts at its usual length.
 4. **Pause** and **Resume** stop and restart the clock for everyone. **End round** finishes the round, and **Start round 2** starts the next. **Reset** stops the clock and sets it back to the round's full length.
 
 When the round runs out, the clock reads **Time's up** and says how the round is won.
@@ -88,10 +88,10 @@ Participants scan the room code, enter their name (everyone in the workshop sees
 
 - **Challenge**: the Challenge card.
 - **Live**: their table's Spotlight, as it happens.
-- **Board**: the room's notes by lens. Notes marked confidential never reach a participant's phone.
+- **Board**: the room's notes by lens. A note written as confidential never reaches a participant's phone. A note marked confidential later leaves their phones at once, or within about 12 seconds if someone is moving it to another table at the same moment.
 - **Ask**: a question to find out, or an idea for the parking lot, sent to their table's scribe.
 
-A question arrives in the scribe's Log under **From participants**. The scribe chooses **Log it** to add it as a note, or **Dismiss**. Participants never write on the board themselves.
+A question arrives in the scribe's Log under **From participants**. The scribe chooses **Log it** to add it as a note, or **Dismiss**. When two people log the same question, it is one note. Participants never write on the board themselves.
 
 ### When the Wi-Fi drops
 
@@ -101,11 +101,13 @@ Phones catch up on their own when they reconnect. A question that didn't send st
 
 For everyone else, a device that loses the Wi-Fi leaves the room within about 8 seconds: it drops off the control room's tiles, and if it was running its table's Spotlight, another scribe or facilitator showing that Spotlight takes over. The timer keeps running on every screen meanwhile. The device rejoins on its own once it reconnects.
 
-If the service restarts during a session, every device reconnects within a few seconds without anyone reloading.
+If the service restarts during a session, every device reconnects within a few seconds without anyone reloading. A scribe or facilitator who reloads during the restart still gets the workshop, from what the laptop holds, and it syncs once the service is back.
 
 If a guest scribe sees **Your session has ended. Ask the facilitator for a new code.**, their code expired or was revoked. Their Log stops taking notes, and anything they were typing stays on screen so they can copy it. Create a new scribe code for that table. Their notes that already synced stay in the workshop; any their laptop still held come up as changes that couldn't be saved (below), on the Log, or on the start page if the page was closed. If a facilitator or a staff scribe sees **Your session has ended. Sign in again to make changes.**, they sign in again on that laptop (the Log and the control room offer **Sign in again**), and the notes it still holds reach the workshop. A broadcast they were typing stays on screen, under **What you were typing**, so they can copy it.
 
-If a laptop shows **Some changes on this device couldn't be saved to the workshop.**, the workshop didn't take notes made on it, usually because the workshop was archived or the scribe's code was revoked while the laptop was offline. Nothing is lost: choose **Download** on that laptop to save the notes in a file, and a scribe gives you the file. Signing out or joining with a new code on that laptop asks first and offers the file too. With the workshop open in two tabs, each tab can show it: download in each, or open the workshop again later, and it offers whatever wasn't downloaded. To add the notes, reactivate the workshop on **Workshops** if it is archived, open the workshop's **Setup** or **Harvest**, choose **Import a backup** and the file, then **Merge into this workshop**. Notes already in the workshop stay as they are, so merging the same file twice adds nothing twice. A change to a note that was already in the workshop, to the players, or to the use case doesn't merge: make it again by hand.
+If a laptop shows **Some changes on this device couldn't be saved to the workshop.**, the workshop didn't take notes made on it, usually because the workshop was archived or the scribe's code was revoked while the laptop was offline. Nothing is lost: choose **Download** on that laptop to save the notes in a file, and a scribe gives you the file. If the file isn't in the laptop's downloads, choose **Download again**. Signing out, leaving the workshop, or joining with a new code on that laptop asks first and lists each file with its own **Download** button. With the workshop open in two tabs, each tab can show it: download in each, or open the workshop again later, and it offers whatever wasn't downloaded. To add the notes, reactivate the workshop on **Workshops** if it is archived, open the workshop's **Setup** or **Harvest**, choose **Import a backup** and the file, then **Merge into this workshop**. Notes already in the workshop stay as they are, so merging the same file twice adds nothing twice. A change to a note that was already in the workshop, to the players, to the use case, or to the workshop's details doesn't merge: make it again by hand. The message after the merge says how many notes were added, how many the workshop already had, and whether any of those differ from the file.
+
+If a laptop shows **This device can't keep your changes right now.**, its storage is full or blocked, and notes made while it is offline exist only on the open page. Keep that page open until the laptop is back online, or choose **Download a backup** there and merge the file later.
 
 ## After the workshop
 
@@ -115,14 +117,14 @@ Open **Harvest** in the workshop. It groups the answers by lens, with the delive
 
 - **Download Markdown**, **Copy Markdown**, **Download CSV**, and **Print** export the harvest. They leave confidential notes out unless you tick **Include confidential notes**; if you do, check the export before it leaves the room.
 - **Download backup (JSON)** saves everything you can see in the workshop, confidential notes included, for another device or to keep before the workshop is deleted. **Import a backup** on **Workshops** brings a backup in as a new workshop.
-- To add a backup's tables and notes to a workshop, such as a table that ran on the offline companion, choose **Import a backup** on that workshop's **Setup** or **Harvest**, then **Merge into this workshop**. Notes already in the workshop stay as they are.
+- To add a backup's tables and notes to a workshop, such as a table that ran on the offline companion, choose **Import a backup** on that workshop's **Setup** or **Harvest**, then **Merge into this workshop**. Notes already in the workshop stay as they are. A merge only adds: a note deleted since the backup was made comes back, and so does a removed table, so merge an older backup of the same workshop only when you want those back.
 - In the control room, **Export every table** downloads every table's notes in one Markdown or CSV file, with the same choice about confidential notes.
 
 ### Archive
 
 Archive only once every scribe's laptop reads **Live**: notes still waiting on a laptop that is offline can't be added to an archived workshop.
 
-On **Workshops**, choose **Archive** next to the workshop. Everyone can still read it, but nobody can change it: notes, the clock, and messages are locked. **Reactivate** opens it again.
+On **Workshops**, choose **Archive** next to the workshop. Everyone can still read it, but nobody can change it: notes, the clock, and messages are locked. The status at the top of each screen shows a lock and, where the screen is wide enough for the words, **Archived: read only**; participants see "This workshop is archived. It can be read but not changed." on their phones. **Reactivate** opens it again.
 
 ### When the data is deleted
 
@@ -135,4 +137,4 @@ Each workshop shows its deletion date on **Workshops**, such as "Data deleted af
 
 Tell the client what remains outside the workshop: copies in the service's database backups until they expire after 14 days, and any exports or backups people downloaded. Everyone who signed out of a laptop has already cleared its copy. For anything else, such as removing a person's details from the records, ask the team that runs the service; [operations.md](operations.md#data-retention-and-deletion) has the steps.
 
-On shared laptops, have everyone sign out at the end: choose the person icon at the top of the screen, then **Sign out** (staff) or **Leave the workshop** (guests). That clears the workshop from the laptop. It needs a connection, and a laptop with notes that haven't synced yet asks first, because signing out deletes them.
+On shared laptops, have everyone sign out at the end: choose the person icon at the top of the screen, then **Sign out** (staff) or **Leave the workshop** (guests). That clears the workshop from the laptop. It needs a connection, and a laptop with notes that haven't synced yet asks first, because signing out deletes them: download each file it lists before you go on.

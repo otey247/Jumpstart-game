@@ -44,16 +44,18 @@ Open http://localhost:8080 and sign in with any email address. Every compose com
 
 ## Test
 
-| Command                    | What it runs                                                                                                                                                          |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run check`            | The content check, lint, typecheck, the UI anti-style gate, and the unit tests, as CI runs them                                                                       |
-| `npm test`                 | Unit tests                                                                                                                                                            |
-| `npm run test:integration` | Server and web client tests against PostgreSQL, in the databases `gt_test` and `gt_web_test` (set `DATABASE_URL` and `WEB_DATABASE_URL` to use others)                |
-| `npm run test:e2e`         | Playwright tests in Chromium, against the Vite dev server and against the production build on its own database (`GT_HOSTED_DATABASE_URL`). Run `npm run build` first. |
-| `npm run test:bundle`      | Builds the server bundle, starts it, and checks that it answers, refuses a realtime connection from another origin, and stops cleanly, even during its migrations     |
-| `npm run test:load`        | Plays whole workshops against the production bundle and measures them; `-- --scenario all` runs the failure scenarios instead                                         |
+| Command                    | What it runs                                                                                                                                                                                                                 |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run check`            | The content check, lint, typecheck, the UI anti-style gate, and the unit tests, as CI runs them                                                                                                                              |
+| `npm test`                 | Unit tests                                                                                                                                                                                                                   |
+| `npm run test:integration` | Server and web client tests against PostgreSQL, in the databases `gt_test` and `gt_web_test` (set `DATABASE_URL` and `WEB_DATABASE_URL` to use others)                                                                       |
+| `npm run test:e2e`         | Playwright tests in Chromium, against the Vite dev server and against the production build on its own database (`GT_HOSTED_DATABASE_URL`). Run `npm run build` first.                                                        |
+| `npm run test:bundle`      | Builds the server bundle, starts it, and checks that it answers, refuses a realtime connection from another origin, recovers when its database connections go silent, and stops cleanly, even then and during its migrations |
+| `npm run test:load`        | Plays whole workshops against the production bundle and measures them; `-- --scenario all` runs the failure scenarios instead                                                                                                |
 
-`test:bundle` and `test:load` empty the database they use, `gt_load` unless you pass `--database`. [Load and resilience](docs/capacity.md) explains the load driver's options and how to read its results.
+`npm run build` builds the web client, writes the Brotli and gzip copies of its files that the server sends, and bundles the server. Building one workspace alone leaves the copies out, and the server then sends the files as they are.
+
+`test:bundle` and `test:load` empty the database they use, `gt_load` unless you pass `--database`. `test:bundle` listens on its `--port` and on the port after it. [Load and resilience](docs/capacity.md) explains the load driver's options and how to read its results.
 
 ## Deploy
 
