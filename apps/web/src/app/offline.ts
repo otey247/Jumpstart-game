@@ -1,13 +1,15 @@
 // What this device keeps so the app opens without a connection: the last known principal and a summary of each
 // workshop the person opened or listed (facilitators and scribes only; participants keep nothing beyond the session
-// cookie), and the service worker that keeps the app shell. Signing out clears it all.
+// cookie). The service worker that keeps the app itself is registered from service-worker.ts. Signing out clears it
+// all.
 
 import { isSessionId } from "@gt/content";
 import { LIMITS, cleanLine, isId, isRecord, own, type Grant, type Role } from "@gt/model";
-import { parseMe, type Me } from "../store/remote/me.ts";
+import type { Me } from "../store/remote/me.ts";
+import { PREFIX, keepsData, read, remove, storage, write } from "./offline-me.ts";
 
-const PREFIX = "gt:offline:v1:";
-const ME_KEY = `${PREFIX}me`;
+export { cachedMe, keepsData, rememberMe } from "./offline-me.ts";
+
 const workshopsKey = (presenceId: string): string => `${PREFIX}workshops:${presenceId}`;
 /** Preferences the companion keeps per workshop and person (docs/architecture.md). */
 export const PREFS_PREFIX = "gt:ui:v1:";
@@ -27,62 +29,6 @@ export interface CachedWorkshop {
   tables: number;
   role: Role;
   tableIds: string[];
-}
-
-function storage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
-function read(key: string): unknown {
-  try {
-    const raw = storage()?.getItem(key);
-    return raw ? (JSON.parse(raw) as unknown) : null;
-  } catch {
-    return null;
-  }
-}
-
-function write(key: string, value: unknown): void {
-  try {
-    storage()?.setItem(key, JSON.stringify(value));
-  } catch {
-    // Full or blocked storage: the app still works online.
-  }
-}
-
-function remove(key: string): void {
-  try {
-    storage()?.removeItem(key);
-  } catch {
-    // Nothing to do.
-  }
-}
-
-/** Whether this person's device keeps workshop data: staff, and guest scribes. */
-export const keepsData = (me: Me): boolean => me.kind === "staff" || me.role !== "participant";
-
-/** Remember who is signed in, for opening offline. Participants are not remembered. */
-export function rememberMe(me: Me | null): void {
-  if (!me || !keepsData(me)) {
-    remove(ME_KEY);
-    return;
-  }
-  // Stored the way GET /api/me says it, so reading it back goes through the same checks.
-  const principal =
-    me.kind === "staff"
-      ? { kind: "staff", email: me.email, name: me.name, isAdmin: me.isAdmin }
-      : { kind: "guest", workshopId: me.workshopId, role: me.role, tableId: me.tableId, displayName: me.displayName };
-  write(ME_KEY, { principal, presenceId: me.presenceId });
-}
-
-/** The last person signed in on this device, if they keep data here. */
-export function cachedMe(): Me | null {
-  const me = parseMe(read(ME_KEY)).me;
-  return me && keepsData(me) ? me : null;
 }
 
 function parseCached(v: unknown): CachedWorkshop | null {
@@ -168,20 +114,4 @@ export function clearDeviceStorage(): void {
     return;
   }
   for (const k of keys) remove(k);
-}
-
-/**
- * The service worker that keeps the app shell for offline use. Production builds only, and never on the
- * development workshop at /dev/local.
- */
-export function registerServiceWorker(): void {
-  if (!import.meta.env.PROD || typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
-  if (location.pathname.startsWith("/dev/")) return;
-  const register = (): void => {
-    navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
-      // The app works without it; it only opens offline less often.
-    });
-  };
-  if (document.readyState === "complete") register();
-  else window.addEventListener("load", register, { once: true });
 }

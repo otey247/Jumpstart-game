@@ -1,23 +1,32 @@
 // Signing out on this device, and the hosted store provider every page in the tab shares.
 //
 // Sign-out (refused while the server can't be reached): if a workshop open in this tab, or kept on this device, has
-// changes the server hasn't confirmed, give them a few seconds to sync, then ask first and offer a copy; then end
-// the session on the server, close every store, delete this person's IndexedDB databases and recovery copies (even
-// when the server had already ended the session), clear the companion's preferences and the cached principal and
+// changes the server hasn't confirmed, give them a few seconds to sync; if any are still unconfirmed, or a recovery
+// copy of changes the workshop didn't take is not downloaded yet, ask first and offer a copy of each; then end the
+// session on the server, close every store, delete this person's IndexedDB databases and recovery copies (even when
+// the server had already ended the session), clear the companion's preferences and the cached principal and
 // workshop summaries, clear undo, and open /signed-out.
 // Views call signOut() from their sign-out or leave controls and show its error as a toast.
 
 import { GAME_INFO, toOfflineBackup } from "@gt/model";
-import { carryToast } from "../companion/feedback.ts";
-import { fileBase } from "../companion/harvest-export.ts";
-import { clearUndo } from "../companion/index.ts";
+import { carryToast, clearUndo } from "../companion/feedback.ts";
+import { fileBase } from "../companion/file-names.ts";
 import { chooseDialog, saveFile } from "../pages/shared/dialog.ts";
+import { downloadRecoveryCopy } from "../pages/shared/recovery-file.ts";
 import type { RemoteStore } from "../store/remote-store.ts";
 import { RemoteHub, collabUrlFor } from "../store/remote/hub.ts";
 import type { Me } from "../store/remote/me.ts";
-import { deletePersonData, idbAvailable, unsyncedWorkshops } from "../store/remote/persistence.ts";
+import {
+  deletePersonData,
+  forgetKeptCopy,
+  idbAvailable,
+  keptCopyRefs,
+  markCopyDownloaded,
+  newestRecoveryCopy,
+  unsyncedWorkshops,
+} from "../store/remote/persistence.ts";
 import { RemoteStores } from "../store/remote/provider.ts";
-import type { CompanionStore } from "../store/types.ts";
+import type { CompanionStore, RecoveryCopy } from "../store/types.ts";
 import { ApiError, api, apiHttp } from "./api.ts";
 import { forgetWhoAmI, whoAmI } from "./auth.ts";
 import {
@@ -106,6 +115,50 @@ export function downloadUnsynced(stores: readonly RemoteStore[]): void {
   }
 }
 
+/** A recovery copy not downloaded yet, and what marks it downloaded. */
+interface WaitingCopy {
+  copy: RecoveryCopy;
+  downloaded(): void;
+}
+
+/** Whose data leaving deletes: the people of the workshops open in this tab, and `me`. */
+function leavingPeople(me: Me | null): Set<string> {
+  const people = new Set<string>((hosted?.openStores() ?? []).map((s) => s.principal.id));
+  if (me) people.add(me.presenceId);
+  return people;
+}
+
+/**
+ * The recovery copies of changes the workshop didn't take, not downloaded yet, of the people leaving: leaving deletes
+ * them. A workshop open in this tab says what its copy is; the device's list of copies names the rest, also a copy
+ * another tab kept for a workshop open here.
+ */
+async function waitingCopies(people: ReadonlySet<string>): Promise<WaitingCopy[]> {
+  const out: WaitingCopy[] = [];
+  const here = new Map<string, string>();
+  for (const s of hosted?.openStores() ?? []) {
+    const copy = s.recoveryCopy();
+    if (!copy) continue;
+    here.set(`${s.principal.id} ${s.workshopId}`, copy.savedAt);
+    if (copy.downloadedAt === null) out.push({ copy, downloaded: () => s.recoveryDownloaded(copy) });
+  }
+  for (const ref of keptCopyRefs()) {
+    if (!people.has(ref.personId)) continue;
+    const copy = await newestRecoveryCopy(ref.personId, ref.workshopId).catch(() => null);
+    if (copy?.downloadedAt !== null || here.get(`${ref.personId} ${ref.workshopId}`) === copy.savedAt) continue;
+    out.push({ copy, downloaded: () => void markCopyDownloaded(ref, copy) });
+  }
+  return out;
+}
+
+/** Save each copy not downloaded yet as the file a facilitator merges, and mark it downloaded. */
+function downloadWaiting(copies: readonly WaitingCopy[]): void {
+  for (const w of copies) {
+    downloadRecoveryCopy(w.copy);
+    w.downloaded();
+  }
+}
+
 /** How long leaving waits for changes kept on this device to reach the server before it asks. */
 const KEPT_SYNC_MS = 6000;
 
@@ -166,7 +219,7 @@ async function openUnsyncedKept(me: Me, until: number): Promise<{ leases: StoreL
 
 /**
  * Ask before leaving when changes would be lost: changes in a workshop open in this tab, or kept on this device
- * for `me` and not yet on the server. Resolves false when the person stays.
+ * for `me` and not yet on the server, and recovery copies not downloaded yet. Resolves false when the person stays.
  */
 export async function confirmLeavingUnsynced(
   question: string,
@@ -175,7 +228,8 @@ export async function confirmLeavingUnsynced(
 ): Promise<boolean> {
   const kept = me ? await openUnsyncedKept(me, Date.now() + KEPT_SYNC_MS) : { leases: [], unopened: 0 };
   try {
-    const downloadable = unsyncedStores().length > 0;
+    const copies = await waitingCopies(leavingPeople(me));
+    const downloadable = unsyncedStores().length > 0 || copies.length > 0;
     if (!downloadable && !kept.unopened) return true;
     return await chooseDialog({
       title: "Some changes haven't synced",
@@ -189,7 +243,10 @@ export async function confirmLeavingUnsynced(
                 label: "Download a copy",
                 value: false,
                 tone: "secondary" as const,
-                stay: () => downloadUnsynced(unsyncedStores()),
+                stay: () => {
+                  downloadUnsynced(unsyncedStores());
+                  downloadWaiting(copies);
+                },
               },
             ]
           : []),
@@ -207,14 +264,13 @@ export async function confirmLeavingUnsynced(
  * clear preferences, cached summaries, and undo. Used by sign-out, and by joining with a code over a staff session.
  */
 export async function clearDevice(me: Me | null): Promise<void> {
-  const stores = hosted?.openStores() ?? [];
-  const names = stores.flatMap((s) => s.databaseNames());
-  const people = new Set<string>(stores.map((s) => s.principal.id));
-  if (me) people.add(me.presenceId);
+  const names = (hosted?.openStores() ?? []).flatMap((s) => s.databaseNames());
+  const people = leavingPeople(me);
   hosted?.closeAll();
   hub?.destroy();
   hub = null;
   await Promise.all([...people].map((id) => deletePersonData(id, names).catch(() => undefined)));
+  for (const id of people) forgetKeptCopy(id);
   clearDeviceStorage();
   clearUndo();
   forgetWhoAmI();

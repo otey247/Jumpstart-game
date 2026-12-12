@@ -1,6 +1,6 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["vite/client"] },
-  "include": ["src", "test", "vite.config.ts", "vite-plugin-gt-assets.ts"],
+  "include": ["src", "test", "vite.config.ts", "vite-plugin-gt-assets.ts", "vite-plugin-gt-budget.ts"],
   "exclude": ["src/sw.ts", "test/integration"]
 }

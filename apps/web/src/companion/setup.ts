@@ -6,7 +6,7 @@ import { CHALLENGE, LENS, SESSION, SESSIONS, deckSize, isSessionId, str, typeset
 import { LIMITS, isoDate, newId, nowIso, todayIso, type OfflineWorkshop } from "@gt/model";
 import { StoreError, type StoreMode } from "../store/types.ts";
 import { $, $$, IC, byId, esc, lensTile, plural, setHtml } from "./dom.ts";
-import { announce, carryToast, toast } from "./feedback.ts";
+import { announce, carryToast, toast } from "./notify.ts";
 import { confirmDialog } from "./dialogs.ts";
 import { fitChallengeCard } from "./challenge-card.ts";
 import { tablePresence } from "./header-live.ts";
@@ -14,11 +14,13 @@ import { logReset } from "./log.ts";
 import { switcherItems, workshopTitle, wsSummaryParts } from "./shell.ts";
 import {
   RENDER,
+  canChangeWorkshops,
   canEditMeta,
   canWriteTableId,
   commit,
   ctx,
   isFacilitator,
+  lockText,
   persistPrefs,
   tableById,
   ui,
@@ -116,16 +118,13 @@ const reasonHtml = (text: string): string => `<p class="reason">${IC.lock}<span>
 
 function metaReason(what: string): string {
   if (canEditMeta()) return "";
-  return reasonHtml(
-    ctx().store.grant.archived
-      ? "This workshop is archived. It can be read but not changed."
-      : `Only facilitators can change ${what}.`,
-  );
+  return reasonHtml(lockText() ?? `Only facilitators can change ${what}.`);
 }
 
 function tablesReason(): string {
   const g = ctx().store.grant;
-  if (g.archived) return reasonHtml("This workshop is archived. It can be read but not changed.");
+  const locked = lockText();
+  if (locked) return reasonHtml(locked);
   if (isFacilitator()) return "";
   if (g.role === "scribe")
     return reasonHtml(
@@ -177,27 +176,30 @@ export function renderSetup(): void {
     .join("");
   const host = byId("view-setup");
   if (!host) return;
-  const canDup = caps.createWorkshops;
-  const canImport = caps.createWorkshops || fac;
+  const live = canChangeWorkshops();
+  const canDup = caps.createWorkshops && live;
+  const canImport = (caps.createWorkshops || fac) && live;
+  const canDelete = caps.deleteWorkshop && live;
+  const canCreate = caps.createWorkshops && live;
   setHtml(
     host,
     `
     <div class="vhead">
-      <div><h1 id="setup-h">Set up the workshop</h1><p class="lead">The client, today’s session deck, the Challenge card, and the tables.</p></div>
+      <div><h1 id="setup-h" tabindex="-1">Set up the workshop</h1><p class="lead">The client, today’s session deck, the Challenge card, and the tables.</p></div>
       <div class="vhead-actions">
-        ${canDup ? `<button type="button" class="btn btn-secondary" data-act="dup-ws" title="Copies the client, Challenge card, and tables, without notes">${IC.copy}Duplicate setup</button>` : ""}
-        ${caps.deleteWorkshop ? `<button type="button" class="btn btn-ghost" data-act="del-ws">${IC.trash}Delete workshop</button>` : ""}
+        ${canDup ? `<button type="button" class="btn btn-secondary" data-act="dup-ws" data-fk="dup-ws" title="Copies the client, Challenge card, and tables, without notes">${IC.copy}Duplicate setup</button>` : ""}
+        ${canDelete ? `<button type="button" class="btn btn-ghost" data-act="del-ws" data-fk="del-ws">${IC.trash}Delete workshop</button>` : ""}
       </div>
     </div>
     <div class="setup-grid">
       <aside class="panel ws-list" aria-labelledby="wsl-h">
         <h2 id="wsl-h">Workshops</h2>
-        <div class="ws-items">${items.map((x) => `<button type="button" class="ws-item" data-act="switch-ws" data-id="${esc(x.id)}" aria-current="${x.id === w.id}"><span class="t">${esc(workshopTitle(x.client))}</span><span class="s">${esc(wsSummaryParts({ ...x, notes: null }).join(" · "))}${x.notes === null ? "" : `<br>${esc(plural(x.notes, "note"))}`}</span></button>`).join("")}</div>
+        <div class="ws-items">${items.map((x) => `<button type="button" class="ws-item" data-act="switch-ws" data-id="${esc(x.id)}" data-fk="wsi-${esc(x.id)}" aria-current="${x.id === w.id}"><span class="t">${esc(workshopTitle(x.client))}</span><span class="s">${esc(wsSummaryParts({ ...x, notes: null }).join(" · "))}${x.notes === null ? "" : `<br>${esc(plural(x.notes, "note"))}`}</span></button>`).join("")}</div>
         ${
-          caps.createWorkshops || canImport
+          canCreate || canImport
             ? `<div class="stack ws-list-actions" style="gap:8px">
-          ${caps.createWorkshops ? `<button type="button" class="btn btn-primary" data-act="new-ws">${IC.plus}New workshop</button>` : ""}
-          ${canImport ? `<button type="button" class="btn btn-secondary" data-act="import">${IC.upload}Import a backup</button>` : ""}
+          ${canCreate ? `<button type="button" class="btn btn-primary" data-act="new-ws" data-fk="new-ws">${IC.plus}New workshop</button>` : ""}
+          ${canImport ? `<button type="button" class="btn btn-secondary" data-act="import" data-fk="setup-import">${IC.upload}Import a backup</button>` : ""}
         </div>`
             : ""
         }
@@ -230,7 +232,7 @@ export function renderSetup(): void {
         <section class="panel" aria-labelledby="uc-h">
           <div class="panel-head"><div><h2 id="uc-h">${esc(CHALLENGE.back.title)}</h2><p class="sub">${esc(typeset(s.challengeNote ?? ""))}</p></div></div>
           ${w.tables.length > 1 ? `<div class="seg" role="radiogroup" aria-label="Table" style="margin-bottom:18px">${w.tables.map((t) => `<button type="button" role="radio" aria-checked="${t.id === ucTable.id}" tabindex="${t.id === ucTable.id ? 0 : -1}" data-act="uc-table" data-id="${esc(t.id)}" data-fk="uc-${esc(t.id)}">${esc(t.name)}</button>`).join("")}</div>` : ""}
-          ${canWriteTableId(ucTable.id) ? "" : reasonHtml("Only facilitators and this table’s scribes can change its use case.")}
+          ${canWriteTableId(ucTable.id) ? "" : reasonHtml(lockText() ?? "Only facilitators and this table’s scribes can change its use case.")}
           <div class="chal">
             <div><p class="guidance">${esc(typeset(CHALLENGE.back.guidance))}</p><div class="chal-lines">${challengeLinesHtml(CHALLENGE.back.lines, ucTable.useCase, "usecase", `data-table="${esc(ucTable.id)}"`, !canWriteTableId(ucTable.id))}</div></div>
             <div class="chal-preview"><div class="preview-frame" id="preview-back"></div><p class="preview-note" id="preview-back-note"></p></div>
@@ -239,7 +241,7 @@ export function renderSetup(): void {
             : ""
         }
         <section class="panel" aria-labelledby="tables-h">
-          <div class="panel-head"><div><h2 id="tables-h">Tables</h2><p class="sub">${esc(TABLES_NOTE[c.store.mode])}</p></div>${fac ? `<button type="button" class="btn btn-secondary" data-act="add-table">${IC.plus}Add table</button>` : ""}</div>
+          <div class="panel-head"><div><h2 id="tables-h">Tables</h2><p class="sub">${esc(TABLES_NOTE[c.store.mode])}</p></div>${fac ? `<button type="button" class="btn btn-secondary" data-act="add-table" data-fk="add-table">${IC.plus}Add table</button>` : ""}</div>
           ${tablesReason()}
           <div class="tables">${tables}</div>
         </section>
@@ -415,7 +417,7 @@ export function switchWorkshop(id: string): void {
 
 export async function newWorkshop(): Promise<void> {
   const c = ctx();
-  if (!c.store.capabilities.createWorkshops) return;
+  if (!c.store.capabilities.createWorkshops || !canChangeWorkshops()) return;
   try {
     const created = await c.store.createWorkshop();
     carryToast("New workshop created", "f-client");
@@ -427,7 +429,7 @@ export async function newWorkshop(): Promise<void> {
 
 export async function duplicateWorkshop(): Promise<void> {
   const c = ctx();
-  if (!c.store.capabilities.createWorkshops) return;
+  if (!c.store.capabilities.createWorkshops || !canChangeWorkshops()) return;
   const w = ws();
   const now = nowIso();
   const copy: OfflineWorkshop = {
@@ -459,7 +461,7 @@ export async function duplicateWorkshop(): Promise<void> {
 
 export async function deleteWorkshop(): Promise<void> {
   const c = ctx();
-  if (!c.store.capabilities.deleteWorkshop) return;
+  if (!c.store.capabilities.deleteWorkshop || !canChangeWorkshops()) return;
   const w = ws();
   const ok = await confirmDialog({
     title: `Delete ${w.client || "this workshop"}?`,

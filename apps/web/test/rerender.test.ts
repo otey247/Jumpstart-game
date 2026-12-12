@@ -4,6 +4,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { newId, normalizeEntry, nowIso, type Entry } from "@gt/model";
+import { refreshWorkshops } from "../src/companion/shell.ts";
 import type { LocalStore } from "../src/store/local-store.ts";
 import { $, $$, T1, T2, click, fill, harness, text, value, type Harness } from "./helpers.ts";
 
@@ -167,5 +168,120 @@ describe("another device's change", () => {
     remoteNote(other);
     h.flush();
     expect(($("details.reg-how") as HTMLDetailsElement).open).toBe(false);
+  });
+
+  it("keeps focus on the view's heading, where opening the view put it", () => {
+    h = harness();
+    const facilitator = h.device("facilitator");
+    const other = h.device("facilitator", { id: "p_other" });
+    h.mount(facilitator, "log");
+    const views = [
+      ["setup", "setup-h"],
+      ["board", "board-h"],
+      ["harvest", "harvest-h"],
+      ["spotlight", "spot-h"],
+      ["log", "log-h"],
+    ] as const;
+    for (const [view, heading] of views) {
+      click(`.tab[data-view="${view}"]`);
+      expect(document.activeElement?.id, view).toBe(heading);
+      remoteNote(other);
+      h.flush();
+      expect(document.activeElement?.id, `${view} after another device's change`).toBe(heading);
+      // In a browser a heading holds focus only with a tabindex.
+      expect(document.activeElement?.getAttribute("tabindex"), view).toBe("-1");
+    }
+
+    // A view that says why some things can't be changed keeps focus on its heading too.
+    const scribe = h.device("scribe");
+    h.mount(scribe, "log");
+    click('.tab[data-view="setup"]');
+    expect($$("#view-setup .reason").length).toBeGreaterThan(0);
+    expect(document.activeElement?.id).toBe("setup-h");
+    remoteNote(other);
+    h.flush();
+    expect(document.activeElement?.id).toBe("setup-h");
+    expect(document.activeElement?.getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("keeps focus on whichever control had it, in every view", () => {
+    // What a re-render finds the control again by: its focus key, else its id.
+    const keyOf = (el: Element | null): string =>
+      el instanceof HTMLElement && el !== document.body
+        ? (el.dataset.fk ?? (el.id || `${el.tagName.toLowerCase()} "${el.textContent?.trim().slice(0, 40) ?? ""}"`))
+        : "nothing";
+    // One control of each kind: the Log's card buttons, say, or each note's Star on the Board, are one kind.
+    const kindOf = (el: HTMLElement): string =>
+      el.dataset.act
+        ? `act:${el.dataset.act}:${el.dataset.view ?? ""}`
+        : el.dataset.bind
+          ? `bind:${el.dataset.bind}`
+          : `key:${keyOf(el)}`;
+    const FOCUSABLE =
+      "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], summary, [tabindex]:not([tabindex='-1']):not([disabled])";
+    const lost: string[] = [];
+    const cases = [
+      ...(["facilitator", "scribe"] as const).flatMap((role) =>
+        (["setup", "log", "spotlight", "board", "harvest"] as const).map((view) => ({ role, view, draw: false })),
+      ),
+      // With a card out, Spotlight offers more.
+      { role: "facilitator", view: "spotlight", draw: true } as const,
+      { role: "scribe", view: "spotlight", draw: true } as const,
+    ];
+    for (const { role, view, draw } of cases) {
+      h?.destroy();
+      h = harness();
+      const other = h.device("facilitator", { id: "p_other" });
+      h.mount(h.device(role), view);
+      if (draw) click("#sp-draw");
+      const label = `${role} ${view}${draw ? " with a card out" : ""}`;
+      let redrawn = 0;
+      const host = $(`#view-${view}`);
+      const onScreen = (): HTMLElement[] =>
+        [...host.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+          (el) => !el.closest("[hidden]") && !el.closest("details:not([open]) > :not(summary)"),
+        );
+      const kinds = [...new Set(onScreen().map(kindOf))];
+      for (const kind of kinds) {
+        // The control of this kind as it is on screen now: the view may have been drawn again since.
+        const el = onScreen().find((x) => kindOf(x) === kind);
+        if (!el) continue;
+        el.focus();
+        // A control that is turned off (a scribe's session decks) takes no focus.
+        if (document.activeElement !== el) continue;
+        const before = keyOf(el);
+        // Another device edits a note at each of two tables: the view is drawn again, and nothing comes or goes.
+        for (const table of [T1, T2]) {
+          const note = other.workshop.entries.find((e) => e.table === table)!;
+          note.text = note.text.endsWith(" (edited)") ? note.text.slice(0, -9) : `${note.text} (edited)`;
+        }
+        other.touch();
+        h.flush();
+        if (!el.isConnected) redrawn++;
+        const after = keyOf(document.activeElement);
+        if (after !== before) lost.push(`${label}: ${before} -> ${after}`);
+      }
+      expect(kinds.length, label).toBeGreaterThan(0);
+      // The Log draws again only the parts that changed; every other view is drawn again whole.
+      if (view !== "log") expect(redrawn, `${label}: another device's change draws the view again`).toBeGreaterThan(0);
+    }
+    expect(lost).toEqual([]);
+  });
+
+  it("moves focus to the view's heading when the change takes the focused control away", async () => {
+    h = harness();
+    h.workspace.seed("sample", "ws_second", { tableIds: [T1, T2], now: h.clock.t });
+    const scribe = h.device("scribe");
+    h.mount(scribe, "setup");
+    await refreshWorkshops();
+    // A scribe's Setup says why some things can't be changed, but nothing about the list of workshops.
+    expect($$("#view-setup .reason").length).toBeGreaterThan(0);
+    $('[data-act="switch-ws"][data-id="ws_second"]').focus();
+
+    // The other workshop is deleted on another device.
+    h.workspace.remove("ws_second");
+    await refreshWorkshops();
+    expect($$('[data-act="switch-ws"][data-id="ws_second"]')).toEqual([]);
+    expect(document.activeElement?.id).toBe("setup-h");
   });
 });

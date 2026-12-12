@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "icons": "node scripts/build-icons.mjs",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.sw.json && tsc -p test/integration/tsconfig.json"
   },
   "dependencies": {

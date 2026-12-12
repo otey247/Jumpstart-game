@@ -7,8 +7,8 @@ import { signOut } from "../app/session.ts";
 import { roomHref } from "../pages/room/hrefs.ts";
 import type { PresenceEntry } from "../store/types.ts";
 import { mountClock } from "./clock.ts";
-import { IC, byId, esc, keepFocus, plural } from "./dom.ts";
-import { announce, toast } from "./feedback.ts";
+import { IC, byId, esc, keepFocus, plural } from "./basics.ts";
+import { announce, toast } from "./notify.ts";
 import {
   ROLE_WORD,
   accountPanelHtml,

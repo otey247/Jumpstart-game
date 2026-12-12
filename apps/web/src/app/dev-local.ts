@@ -11,7 +11,7 @@
 import { GAME } from "@gt/content";
 import { isId, type Grant, type Role } from "@gt/model";
 import { currentCompanion } from "../companion/index.ts";
-import { esc } from "../companion/dom.ts";
+import { esc } from "../companion/basics.ts";
 import { isViewId } from "../companion/prefs.ts";
 import { participantHref, roomHref } from "../pages/room/hrefs.ts";
 import type { LocalStore } from "../store/local-store.ts";

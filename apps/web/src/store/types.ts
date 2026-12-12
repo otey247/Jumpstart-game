@@ -126,14 +126,32 @@ export interface PresenceEntry {
   view: string | null;
 }
 
+/** What a recovery copy holds that the workshop didn't take. The rest of its backup is there so the file merges. */
+export interface RecoveryHeld {
+  /** Notes, by id. */
+  entries: string[];
+  /** Tables whose players or use case changed, by id. */
+  tables: string[];
+  /** The workshop's client, date, session deck, or Challenge card. */
+  meta: boolean;
+}
+
 /**
- * What this device had of the workshop when the server refused one of its changes. The server's copy is unchanged;
- * this copy is kept on the device so the person can download it and nothing typed here is lost.
+ * The changes this device made that the workshop didn't take: refused by the server, made in a workshop that was
+ * archived or a table taken from this person meanwhile, or never confirmed before the session ended. The server's
+ * copy is unchanged; this copy is kept on the device so the person can download it and nothing typed here is lost.
+ * Changes keep collecting in one copy until it is downloaded.
  */
 export interface RecoveryCopy {
-  /** When the copy was taken, ISO, device time. */
+  /** When the first change in it was kept, ISO, device time. It names the copy. */
   savedAt: string;
-  /** The workshop as this device had it, in the companion's backup format (download it as JSON). */
+  /** When the person downloaded it, or null: until then the notice comes back on every visit. */
+  downloadedAt: string | null;
+  held: RecoveryHeld;
+  /**
+   * The held notes with the tables they belong to, and the workshop's details, in the companion's backup format:
+   * Import a backup, then Merge into this workshop, adds the notes back.
+   */
   backup: OfflineBackup;
 }
 
@@ -164,10 +182,12 @@ export interface StoreEvents {
   /** The set of connected people changed. */
   presence: PresenceEntry[];
   /**
-   * The server refused a change from this device: a recovery copy was kept first (recoveryCopy() returns it), then
-   * the refused part of the workshop was reloaded from the server. Show RECOVERY_NOTICE with a Download action.
+   * Changes the workshop didn't take were kept in the recovery copy (recoveryCopy() returns it), and the refused part
+   * of the workshop was reloaded from the server; or the copy was downloaded; or (null) every change in it has
+   * reached the workshop since, and it is gone. Show RECOVERY_NOTICE with a Download action while one is not
+   * downloaded.
    */
-  recovery: RecoveryCopy;
+  recovery: RecoveryCopy | null;
   /**
    * The workshop (tableId null) or one table (its id) was deleted on the server. The store dropped it; for the
    * whole workshop it stopped syncing and removed this device's copy.
@@ -280,6 +300,8 @@ export interface CompanionStore {
   hasUnsyncedChanges(): boolean;
   /** The newest recovery copy kept for this workshop on this device, or null. See the "recovery" event. */
   recoveryCopy(): RecoveryCopy | null;
+  /** The person downloaded this copy: it stops coming back, and later changes start a new one. */
+  recoveryDownloaded(copy: RecoveryCopy): void;
 
   // ---------------------------------------------------------------- workshops
   /** The viewer's workshops for the switcher, this one included. */

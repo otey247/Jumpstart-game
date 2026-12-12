@@ -2,9 +2,9 @@
 // focus, submit, and toggle listeners, and the keyboard shortcuts. Every listener is tied to the mount's
 // AbortController, so unmounting removes them all.
 
-import { BACKUP_MESSAGES } from "@gt/model";
+import { BACKUP_MAX_BYTES, BACKUP_MESSAGES } from "@gt/model";
 import { OUTCOMES, TAGS, isEntryTypeId, isLensId, isOutcomeId, isTagId, str } from "@gt/content";
-import { $, $$, byFocusKey, byId, fieldValue, keepFocus } from "./dom.ts";
+import { $, $$, byFocusKey, byId, fieldValue, keepFocus } from "./basics.ts";
 import { renderBoard, setBoardOpt } from "./board.ts";
 import {
   anyDialogOpen,
@@ -29,7 +29,7 @@ import {
   renderHarvest,
   setHarvestOpt,
 } from "./harvest.ts";
-import { handleImportText, startImport } from "./importer.ts";
+import { handleImportText, startImport, tooLargeHere } from "./importer.ts";
 import { dismissSuggestion, logSuggestion } from "./inbox.ts";
 import {
   chooseLogTable,
@@ -196,14 +196,12 @@ export const ACTS: Readonly<Record<string, Act>> = Object.freeze({
 const isTyping = (el: Element | null): boolean =>
   !!el && ((el as HTMLElement).isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 
-/** The largest backup file read into memory. Larger files are refused before they are read. */
-const MAX_BACKUP_BYTES = 32 * 1024 * 1024;
-
+/** Read a chosen backup file. Files larger than any import reads (BACKUP_MAX_BYTES) are refused before they are read. */
 function onFileChosen(input: HTMLInputElement): void {
   const f = input.files?.[0];
   if (!f) return;
-  if (f.size > MAX_BACKUP_BYTES) {
-    toast(BACKUP_MESSAGES.tooLarge);
+  if (f.size > BACKUP_MAX_BYTES) {
+    toast(tooLargeHere());
     return;
   }
   f.text().then(handleImportText, () => toast(BACKUP_MESSAGES.notJson));

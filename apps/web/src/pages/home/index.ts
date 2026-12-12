@@ -3,15 +3,16 @@
 // "Join with a code". Offline, staff see the workshops saved on this device.
 
 import { SESSION, SESSIONS } from "@gt/content";
-import { LIMITS } from "@gt/model";
-import { IC, esc } from "../../companion/dom.ts";
-import { announce, showCarriedToast, toast } from "../../companion/feedback.ts";
+import { BACKUP_MAX_BYTES, LIMITS } from "@gt/model";
+import { IC, esc } from "../../companion/basics.ts";
+import { announce, showCarriedToast, toast } from "../../companion/notify.ts";
 import { ApiError, workshopsApi, type WorkshopDto } from "../../app/api.ts";
 import { devSignIn, safePath, signInHref, whoAmI, type WhoAmI } from "../../app/auth.ts";
 import { cachedWorkshops, forgetWorkshop, rememberWorkshops, type CachedWorkshop } from "../../app/offline.ts";
 import type { Page, PageContext } from "../../app/router.ts";
 import type { StaffMe } from "../../store/remote/me.ts";
 import { deleteWorkshopData } from "../../store/remote/persistence.ts";
+import { mountKeptCopies } from "../shared/recovery.ts";
 import {
   addDays,
   appBarHtml,
@@ -41,7 +42,6 @@ const ROLE_WORD: Readonly<Record<string, string>> = {
   scribe: "Scribe",
   participant: "Participant",
 };
-const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
 const MAX_RETENTION_DAYS = 365;
 
 const rowOf = (w: WorkshopDto): Row => ({ ...w, tables: w.tables.length });
@@ -134,6 +134,14 @@ function signedOutView(root: HTMLElement, who: WhoAmI, next: string, signal: Abo
       : ""
   }
 </main>${liveRegionsHtml()}`;
+  // A guest whose session ended lands here: changes their device couldn't save are offered until downloaded.
+  const main = root.querySelector<HTMLElement>("#main");
+  if (main)
+    signal.addEventListener(
+      "abort",
+      mountKeptCopies(main, (ref) => ref.guest),
+      { once: true },
+    );
   const form = root.querySelector<HTMLFormElement>("#dev-form");
   form?.addEventListener(
     "submit",
@@ -213,6 +221,17 @@ Table 4</textarea></div>
   </section>
 </main>${liveRegionsHtml()}`;
   wireAppBar(root, signal);
+  // Changes kept for a workshop this person can no longer open: no other page offers them. Offered once the list
+  // says which those are (offline, as this device last had it).
+  const main = root.querySelector<HTMLElement>("#main");
+  let offered = false;
+  const offerKept = (): void => {
+    if (offered || !main || signal.aborted) return;
+    offered = true;
+    const known = new Set(rows.map((w) => w.id));
+    const off = mountKeptCopies(main, (ref) => ref.personId === me.presenceId && !known.has(ref.workshopId));
+    signal.addEventListener("abort", off, { once: true });
+  };
 
   const listEl = root.querySelector<HTMLElement>("#ws-list")!;
   const stateEl = root.querySelector<HTMLElement>("#home-state")!;
@@ -300,9 +319,11 @@ Table 4</textarea></div>
         rows = list.map(rowOf);
         rememberWorkshops(me, list.map(cachedOf));
         renderList();
+        offerKept();
       },
       (err: unknown) => {
         if (signal.aborted) return;
+        offerKept();
         if (err instanceof ApiError && err.status === 0) {
           isOffline = true;
           renderList();
@@ -476,7 +497,7 @@ Table 4</textarea></div>
       void (async () => {
         let backup: unknown;
         try {
-          backup = JSON.parse(await readFileText(file, MAX_BACKUP_BYTES)) as unknown;
+          backup = JSON.parse(await readFileText(file, BACKUP_MAX_BYTES)) as unknown;
         } catch (e) {
           toast(
             e instanceof SyntaxError
@@ -506,5 +527,6 @@ Table 4</textarea></div>
 
   renderList();
   if (!offline) load();
+  else offerKept();
   showCarriedToast();
 }

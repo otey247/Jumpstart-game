@@ -12,7 +12,7 @@ import { fitChallengeCard } from "../../companion/challenge-card.ts";
 import { mountClock } from "../../companion/clock.ts";
 import { IC, cardHtml, esc, keepFocus, setHtml, zoneName, zoneTile } from "../../companion/dom.ts";
 import { entryCode, typeLabel, zoneOf } from "../../companion/entries.ts";
-import { announce, bannerAnnouncement, toast } from "../../companion/feedback.ts";
+import { announce, bannerAnnouncement, toast } from "../../companion/notify.ts";
 import { ROLE_WORD, accountPanelHtml, wirePopover } from "../../companion/people.ts";
 import { StoreError, type CompanionStore, type SuggestionKind } from "../../store/types.ts";
 import { participantHref } from "../room/hrefs.ts";

@@ -2,9 +2,10 @@
 // and toasts the companion's feedback writes to, and taking a workshop's store for as long as the page is open.
 
 import { signOut } from "../../app/session.ts";
+import { notOpenedCopy } from "../../app/state-page.ts";
 import { acquireStore } from "../../app/store-factory.ts";
-import { esc } from "../../companion/dom.ts";
-import { toast } from "../../companion/feedback.ts";
+import { esc } from "../../companion/basics.ts";
+import { toast } from "../../companion/notify.ts";
 import type { CompanionStore } from "../../store/types.ts";
 
 export function setTitle(text: string): void {
@@ -25,6 +26,7 @@ export function statePageHtml(title: string, body: string, link: { href: string;
 /** The live regions and toast stack the companion's announce() and toast() write to. */
 export const liveRegionsHtml = (): string => `<div class="toasts" id="toasts"></div>
 <div class="sr-only" id="sr-status" aria-live="polite" aria-atomic="true"></div>
+<div class="sr-only" id="sr-notice" aria-live="polite" aria-atomic="true"></div>
 <div class="sr-only" id="sr-timer" aria-live="assertive" aria-atomic="true"></div>`;
 
 /**
@@ -60,17 +62,11 @@ export function withWorkshopStore(
       root.innerHTML = "";
       close = open(lease.store);
     },
-    () => {
+    (err: unknown) => {
       if (gone) return;
-      setTitle("This page isn't available");
-      root.innerHTML = statePageHtml(
-        "This page isn't available",
-        "This workshop can't be opened right now. Try again.",
-        {
-          href: "/",
-          label: "Go to the start page",
-        },
-      );
+      const copy = notOpenedCopy(err);
+      setTitle(copy.title);
+      root.innerHTML = statePageHtml(copy.title, copy.body, { href: "/", label: "Go to the start page" });
     },
   );
   return {

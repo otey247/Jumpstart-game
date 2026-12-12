@@ -3,7 +3,7 @@
 
 import { SESSION } from "@gt/content";
 import type { Principal, SyncStatus } from "../store/types.ts";
-import { $, $$, IC, byId, esc, fmtDate, keepFocus, plural } from "./dom.ts";
+import { $, $$, IC, byId, esc, fmtDate, focusSpot, keepFocus, plural, refocusDropped } from "./basics.ts";
 import { announce, bannerAnnouncement, updateUndoButtons } from "./feedback.ts";
 import {
   accountSlotHtml,
@@ -16,7 +16,19 @@ import {
 } from "./header-live.ts";
 import { isGuest } from "./people.ts";
 import { VIEWS, isViewId, type ViewId } from "./prefs.ts";
-import { RENDER, ctx, isFacilitator, isMounted, persistPrefs, tableById, ui, ws } from "./state.ts";
+import {
+  LOCK_TEXT,
+  RENDER,
+  canChangeWorkshops,
+  ctx,
+  isFacilitator,
+  isMounted,
+  persistPrefs,
+  tableById,
+  ui,
+  writeLock,
+  ws,
+} from "./state.ts";
 
 const TABS: ReadonlyArray<{ view: ViewId; label: string; key: string }> = [
   { view: "setup", label: "Setup", key: "S" },
@@ -68,6 +80,7 @@ export function shellHtml(): string {
 </main>
 <div class="toasts" id="toasts"></div>
 <div class="sr-only" id="sr-status" aria-live="polite" aria-atomic="true"></div>
+<div class="sr-only" id="sr-notice" aria-live="polite" aria-atomic="true"></div>
 <div class="sr-only" id="sr-timer" aria-live="assertive" aria-atomic="true"></div>
 <dialog class="drawer" id="drawer" aria-labelledby="drawer-title"></dialog>
 <dialog class="modal" id="modal" aria-labelledby="modal-title"></dialog>
@@ -110,7 +123,7 @@ const STATUS: Record<SyncStatus, { text: string; problem: boolean }> = {
 };
 
 /** A guest has no sign-in: their session ends with their code (revoked or expired) or their table. */
-const GUEST_ENDED = "Your session has ended. Ask the facilitator for a new code.";
+const GUEST_ENDED = LOCK_TEXT.endedGuest;
 
 /** What the status says to this person: a guest whose session ended is told how to get back in. */
 export function statusText(s: SyncStatus, principal: Pick<Principal, "role" | "tableId">): string {
@@ -212,8 +225,9 @@ function fillWsMenu(): void {
   const c = ctx();
   const here = ws().id;
   const items = switcherItems();
-  const canCreate = c.store.capabilities.createWorkshops;
-  const canImport = canCreate || isFacilitator();
+  const live = canChangeWorkshops();
+  const canCreate = c.store.capabilities.createWorkshops && live;
+  const canImport = (c.store.capabilities.createWorkshops || isFacilitator()) && live;
   m.innerHTML =
     `<div class="menu-label">Workshops</div>` +
     items
@@ -293,10 +307,15 @@ export function setView(v: ViewId, { focus = false } = {}): void {
 
 export function rerender(): void {
   if (!isMounted()) return;
+  const view = ctx().view;
+  const host = byId(`view-${view}`);
+  const spot = focusSpot(host);
   renderHeader();
-  const render = RENDER[ctx().view];
+  const render = RENDER[view];
   keepFocus(() => render?.());
   updateUndoButtons();
+  // A change (a lock, most often) took away the focused control: focus goes to what says why, else the heading.
+  refocusDropped(spot, host, byId(VIEW_HEADINGS[view]), writeLock() !== null);
 }
 
 export { VIEWS };

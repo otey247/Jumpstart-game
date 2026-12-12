@@ -219,7 +219,7 @@ export function renderBoard(): void {
     host,
     `
     <div class="vhead">
-      <div><h1 id="board-h">${esc(LABELS.answersView || "Answers by lens")}</h1><p class="lead">${esc(o.session === "all" ? "All sessions" : sessionName)} · ${plural(visible.length, "note")}${w.client ? ` · ${esc(w.client)}` : ""}</p></div>
+      <div><h1 id="board-h" tabindex="-1">${esc(LABELS.answersView || "Answers by lens")}</h1><p class="lead">${esc(o.session === "all" ? "All sessions" : sessionName)} · ${plural(visible.length, "note")}${w.client ? ` · ${esc(w.client)}` : ""}</p></div>
       <div class="filters">
         <div class="field"><label class="label" for="bf-session">Session</label><select class="input" id="bf-session" data-bind="board-session" data-fk="bf-session"><option value="current" ${o.session !== "all" ? "selected" : ""}>${esc(sessionName)}</option><option value="all" ${o.session === "all" ? "selected" : ""}>All sessions</option></select></div>
         ${w.tables.length > 1 ? `<div class="field"><label class="label" for="bf-table">Table</label><select class="input" id="bf-table" data-bind="board-table" data-fk="bf-table"><option value="all">All tables</option>${w.tables.map((t) => `<option value="${esc(t.id)}" ${o.table === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></div>` : ""}
@@ -229,13 +229,13 @@ export function renderBoard(): void {
       </div>
     </div>
     <details class="panel checks-wrap" id="board-checks" ${o.checks ? "open" : ""}>
-      <summary class="checks-sum"><span class="h">Host checklist</span><span class="muted">${anchors.filter((a) => a.n).length} of ${anchors.length} anchor cards answered${thin.length ? ` · ${plural(thin.length, "thin lens", "thin lenses")}` : ""}${signals.length ? ` · ${plural(signals.length, "signal")}` : ""}</span></summary>
+      <summary class="checks-sum" data-fk="checks-sum"><span class="h">Host checklist</span><span class="muted">${anchors.filter((a) => a.n).length} of ${anchors.length} anchor cards answered${thin.length ? ` · ${plural(thin.length, "thin lens", "thin lenses")}` : ""}${signals.length ? ` · ${plural(signals.length, "signal")}` : ""}</span></summary>
       <div class="checks">
       <div><h2>Anchor cards: ${esc(sessionName)}</h2><ul class="anchors">${anchors.map((a) => `<li class="anchor ${a.n ? "is-done" : ""}"><span class="mk" aria-hidden="true">${a.n ? IC.check : ""}</span><span class="c">${esc(a.code)}</span><span>${esc(typeset(a.title))}</span><span class="ct">${a.n ? plural(a.n, "note") : "Not answered yet"}</span></li>`).join("")}</ul></div>
       <div><h2>Thin lenses and signals</h2><div class="signals">${thin.length ? `<p><b>Fewer than two answers:</b> ${thin.map((t) => `${esc(t.lens.name)} (${t.n})`).join(", ")}. ${esc(signalAdvice(hostSignal(/fewer than two answers/i)))}</p>` : `<p>Every lens in this session has at least two answers.</p>`}${signals.map((s) => `<p><b>${esc(s.fact)}</b> ${esc(signalAdvice(s.text))}</p>`).join("")}</div></div>
     </div>
     </details>
-    <div class="board" role="region" aria-label="Lens zones" tabindex="0" data-scroll-key="board">${colHtml}</div>`,
+    <div class="board" role="region" aria-label="Lens zones" tabindex="0" data-scroll-key="board" data-fk="board-zones">${colHtml}</div>`,
   );
 }
 RENDER.board = renderBoard;

@@ -441,13 +441,4 @@ export function buildCsv(w: Workshop, opts?: Partial<HarvestOpts> | null): strin
 
 // ---------------------------------------------------------------- file names
 
-export function slug(s: unknown): string {
-  return (
-    str(s)
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "workshop"
-  );
-}
-
-export const fileBase = (w: Workshop): string => `ground-truth-${slug(w.client)}-${w.date}`;
+export { fileBase, slug } from "./file-names.ts";

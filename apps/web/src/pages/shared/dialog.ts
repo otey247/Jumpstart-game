@@ -1,6 +1,6 @@
 // Dialogs of the pages' own (these pages have no companion shell), and saving and reading files.
 
-import { esc } from "../../companion/dom.ts";
+import { esc } from "../../companion/basics.ts";
 
 export interface DialogChoice<T> {
   label: string;

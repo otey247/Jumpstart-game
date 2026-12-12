@@ -2,11 +2,22 @@
 
 import { ACTION, FIND_GROUPS, GAME, LABELS, SESSIONS, ZONES, typeset } from "@gt/content";
 import { LIMITS, toOfflineBackup, type Entry, type Role } from "@gt/model";
-import { IC, byId, esc, plural, setHtml } from "./dom.ts";
-import { toast } from "./feedback.ts";
+import { IC, byId, esc, plural, setHtml } from "./basics.ts";
+import { toast } from "./notify.ts";
 import { buildCsv, buildMarkdown, fileBase, harvestOptions, harvestScope, mdToHtml } from "./harvest-export.ts";
 import type { HarvestOpts } from "./prefs.ts";
-import { RENDER, canWriteEntry, commit, ctx, entryById, isFacilitator, persistPrefs, ui, ws } from "./state.ts";
+import {
+  RENDER,
+  canChangeWorkshops,
+  canWriteEntry,
+  commit,
+  ctx,
+  entryById,
+  isFacilitator,
+  persistPrefs,
+  ui,
+  ws,
+} from "./state.ts";
 
 export function harvestOpts(): HarvestOpts {
   const c = ctx();
@@ -144,13 +155,13 @@ export function renderHarvest(): void {
   const o = harvestOpts();
   const { list, hidden, all } = harvestScope(w, o);
   const finds = list.filter((e) => e.type === "find-out").sort((a, b) => (a.at < b.at ? -1 : 1));
-  const canImport = c.store.capabilities.createWorkshops || isFacilitator();
+  const canImport = (c.store.capabilities.createWorkshops || isFacilitator()) && canChangeWorkshops();
   const anyLocked = finds.some((e) => !canWriteEntry(e));
   const role = c.store.grant.role;
   setHtml(
     host,
     `
-    <div class="vhead"><div><h1 id="harvest-h">Harvest</h1><p class="lead">Answers grouped by lens, with the deliverables each lens feeds, ready to paste into the working drafts.</p></div></div>
+    <div class="vhead"><div><h1 id="harvest-h" tabindex="-1">Harvest</h1><p class="lead">Answers grouped by lens, with the deliverables each lens feeds, ready to paste into the working drafts.</p></div></div>
     <div class="harvest-grid">
       <aside class="panel export" aria-labelledby="exp-h">
         <h2 id="exp-h">${esc(LABELS.export || "Export answers")}</h2>
@@ -162,16 +173,16 @@ export function renderHarvest(): void {
             : `<div><label class="check"><input type="checkbox" id="hv-conf" data-bind="hv-conf" data-fk="hv-conf" ${o.conf ? "checked" : ""}> Include confidential notes</label>
         <p class="export-note">${hidden ? `${plural(hidden, "confidential note")} left out of Markdown and CSV.` : o.conf && all.some((e) => e.confidential) ? "Confidential notes are included. Check the export before it leaves the room." : "Markdown and CSV leave confidential notes out unless you include them."}</p></div>
         <div class="stack export-buttons" style="gap:8px">
-          <button type="button" class="btn btn-primary" data-act="dl-md">${IC.download}Download Markdown</button>
-          <button type="button" class="btn btn-secondary" data-act="copy-md">${IC.copy}Copy Markdown</button>
-          <button type="button" class="btn btn-secondary" data-act="dl-csv">${IC.download}Download CSV</button>
-          <button type="button" class="btn btn-secondary" data-act="print">${IC.print}Print</button>
+          <button type="button" class="btn btn-primary" data-act="dl-md" data-fk="dl-md">${IC.download}Download Markdown</button>
+          <button type="button" class="btn btn-secondary" data-act="copy-md" data-fk="copy-md">${IC.copy}Copy Markdown</button>
+          <button type="button" class="btn btn-secondary" data-act="dl-csv" data-fk="dl-csv">${IC.download}Download CSV</button>
+          <button type="button" class="btn btn-secondary" data-act="print" data-fk="hv-print">${IC.print}Print</button>
         </div>
         <div class="stack" style="gap:8px;border-top:1px solid var(--line);padding-top:16px">
           <h2 class="h2" style="font-size:16px">Backup</h2>
           <p class="export-note">${esc(BACKUP_NOTE[role])}</p>
-          <button type="button" class="btn btn-secondary" data-act="dl-json">${IC.download}Download backup (JSON)</button>
-          ${canImport ? `<button type="button" class="btn btn-secondary" data-act="import">${IC.upload}Import a backup</button>` : ""}
+          <button type="button" class="btn btn-secondary" data-act="dl-json" data-fk="dl-json">${IC.download}Download backup (JSON)</button>
+          ${canImport ? `<button type="button" class="btn btn-secondary" data-act="import" data-fk="hv-import">${IC.upload}Import a backup</button>` : ""}
         </div>`
         }
       </aside>
@@ -179,7 +190,7 @@ export function renderHarvest(): void {
         <section class="panel" aria-labelledby="reg-h">
           <div class="panel-head"><div><h2 id="reg-h">${esc(ZONES.findOut.name)} register</h2><p class="sub">Give every question an owner in the room, a group, and when it is due. Changes flow into the export.</p></div><span class="muted tnum nowrap">${plural(finds.length, "item")}</span></div>
           ${anyLocked ? `<p class="reason">${IC.lock}<span>${esc("A table’s scribe or a facilitator fills in that table’s questions.")}</span></p>` : ""}
-          <details class="reg-how" id="reg-how"${c.regHowOpen ? " open" : ""}><summary>How the three groups work</summary><p>${esc(typeset(ZONES.findOut.h.becomes))}</p></details>
+          <details class="reg-how" id="reg-how"${c.regHowOpen ? " open" : ""}><summary data-fk="reg-how">How the three groups work</summary><p>${esc(typeset(ZONES.findOut.h.becomes))}</p></details>
           <div class="reg">${finds.length ? finds.map(registerItem).join("") : `<p class="empty">No Find out notes${o.session === "all" ? "" : " in this session"} yet.</p>`}</div>
         </section>
         <article class="doc" id="harvest-doc" aria-label="Harvest preview"></article>

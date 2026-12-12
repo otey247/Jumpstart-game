@@ -642,9 +642,18 @@ export abstract class StoreCore implements CompanionStore {
     return doc ? readSuggestions(doc) : [];
   }
 
+  /** Whether this device may write a document now, as the documents' source says (a hosted session may have ended). */
+  protected writable(ref: DocRef): boolean {
+    try {
+      return canWrite(this.src.access(ref));
+    } catch {
+      return false;
+    }
+  }
+
   decideSuggestion(tableId: string, suggestionId: string, decision: SuggestionDecisionInput): boolean {
     const ref = this.privateRef(tableId);
-    if (!canWrite(docAccessSafe(this.grant, ref))) return false;
+    if (!this.writable(ref)) return false;
     const doc = this.src.doc(ref);
     if (!doc) return false;
     return writeDecision(
@@ -695,7 +704,7 @@ export abstract class StoreCore implements CompanionStore {
   /** On its own, a device drives every Spotlight it shows and may write. RemoteStore narrows it to one device. */
   drivesSpotlight(tableId: string): boolean {
     if (this.shownSpotlight !== tableId) return false;
-    return canWrite(docAccessSafe(this.grant, { kind: "spotlight", workshopId: this.workshopId, tableId }));
+    return this.writable({ kind: "spotlight", workshopId: this.workshopId, tableId });
   }
 
   /** An in-memory store has nothing waiting for a server. RemoteStore answers for its documents. */
@@ -703,10 +712,23 @@ export abstract class StoreCore implements CompanionStore {
     return false;
   }
 
-  /** Only a hosted store keeps recovery copies. */
+  /** The recovery copy the notice shows. Only a hosted store keeps them; tests can act one out on LocalStore. */
+  protected recovery$: RecoveryCopy | null = null;
+
   recoveryCopy(): RecoveryCopy | null {
-    return null;
+    return this.recovery$;
   }
+
+  recoveryDownloaded(copy: RecoveryCopy): void {
+    const kept = this.recovery$;
+    if (!kept || kept.savedAt !== copy.savedAt || kept.downloadedAt) return;
+    this.recovery$ = { ...kept, downloadedAt: new Date().toISOString() };
+    this.onRecoveryDownloaded(this.recovery$);
+    this.emitter.emit("recovery", this.recovery$);
+  }
+
+  /** Keep the downloaded mark (RemoteStore saves it on the device). */
+  protected onRecoveryDownloaded(_copy: RecoveryCopy): void {}
 
   // ---------------------------------------------------------------- workshops
 

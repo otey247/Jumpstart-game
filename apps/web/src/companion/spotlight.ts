@@ -60,6 +60,7 @@ import {
   commit,
   ctx,
   entryById,
+  lockText,
   persistPrefs,
   tableById,
   ui,
@@ -684,7 +685,7 @@ export function renderSpotlight(): void {
     capture = run
       ? `<section class="panel stack" aria-labelledby="spp-h"><h2 id="spp-h">Who is playing?</h2><p class="muted">Spotlight names each player in turn. Add the players at ${esc(table.name)}, in turn order.</p>
       <div class="field"><label class="label" for="sp-players">Players in turn order <span class="lbl-note">(comma separated)</span></label><input class="input" id="sp-players" data-fk="sp-players" maxlength="4000" placeholder="For example: Priya, Sam, Jordan, Alex" autocomplete="off"></div>
-      <div><button type="button" class="btn btn-primary" data-act="sp-set-players">Save players</button></div></section>`
+      <div><button type="button" class="btn btn-primary" data-act="sp-set-players" data-fk="sp-set-players">Save players</button></div></section>`
       : `<section class="panel stack" aria-labelledby="spp-h"><h2 id="spp-h">Who is playing?</h2><p class="muted">The players at ${esc(table.name)} haven’t been added yet.</p></section>`;
   } else if (cur && run) {
     const outBtns = (): string =>
@@ -752,7 +753,7 @@ export function renderSpotlight(): void {
   const hasNext = spotlightHasNextGame(sp);
   const follow = run
     ? ""
-    : reasonHtml("A facilitator or this table’s scribe runs its Spotlight. You follow it live here.");
+    : reasonHtml(lockText() ?? "A facilitator or this table’s scribe runs its Spotlight. You follow it live here.");
   const stageNotice =
     run && !cur && players.length && !left
       ? hasNext
@@ -762,7 +763,7 @@ export function renderSpotlight(): void {
   setHtml(
     host,
     `
-    <h1 class="sr-only" id="spot-h">Spotlight</h1>
+    <h1 class="sr-only" id="spot-h" tabindex="-1">Spotlight</h1>
     <div class="sp-grid">
       <div class="sp-stage" id="sp-stage">
         ${cur ? cardHtml(cur.key, zoom) : cardHtml("back", zoom)}
@@ -823,7 +824,7 @@ export function renderSpotlight(): void {
           </section>
         </div>
         <details class="panel" id="sp-settings" ${c.spSettingsOpen ? "open" : ""}>
-          <summary class="h2 sp-set-sum">Spotlight settings</summary>
+          <summary class="h2 sp-set-sum" data-fk="sp-set-sum">Spotlight settings</summary>
           <div class="stack" style="margin-top:16px">
             ${w.tables.length > 1 ? `<div class="field"><span class="label" id="spt-l">Table</span><div class="seg" role="radiogroup" aria-labelledby="spt-l">${w.tables.map((t) => `<button type="button" role="radio" aria-checked="${t.id === table.id}" tabindex="${t.id === table.id ? 0 : -1}" data-act="sp-table" data-id="${esc(t.id)}" data-fk="spt-${esc(t.id)}">${esc(t.name)}</button>`).join("")}</div></div>` : ""}
             <div class="grid-2">
@@ -831,7 +832,7 @@ export function renderSpotlight(): void {
               <div class="field"><label class="label" for="sp-ans">Answer time (seconds)</label><input class="input" id="sp-ans" type="number" min="5" max="600" step="5" value="${esc(sp.answerSeconds)}" data-bind="sp-ans"${off}></div>
             </div>
             ${players.length ? `<div class="field"><label class="label" for="sp-players-edit">Players in turn order</label><input class="input" id="sp-players-edit" data-bind="sp-players" value="${esc(players.join(", "))}" autocomplete="off" maxlength="4000"${off}></div>` : ""}
-            ${run ? `<div class="row"><button type="button" class="btn btn-secondary" data-act="sp-shuffle">${IC.shuffle}Shuffle a new deck</button>${hasNext ? `<button type="button" class="btn btn-secondary" data-act="sp-next-game" data-fk="sp-next-game">Start ${esc(nextGameName(sp))}</button>` : ""}${cur ? `<button type="button" class="btn btn-ghost" data-act="sp-return">${IC.back}Return this card to the deck</button>` : ""}</div>` : ""}
+            ${run ? `<div class="row"><button type="button" class="btn btn-secondary" data-act="sp-shuffle" data-fk="sp-shuffle">${IC.shuffle}Shuffle a new deck</button>${hasNext ? `<button type="button" class="btn btn-secondary" data-act="sp-next-game" data-fk="sp-next-game">Start ${esc(nextGameName(sp))}</button>` : ""}${cur ? `<button type="button" class="btn btn-ghost" data-act="sp-return" data-fk="sp-return">${IC.back}Return this card to the deck</button>` : ""}</div>` : ""}
           </div>
         </details>
       </div>

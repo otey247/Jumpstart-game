@@ -102,6 +102,7 @@
 .pop:focus-visible {
   outline: 3px solid var(--light);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--ink);
 }
 .pop-h {
   display: flex;

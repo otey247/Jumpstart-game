@@ -22,6 +22,7 @@ import {
   startClock,
   type RoomClock,
 } from "@gt/model";
+import { signInAgainHref } from "../../app/auth.ts";
 import type { Page, PageContext } from "../../app/router.ts";
 import { clockDisplay, mountClock, roundLabel, type ClockDisplay } from "../../companion/clock.ts";
 import { IC, esc, fmtDate, keepFocus, lensTile, plural, setHtml, zoneTile } from "../../companion/dom.ts";
@@ -40,6 +41,7 @@ import {
   wirePopover,
 } from "../../companion/people.ts";
 import type { CompanionStore, SyncStatus } from "../../store/types.ts";
+import { mountRecoveryNotice } from "../shared/recovery.ts";
 import { logTableHref, participantHref, roomHref } from "./hrefs.ts";
 import { leaveWorkshopNow, liveRegionsHtml, setTitle, statePageHtml, withWorkshopStore } from "./page-kit.ts";
 import { followSpotlight, spotlightLine, tableSummary, type TableSummary } from "./summary.ts";
@@ -102,6 +104,8 @@ interface RoomState {
   customCall: string;
   customError: string;
   bannerError: string;
+  /** A message typed but not posted when the broadcast locked: on screen to copy, and back in the form if it opens. */
+  bannerHeld: string;
   exportConf: boolean;
 }
 
@@ -116,9 +120,26 @@ function mountRoom(root: HTMLElement, store: CompanionStore): () => void {
     customCall: "",
     customError: "",
     bannerError: "",
+    bannerHeld: "",
     exportConf: false,
   };
-  const canWriteLive = (): boolean => !store.grant.archived;
+  const ended = (): boolean => store.status === "session-ended";
+  const canWriteLive = (): boolean => !store.grant.archived && !ended();
+  /** Whether the clock and the broadcast show the ended session's lock. */
+  let lockedFor = ended();
+  /**
+   * Why the clock or the broadcast can't change, in plain words. The clock's panel, first, has the way back in.
+   * Focus that a lock takes off a control comes here.
+   */
+  const lockedHtml = (what: "clock" | "broadcast"): string => {
+    const why = `<p class="reason" id="${what === "clock" ? "rc-why" : "bc-why"}" tabindex="-1">${IC.lock}`;
+    if (!ended()) return `${why}<span>This workshop is archived. The ${what} can't change.</span></p>`;
+    const signIn =
+      what === "clock"
+        ? `<div><a class="btn btn-primary" href="${esc(signInAgainHref())}">Sign in again</a></div>`
+        : "";
+    return `${why}<span>Your session has ended. Sign in again to change the ${what}.</span></p>${signIn}`;
+  };
 
   setTitle("Control room");
   root.innerHTML = `<a class="skip" href="#main">Skip to content</a>
@@ -241,7 +262,7 @@ ${liveRegionsHtml()}`;
 
   /** Write the clock. The clock itself says the time call and the end; `said` covers the rest. */
   const writeClock = (next: RoomClock, said: string): void => {
-    if (next === store.live.clock) return;
+    if (next === store.live.clock || !canWriteLive()) return;
     if (!store.setClock(next)) {
       toast("The clock can't change in an archived workshop.");
       return;
@@ -343,7 +364,7 @@ ${liveRegionsHtml()}`;
                   `<button type="button" class="btn ${i === 0 ? "btn-accent" : "btn-secondary"}" id="${b.id}" data-fk="${b.id}">${b.icon}${esc(b.label)}</button>`,
               )
               .join("")}</div>`
-          : `<p class="reason">${IC.lock}<span>This workshop is archived. The clock can't change.</span></p>`
+          : lockedHtml("clock")
       }
       <div class="rclock-presets">
         <span class="label" id="rcp-label">Round</span>
@@ -364,9 +385,10 @@ ${liveRegionsHtml()}`;
     );
     panelKey = `${d.state}|${controlsKey(d, c)}`;
     // A control that went away with the change hands focus to the key control: the one just pressed, Call time
-    // at the time call, Pause when someone else pauses, a round choice locked by a round started elsewhere.
+    // at the time call, Pause when someone else pauses, a round choice locked by a round started elsewhere. When
+    // the clock locks, to the line that says why.
     const lost = document.activeElement === null || document.activeElement === document.body;
-    if (lost && (hadFocus || lastFocusInActions)) $("rc-actions")?.querySelector("button")?.focus();
+    if (lost && (hadFocus || lastFocusInActions)) ($("rc-actions")?.querySelector("button") ?? $("rc-why"))?.focus();
     lastFocusInActions = false;
   };
   let lastFocusInActions = false;
@@ -462,7 +484,9 @@ ${liveRegionsHtml()}`;
     const b = store.live.banner;
     broadcastKey = b ? JSON.stringify([b.text, b.by]) : "";
     const writable = canWriteLive();
-    const draft = ($<HTMLTextAreaElement>("bc-text")?.value ?? "") as string;
+    const draft = ($<HTMLTextAreaElement>("bc-text")?.value ?? st.bannerHeld) as string;
+    st.bannerHeld = writable ? "" : draft;
+    const hadFocus = host.contains(document.activeElement);
     keepFocus(() =>
       setHtml(
         host,
@@ -479,11 +503,20 @@ ${liveRegionsHtml()}`;
         <p class="error" id="bc-error" role="alert">${esc(st.bannerError)}</p>
         <div class="row"><button type="submit" class="btn btn-primary" id="bc-post">${IC.broadcast}${b ? "Replace the message" : "Post to every screen"}</button>${b ? `<button type="button" class="btn btn-secondary" id="bc-down">${IC.close}Take it down</button>` : ""}</div>
       </form>`
-          : `<p class="reason">${IC.lock}<span>This workshop is archived. The broadcast can't change.</span></p>`
+          : `${lockedHtml("broadcast")}${heldHtml(draft)}`
       }`,
       ),
     );
+    // The broadcast locked under the person: focus goes to the line that says why.
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (lost && hadFocus) $("bc-why")?.focus();
   };
+
+  /** The message that was being typed when the broadcast locked, read-only, to copy. */
+  const heldHtml = (text: string): string =>
+    text.trim()
+      ? `<div class="field"><label class="label" for="bc-held">What you were typing</label><textarea class="input" id="bc-held" rows="2" readonly aria-describedby="bc-held-hint">${esc(text)}</textarea><p class="hint" id="bc-held-hint">It wasn't posted. Copy it to keep it.</p></div>`
+      : "";
 
   const charsLeft = (text: string): string => {
     const left = Math.max(0, LIMITS.banner - text.length);
@@ -491,6 +524,7 @@ ${liveRegionsHtml()}`;
   };
 
   const postBanner = (): void => {
+    if (!canWriteLive()) return;
     const ta = $<HTMLTextAreaElement>("bc-text");
     const typed = ta?.value ?? "";
     const text = typed.replace(/\s+/g, " ").trim();
@@ -520,6 +554,7 @@ ${liveRegionsHtml()}`;
   };
 
   const takeDown = (): void => {
+    if (!canWriteLive()) return;
     posting = true;
     const done = store.setBanner(null);
     posting = false;
@@ -765,8 +800,18 @@ ${liveRegionsHtml()}`;
       renderPeople();
       renderTiles();
     }),
-    store.on("status", () => renderStatus()),
+    store.on("status", () => {
+      const wasLocked = lockedFor;
+      lockedFor = ended();
+      renderStatus();
+      // The session ended (or came back): the clock and the broadcast lock or open again.
+      if (wasLocked !== lockedFor) {
+        renderClockPanel();
+        renderBroadcast();
+      }
+    }),
     store.on("rejected", (rejected) => toast(rejectedMessage(rejected))),
+    mountRecoveryNotice(root.querySelector<HTMLElement>("#main") ?? root, store),
   );
   const onVisibility = (): void => {
     if (document.visibilityState === "hidden") {

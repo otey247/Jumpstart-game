@@ -4,6 +4,7 @@
 import type { ActionId, EntryTypeId, LensId, OutcomeId, TagId } from "@gt/content";
 import { canWrite, canWriteTable, docAccess, type Entry, type Spotlight, type Table, type Workshop } from "@gt/model";
 import type { CompanionStore, WorkshopSummary } from "../store/types.ts";
+import { isGuest } from "./people.ts";
 import { savePrefs, type Prefs, type ViewId } from "./prefs.ts";
 
 export type { ViewId } from "./prefs.ts";
@@ -129,20 +130,53 @@ export function persistPrefs(): void {
 
 // ---------------------------------------------------------------- what this person can change
 
-export const isFacilitator = (): boolean => {
-  const g = ctx().store.grant;
-  return g.role === "facilitator" && !g.archived;
-};
+/**
+ * Why nothing can be changed on this device now: the session ended (nothing more reaches the workshop until the
+ * person signs in again, or, a guest, joins again), or the workshop is archived. Null when changes can be made.
+ */
+export type WriteLock = "ended" | "archived";
+
+export function writeLock(): WriteLock | null {
+  const s = ctx().store;
+  if (s.status === "session-ended") return "ended";
+  return s.grant.archived ? "archived" : null;
+}
+
+export const LOCK_TEXT = Object.freeze({
+  archived: "This workshop is archived. It can be read but not changed.",
+  endedGuest: "Your session has ended. Ask the facilitator for a new code.",
+  endedStaff: "Your session has ended. Sign in again to make changes.",
+});
+
+/** A lock in plain words. A guest joined with a code: they have no sign-in to come back to. */
+export function lockTextFor(lock: WriteLock, guest: boolean): string {
+  if (lock === "archived") return LOCK_TEXT.archived;
+  return guest ? LOCK_TEXT.endedGuest : LOCK_TEXT.endedStaff;
+}
+
+/** The lock on this device in plain words, or null when there is none. */
+export function lockText(): string | null {
+  const lock = writeLock();
+  return lock ? lockTextFor(lock, isGuest(ctx().store.principal)) : null;
+}
+
+export const isFacilitator = (): boolean => ctx().store.grant.role === "facilitator" && writeLock() === null;
+
+/**
+ * Whether workshops can be added, imported, duplicated, or deleted from this device now: not once the session has
+ * ended, when nothing more reaches the server. (An archived workshop doesn't stop them.)
+ */
+export const canChangeWorkshops = (): boolean => writeLock() !== "ended";
 
 /** Client, date, session deck, and the Challenge card. */
 export const canEditMeta = (): boolean => {
   const s = ctx().store;
-  return canWrite(docAccess(s.grant, { kind: "meta", workshopId: s.workshopId }));
+  return writeLock() === null && canWrite(docAccess(s.grant, { kind: "meta", workshopId: s.workshopId }));
 };
 
 /** Notes, players, the use case, and Spotlight for a table. Not while the table is still being added. */
 export function canWriteTableId(tableId: string | null | undefined): boolean {
-  if (!tableId) return false;
+  if (!tableId || writeLock() !== null) return false;
   const s = ctx().store;
   return canWriteTable(s.grant, tableId) && s.pendingTable(tableId) !== "adding" && !!tableById(tableId);
 }

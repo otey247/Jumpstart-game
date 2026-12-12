@@ -1,11 +1,26 @@
 // What a facilitator's or scribe's device keeps in IndexedDB: one y-indexeddb database per document, named for
-// the person and the document, and the recovery copies kept when the server refused a change. Participants keep
-// nothing. Signing out deletes every database of the person who signs out.
+// the person and the document, with the list of changes the server has not confirmed (doc-persistence.ts keeps
+// them); and the recovery copies of changes the workshop didn't take, with a short list in localStorage of the
+// copies not downloaded yet, so a page can offer them after the session that made them has ended. Participants keep
+// nothing. Signing out deletes every database of the person who signs out. Nothing here loads the document
+// libraries, so the pages that only list or delete what is kept stay small.
 
-import { isId } from "@gt/model";
-import { IndexeddbPersistence } from "y-indexeddb";
-import type * as Y from "yjs";
-import type { RecoveryCopy } from "../types.ts";
+import {
+  BACKUP_FORMAT,
+  BACKUP_VERSION,
+  GAME_INFO,
+  compareEntries,
+  fromOfflineBackup,
+  isId,
+  isRecord,
+  isoTime,
+  nowIso,
+  own,
+  type Entry,
+  type OfflineTable,
+  type OfflineWorkshop,
+} from "@gt/model";
+import type { RecoveryCopy, RecoveryHeld } from "../types.ts";
 
 export const DB_PREFIX = "gt:v1:";
 /** Every database of one person on this device starts with this. */
@@ -18,70 +33,61 @@ export function idbAvailable(): boolean {
   return typeof indexedDB !== "undefined" && indexedDB !== null;
 }
 
-const UNSYNCED_KEY = "unsynced";
-/** y-indexeddb's store for values of its own, where the flag above lives. */
+/** The flag a kept document's database holds while it has changes the server has not confirmed. */
+export const UNSYNCED_KEY = "unsynced";
+/** The list of those changes, kept beside the flag. */
+export const PENDING_KEY = "pending";
+/** y-indexeddb's store for values of its own, where the flag and the list live. */
 const CUSTOM_STORE = "custom";
 
-/** One document kept on this device. */
-export class DocPersistence {
-  private readonly p: IndexeddbPersistence;
-  private ok = true;
+/**
+ * Tabs of one person share a document's database, so each tab keeps its own flag and list, under the key followed
+ * by its own name: a tab whose changes the server confirmed never takes another tab's flag with it, and the
+ * document opened later counts what every tab left. A key alone was kept before tabs had their own; it counts the
+ * same. Returns which tab a name in the database's own store belongs to ("" for none), or null when it isn't the
+ * key's.
+ */
+export function tabOf(key: string, name: IDBValidKey): string | null {
+  if (typeof name !== "string") return null;
+  if (name === key) return "";
+  return name.startsWith(`${key}:`) ? name.slice(key.length) : null;
+}
 
-  constructor(
-    readonly name: string,
-    doc: Y.Doc,
-  ) {
-    this.p = new IndexeddbPersistence(name, doc);
-    // A browser that refuses IndexedDB (some private modes) rejects here; the document then just isn't kept.
-    this.p._db.catch(() => {
-      this.ok = false;
-    });
-  }
+/** Every name and value in a kept document's own store, read together. */
+export function keptValues(db: IDBDatabase): Promise<Array<[IDBValidKey, unknown]>> {
+  return new Promise((resolve, reject) => {
+    const out: Array<[IDBValidKey, unknown]> = [];
+    const req = db.transaction(CUSTOM_STORE, "readonly").objectStore(CUSTOM_STORE).openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) {
+        resolve(out);
+        return;
+      }
+      out.push([cursor.key, cursor.value]);
+      cursor.continue();
+    };
+    req.onerror = () => reject(req.error ?? new Error("IndexedDB request failed"));
+  });
+}
 
-  /** Resolves true once the stored updates are in the document, false if the database can't open in time. */
-  loaded(timeoutMs: number): Promise<boolean> {
-    if (this.p.synced) return Promise.resolve(true);
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(false), timeoutMs);
-      const done = (v: boolean): void => {
-        clearTimeout(timer);
-        resolve(v);
+/** Delete these tabs' flags and lists from a kept document's own store, each only while its flag is as given. */
+export function forgetTabs(db: IDBDatabase, flags: ReadonlyMap<string, unknown>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(CUSTOM_STORE, "readwrite");
+    const store = tx.objectStore(CUSTOM_STORE);
+    for (const [tab, flag] of flags) {
+      const get = store.get(`${UNSYNCED_KEY}${tab}`);
+      get.onsuccess = () => {
+        if (get.result !== flag) return;
+        store.delete(`${UNSYNCED_KEY}${tab}`);
+        store.delete(`${PENDING_KEY}${tab}`);
       };
-      this.p.whenSynced.then(
-        () => done(true),
-        () => done(false),
-      );
-      this.p._db.catch(() => done(false));
-    });
-  }
-
-  /** Whether the document was left with changes the server had not confirmed. */
-  async unsynced(): Promise<boolean> {
-    if (!this.ok) return false;
-    try {
-      return (await this.p.get(UNSYNCED_KEY)) === 1;
-    } catch {
-      return false;
     }
-  }
-
-  /** Remember (or forget) that the document holds unconfirmed changes. Best effort. */
-  markUnsynced(value: boolean): void {
-    if (!this.ok) return;
-    const op = value ? this.p.set(UNSYNCED_KEY, 1) : this.p.del(UNSYNCED_KEY);
-    op.catch(() => undefined);
-  }
-
-  /** Stop keeping the document; what is stored stays. */
-  destroy(): Promise<void> {
-    return this.p.destroy().catch(() => undefined);
-  }
-
-  /** Stop keeping the document and delete what is stored. */
-  async clear(): Promise<void> {
-    await this.destroy();
-    await deleteDatabase(this.name);
-  }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB refused"));
+    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB refused"));
+  });
 }
 
 /** Delete one database. Resolves when it is gone, or after a few seconds if another tab keeps it open. */
@@ -133,7 +139,7 @@ export async function deleteWorkshopData(personId: string, workshopId: string, k
   await Promise.all(names.map((n) => deleteDatabase(n)));
 }
 
-/** Whether a kept document's database says it holds unconfirmed changes. Never creates a database. */
+/** Whether a kept document's database says it holds unconfirmed changes, any tab's. Never creates a database. */
 function keptUnsynced(name: string): Promise<boolean> {
   return new Promise((resolve) => {
     let req: IDBOpenDBRequest;
@@ -157,9 +163,10 @@ function keptUnsynced(name: string): Promise<boolean> {
           finish(false);
           return;
         }
-        const get = db.transaction(CUSTOM_STORE, "readonly").objectStore(CUSTOM_STORE).get(UNSYNCED_KEY);
-        get.onsuccess = () => finish(get.result === 1);
-        get.onerror = () => finish(false);
+        keptValues(db).then(
+          (values) => finish(values.some(([name, value]) => tabOf(UNSYNCED_KEY, name) !== null && value != null)),
+          () => finish(false),
+        );
       } catch {
         finish(false);
       }
@@ -188,7 +195,7 @@ export async function unsyncedWorkshops(personId: string): Promise<string[]> {
 // ---------------------------------------------------------------- recovery copies
 
 const COPIES = "copies";
-/** Copies kept per workshop; older ones go. */
+/** Copies kept per workshop; older downloaded ones go. A copy not downloaded yet always stays. */
 const KEEP_COPIES = 5;
 
 function openRecovery(personId: string): Promise<IDBDatabase> {
@@ -212,23 +219,134 @@ function done<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
-/** Keep a recovery copy for a workshop. Rejects when IndexedDB is not available. */
-export async function saveRecoveryCopy(personId: string, workshopId: string, copy: RecoveryCopy): Promise<void> {
+const copyKey = (workshopId: string, savedAt: string): string => `${workshopId}|${savedAt}`;
+
+/** The copies kept for a workshop, oldest first, with their keys. A damaged one is left out. */
+async function copiesIn(store: IDBObjectStore, workshopId: string): Promise<Array<[string, RecoveryCopy]>> {
+  const keys = (await done(store.getAllKeys(range(workshopId)))).map(String).sort();
+  const out: Array<[string, RecoveryCopy]> = [];
+  for (const key of keys) {
+    const copy = copyOf(await done(store.get(key)));
+    if (copy) out.push([key, copy]);
+  }
+  return out;
+}
+
+/**
+ * Keep the copies of a workshop few: the oldest downloaded ones go. Resolves whether a copy not downloaded yet is
+ * still kept (another tab of the same person keeps its own).
+ */
+async function tidy(store: IDBObjectStore, workshopId: string): Promise<boolean> {
+  const copies = await copiesIn(store, workshopId);
+  let extra = copies.length - KEEP_COPIES;
+  for (const [key, copy] of copies) {
+    if (extra <= 0) break;
+    if (copy.downloadedAt === null) continue;
+    await done(store.delete(key));
+    extra--;
+  }
+  return copies.some(([, c]) => c.downloadedAt === null);
+}
+
+/**
+ * Keep a recovery copy for a workshop: a copy with the same savedAt is replaced (changes collect in one copy until it
+ * is downloaded). Resolves whether any copy of the workshop is still not downloaded. Rejects when IndexedDB is not
+ * available.
+ */
+export async function saveRecoveryCopy(personId: string, workshopId: string, copy: RecoveryCopy): Promise<boolean> {
   if (!idbAvailable()) throw new Error("IndexedDB is not available");
   const db = await openRecovery(personId);
   try {
-    const tx = db.transaction(COPIES, "readwrite");
-    const store = tx.objectStore(COPIES);
-    await done(store.put(copy, `${workshopId}|${copy.savedAt}`));
-    const keys = (await done(store.getAllKeys(range(workshopId)))).map(String).sort();
-    for (const key of keys.slice(0, Math.max(0, keys.length - KEEP_COPIES))) await done(store.delete(key));
+    const store = db.transaction(COPIES, "readwrite").objectStore(COPIES);
+    await done(store.put(copy, copyKey(workshopId, copy.savedAt)));
+    return await tidy(store, workshopId);
   } finally {
     db.close();
   }
 }
 
-/** The newest recovery copy for a workshop, or null. */
-export async function newestRecoveryCopy(personId: string, workshopId: string): Promise<RecoveryCopy | null> {
+/**
+ * Remove a recovery copy whose changes have all reached the workshop. Resolves whether any copy of the workshop is
+ * still not downloaded.
+ */
+export async function deleteRecoveryCopy(personId: string, workshopId: string, savedAt: string): Promise<boolean> {
+  if (!idbAvailable()) return false;
+  const db = await openRecovery(personId);
+  try {
+    const store = db.transaction(COPIES, "readwrite").objectStore(COPIES);
+    await done(store.delete(copyKey(workshopId, savedAt)));
+    return await tidy(store, workshopId);
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Copies not downloaded yet, as one: every note, table and detail they hold, each as the newest copy that holds it
+ * has it. Two tabs of one person each keep a copy of their own.
+ */
+export function mergeCopies(parts: readonly RecoveryCopy[], savedAt: string): RecoveryCopy {
+  const sorted = [...parts].sort((a, b) => (a.savedAt < b.savedAt ? -1 : a.savedAt > b.savedAt ? 1 : 0));
+  const last = sorted[sorted.length - 1];
+  if (!last) throw new Error("No copies to merge");
+  const entries = new Map<string, Entry>();
+  const named = new Map<string, OfflineTable>();
+  const changed = new Map<string, OfflineTable>();
+  const held = { entries: new Set<string>(), tables: new Set<string>(), meta: false };
+  let details = last.backup.workshop;
+  for (const c of sorted) {
+    const w = c.backup.workshop;
+    for (const t of w.tables) {
+      named.set(t.id, t);
+      if (c.held.tables.includes(t.id)) changed.set(t.id, t);
+    }
+    for (const e of w.entries) entries.set(e.id, e);
+    for (const id of c.held.entries) held.entries.add(id);
+    for (const id of c.held.tables) held.tables.add(id);
+    if (c.held.meta) {
+      held.meta = true;
+      details = w;
+    }
+  }
+  const newest = last.backup.workshop;
+  return {
+    savedAt,
+    downloadedAt: null,
+    held: { entries: [...held.entries], tables: [...held.tables], meta: held.meta },
+    backup: {
+      ...last.backup,
+      workshop: {
+        ...newest,
+        client: details.client,
+        date: details.date,
+        session: details.session,
+        challenge: { front: details.challenge.front.map((l) => [...l]) },
+        tables: [...named.keys()].map((id) => changed.get(id) ?? named.get(id)!),
+        entries: [...entries.values()].sort(compareEntries),
+      },
+    },
+  };
+}
+
+/** A name for a new copy: now, and after every copy kept for the workshop. */
+function newStamp(copies: ReadonlyArray<[string, RecoveryCopy]>): string {
+  let t = Date.now();
+  const last = copies.map(([, c]) => Date.parse(c.savedAt)).filter(Number.isFinite);
+  if (last.length) t = Math.max(t, Math.max(...last) + 1);
+  return new Date(t).toISOString();
+}
+
+/**
+ * The recovery copy to offer for a workshop: the copies not downloaded yet, as one (two tabs each keep their own),
+ * or else the newest downloaded one, or null. Copies merged into one are kept as that one. With `take`, an open page
+ * takes the copies over: they are kept as one under a new name that only this page adds to, so a copy another tab
+ * adds to later is kept beside it, never written over.
+ */
+export async function newestRecoveryCopy(
+  personId: string,
+  workshopId: string,
+  opts: { take?: boolean } = {},
+): Promise<RecoveryCopy | null> {
   if (!idbAvailable()) return null;
   let db: IDBDatabase;
   try {
@@ -237,12 +355,19 @@ export async function newestRecoveryCopy(personId: string, workshopId: string): 
     return null;
   }
   try {
-    const store = db.transaction(COPIES, "readonly").objectStore(COPIES);
-    const keys = (await done(store.getAllKeys(range(workshopId)))).map(String).sort();
-    const last = keys[keys.length - 1];
-    if (!last) return null;
-    const value: unknown = await done(store.get(last));
-    return isCopy(value) ? value : null;
+    const store = db.transaction(COPIES, "readwrite").objectStore(COPIES);
+    const copies = await copiesIn(store, workshopId);
+    const open = copies.filter(([, c]) => c.downloadedAt === null);
+    if (open.length > (opts.take ? 0 : 1)) {
+      const one = mergeCopies(
+        open.map(([, c]) => c),
+        newStamp(copies),
+      );
+      for (const [key] of open) await done(store.delete(key));
+      await done(store.put(one, copyKey(workshopId, one.savedAt)));
+      return one;
+    }
+    return open[0]?.[1] ?? copies[copies.length - 1]?.[1] ?? null;
   } catch {
     return null;
   } finally {
@@ -250,8 +375,118 @@ export async function newestRecoveryCopy(personId: string, workshopId: string): 
   }
 }
 
-function isCopy(v: unknown): v is RecoveryCopy {
-  if (typeof v !== "object" || v === null) return false;
-  const c = v as { savedAt?: unknown; backup?: unknown };
-  return typeof c.savedAt === "string" && typeof c.backup === "object" && c.backup !== null;
+/**
+ * A kept copy, checked, with its backup normalized as an uploaded one is. A copy kept before copies listed what they
+ * hold counts all of its notes as held.
+ */
+function copyOf(v: unknown): RecoveryCopy | null {
+  if (!isRecord(v)) return null;
+  const savedAt = isoTime(own(v, "savedAt"));
+  const backup = own(v, "backup");
+  if (!savedAt || !isRecord(backup)) return null;
+  let workshop: OfflineWorkshop;
+  try {
+    workshop = fromOfflineBackup(backup);
+  } catch {
+    return null;
+  }
+  const held = own(v, "held");
+  const ids = (list: unknown): string[] => (Array.isArray(list) ? list.filter((x): x is string => isId(x)) : []);
+  const heldOf: RecoveryHeld = isRecord(held)
+    ? { entries: ids(own(held, "entries")), tables: ids(own(held, "tables")), meta: own(held, "meta") === true }
+    : { entries: workshop.entries.map((e) => e.id), tables: [], meta: false };
+  return {
+    savedAt,
+    downloadedAt: isoTime(own(v, "downloadedAt")) || null,
+    held: heldOf,
+    backup: {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      game: { name: GAME_INFO.name, version: GAME_INFO.version },
+      exportedAt: isoTime(own(backup, "exportedAt")) || nowIso(),
+      workshop,
+    },
+  };
+}
+
+// ---------------------------------------------------------------- copies not downloaded yet
+
+/**
+ * The copies on this device that are not downloaded yet: whose, for which workshop, and whether that person was a
+ * guest (a guest can't sign in again, so the start and join pages offer a guest's copy after the session ended).
+ * Ids only: what a copy holds stays in IndexedDB.
+ */
+export interface KeptCopyRef {
+  personId: string;
+  workshopId: string;
+  guest: boolean;
+}
+
+const KEPT_KEY = "gt:recovery:v1";
+const MAX_KEPT = 20;
+
+function keptStorage(): Storage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** The copies not downloaded yet, as this device lists them. */
+export function keptCopyRefs(): KeptCopyRef[] {
+  let raw: unknown;
+  try {
+    const text = keptStorage()?.getItem(KEPT_KEY);
+    raw = text ? (JSON.parse(text) as unknown) : null;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(raw)) return [];
+  const out: KeptCopyRef[] = [];
+  for (const r of raw) {
+    if (!isRecord(r)) continue;
+    const personId = own(r, "personId");
+    const workshopId = own(r, "workshopId");
+    if (!isId(personId) || !isId(workshopId)) continue;
+    out.push({ personId, workshopId, guest: own(r, "guest") === true });
+  }
+  return out.slice(-MAX_KEPT);
+}
+
+function writeKept(list: KeptCopyRef[]): void {
+  try {
+    const s = keptStorage();
+    if (!s) return;
+    if (list.length) s.setItem(KEPT_KEY, JSON.stringify(list.slice(-MAX_KEPT)));
+    else s.removeItem(KEPT_KEY);
+  } catch {
+    // Full or blocked storage: the copy itself is still kept, and offered where its person opens the workshop.
+  }
+}
+
+/** List a copy that is not downloaded yet. */
+export function rememberKeptCopy(ref: KeptCopyRef): void {
+  const list = keptCopyRefs().filter((r) => r.personId !== ref.personId || r.workshopId !== ref.workshopId);
+  writeKept([...list, ref]);
+}
+
+/** Take a copy off the list: downloaded, settled, or its person signed out. Without a workshop, all of theirs. */
+export function forgetKeptCopy(personId: string, workshopId?: string): void {
+  const list = keptCopyRefs();
+  const rest = list.filter((r) => r.personId !== personId || (workshopId !== undefined && r.workshopId !== workshopId));
+  if (rest.length !== list.length) writeKept(rest);
+}
+
+/**
+ * Mark a listed copy downloaded, on a page with no store for it. The list keeps naming the workshop while a copy of
+ * it is still not downloaded (another tab kept one).
+ */
+export async function markCopyDownloaded(ref: KeptCopyRef, copy: RecoveryCopy): Promise<void> {
+  forgetKeptCopy(ref.personId, ref.workshopId);
+  const waiting = await saveRecoveryCopy(ref.personId, ref.workshopId, {
+    ...copy,
+    downloadedAt: new Date().toISOString(),
+  }).catch(() => false);
+  if (waiting) rememberKeptCopy(ref);
 }

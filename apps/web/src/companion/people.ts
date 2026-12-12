@@ -4,7 +4,7 @@
 
 import type { Role } from "@gt/model";
 import type { PresenceEntry, Principal } from "../store/types.ts";
-import { esc } from "./dom.ts";
+import { esc } from "./basics.ts";
 
 export const ROLE_WORD: Readonly<Record<Role, string>> = Object.freeze({
   facilitator: "Facilitator",

@@ -6,6 +6,7 @@ import * as PropertySymbol from "happy-dom/lib/PropertySymbol.js";
 import { cardOf } from "@gt/content";
 import type { Entry, Grant, Role, Workshop } from "@gt/model";
 import { clearUndo, mountCompanion, type CompanionHandle, type ViewId } from "../src/companion/index.ts";
+import { pagesLoaded } from "../src/app/router.ts";
 import { ManualFrames } from "../src/store/emitter.ts";
 import type { LocalStore } from "../src/store/local-store.ts";
 import { LocalWorkspace } from "../src/store/local-workspace.ts";
@@ -206,7 +207,11 @@ export const newest = (w: Workshop): Entry => {
 
 export const entryOf = (w: Workshop, id: string): Entry | undefined => w.entries.find((e) => e.id === id);
 
-/** Let pending promise callbacks run (registry requests, dialog choices) without moving the clock. */
+/**
+ * Let pending promise callbacks run (registry requests, dialog choices) without moving the clock, once every page
+ * the router asked for has loaded (pages load their code when first shown).
+ */
 export async function settle(rounds = 20): Promise<void> {
+  await pagesLoaded();
   for (let i = 0; i < rounds; i += 1) await Promise.resolve();
 }

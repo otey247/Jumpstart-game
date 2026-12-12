@@ -20,10 +20,22 @@ import {
   str,
   typeset,
 } from "@gt/content";
-import { ALT, IC, MOD, byFocusKey, byId, cardHtml, esc, fieldValue, setFieldValue } from "./dom.ts";
+import {
+  ALT,
+  IC,
+  MOD,
+  byFocusKey,
+  byId,
+  cardHtml,
+  esc,
+  fieldValue,
+  focusSpot,
+  refocusDropped,
+  setFieldValue,
+} from "./dom.ts";
 import { deleteEntry, entryCode, linkCandidates, linkLabel, typeName } from "./entries.ts";
-import { toast } from "./feedback.ts";
-import { canWriteEntry, commit, ctx, entryById, ui, writableTables } from "./state.ts";
+import { toast } from "./notify.ts";
+import { canWriteEntry, commit, ctx, entryById, lockText, ui, writableTables } from "./state.ts";
 
 // ---------------------------------------------------------------- note editor
 
@@ -123,6 +135,11 @@ export function saveEditor(): void {
     toast("That note is no longer in the workshop");
     return;
   }
+  // The session ended or the workshop was archived while the editor was open: what was typed stays on screen.
+  if (!canWriteEntry(e)) {
+    lockEditor();
+    return;
+  }
   const card = str(fieldValue("ed-card"));
   const cr = card ? cardOf(card) : null;
   if (card && !cr) {
@@ -171,6 +188,30 @@ export function saveEditor(): void {
   closeDrawer();
   ui.rerender();
   toast("Note updated");
+}
+
+/** Lock the open editor when its note can no longer be changed here (after a re-render or a status change). */
+export function checkEditor(): void {
+  const e = entryById(ctx().editingId);
+  if (e && !canWriteEntry(e)) lockEditor();
+}
+
+/**
+ * The open editor can't save any more (the session ended, or the workshop was archived): say why, and take away
+ * Save and Delete. What was typed stays, so it can be copied.
+ */
+function lockEditor(): void {
+  const d = byId<HTMLDialogElement>("drawer");
+  if (!d?.open || !byId("edit-form")) return;
+  const spot = focusSpot(d);
+  const reason = lockText() ?? "This note can’t be changed from here any more.";
+  const err = byId("ed-error");
+  if (err && err.textContent !== reason) err.textContent = reason;
+  for (const b of d.querySelectorAll<HTMLButtonElement>('button[type="submit"], [data-act="delete-entry"]')) {
+    b.disabled = true;
+  }
+  // Save or Delete had focus: it goes to the reason, inside the dialog.
+  refocusDropped(spot, d, err);
 }
 
 export function closeDrawer(): void {

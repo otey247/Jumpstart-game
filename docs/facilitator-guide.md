@@ -2,7 +2,7 @@
 
 Ground Truth live puts the whole room on one game. Scribes log each table's notes on laptops, participants follow on their phones, and facilitators run the room clock and watch every table from the control room.
 
-The game itself, with its rules, session decks, timings, and how to host a table, is in the game's facilitator guide in the Jump Start knowledge base: `otey247/JSAIIP`, `03-facilitate/workshop-games/ground-truth/ground-truth-facilitator-guide.md`. Turning a round's notes into deliverables is in the [harvest guide](../packages/content/vendor/ground-truth/ground-truth-harvest-guide.md).
+The game itself, with its rules, session decks, timings, and how to host a table, is in [the game's facilitator guide](https://github.com/otey247/JSAIIP/blob/master/03-facilitate/workshop-games/ground-truth/ground-truth-facilitator-guide.md) in the Jump Start knowledge base. Turning a round's notes into deliverables is in the [harvest guide](../packages/content/vendor/ground-truth/ground-truth-harvest-guide.md).
 
 ## Who joins how
 
@@ -61,7 +61,7 @@ Choose **Control room** at the top of the workshop (facilitators only). It holds
 
 ### Run the room clock
 
-1. Choose the round before you start it: **Standard round**, **Shortened round**, **Full game**, **Lightning round**, or **Custom**. For **Custom**, enter your own length (1 to 180 minutes) and call minute, then choose **Use this length**. The game's guide says which round fits each session. The round can change only between rounds.
+1. Choose the round before you start it: **Standard round**, **Shortened round**, **Full game**, **Lightning round**, or **Custom**. For **Custom**, enter your own length (1 to 180 minutes) and call minute, then choose **Use this length**. The game's guide says which round fits each session. While a round runs or is paused, the round can't change: **Add a minute** lengthens it instead. The choice opens again between rounds, once the round ends, runs out, or is reset.
 2. Choose **Start round**. The clock shows on every screen: the control room, every scribe's header, and the top of every phone.
 3. Time is called at the call minute, and the clock switches to **Final lap**. A Lightning round has no final lap: the clock reads **Time called**, and fewest cards wins. To call time early, choose **Call time**. **Add a minute** gives the round one more minute, and moves the call with it if time hasn't been called yet.
 4. **Pause** and **Resume** stop and restart the clock for everyone. **End round** finishes the round, and **Start round 2** starts the next. **Reset** stops the clock and sets it back to the round's full length.
@@ -99,9 +99,13 @@ Scribes and facilitators keep working. Their status reads **Offline: saved on th
 
 Phones catch up on their own when they reconnect. A question that didn't send stays in the box with a message, so the participant can send it again.
 
+For everyone else, a device that loses the Wi-Fi leaves the room within about 8 seconds: it drops off the control room's tiles, and if it was running its table's Spotlight, another scribe or facilitator showing that Spotlight takes over. The timer keeps running on every screen meanwhile. The device rejoins on its own once it reconnects.
+
 If the service restarts during a session, every device reconnects within a few seconds without anyone reloading.
 
-If a guest scribe sees **Your session has ended**, their code expired or was revoked. Create a new scribe code for that table. Their notes that already synced stay in the workshop.
+If a guest scribe sees **Your session has ended. Ask the facilitator for a new code.**, their code expired or was revoked. Their Log stops taking notes, and anything they were typing stays on screen so they can copy it. Create a new scribe code for that table. Their notes that already synced stay in the workshop; any their laptop still held come up as changes that couldn't be saved (below), on the Log, or on the start page if the page was closed. If a facilitator or a staff scribe sees **Your session has ended. Sign in again to make changes.**, they sign in again on that laptop (the Log and the control room offer **Sign in again**), and the notes it still holds reach the workshop. A broadcast they were typing stays on screen, under **What you were typing**, so they can copy it.
+
+If a laptop shows **Some changes on this device couldn't be saved to the workshop.**, the workshop didn't take notes made on it, usually because the workshop was archived or the scribe's code was revoked while the laptop was offline. Nothing is lost: choose **Download** on that laptop to save the notes in a file, and a scribe gives you the file. Signing out or joining with a new code on that laptop asks first and offers the file too. With the workshop open in two tabs, each tab can show it: download in each, or open the workshop again later, and it offers whatever wasn't downloaded. To add the notes, reactivate the workshop on **Workshops** if it is archived, open the workshop's **Setup** or **Harvest**, choose **Import a backup** and the file, then **Merge into this workshop**. Notes already in the workshop stay as they are, so merging the same file twice adds nothing twice. A change to a note that was already in the workshop, to the players, or to the use case doesn't merge: make it again by hand.
 
 ## After the workshop
 

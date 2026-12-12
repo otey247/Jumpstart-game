@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Ground Truth app icon: two game cards on the navy ground, the front one with the target glyph the cards use
+       and two lines of text. apps/web/scripts/build-icons.mjs makes every icon size from this file. -->
+  <rect id="ground" width="512" height="512" rx="112" fill="#121a38"/>
+  <g id="mark" transform="translate(256 256)">
+    <rect x="-130" y="-148" width="196" height="268" rx="24" fill="#ffffff" transform="rotate(-12 -32 -14)"/>
+    <rect x="-50" y="-120" width="196" height="268" rx="24" fill="#ffffff" stroke="#121a38" stroke-width="28" paint-order="stroke"/>
+    <circle cx="48" cy="-26" r="44" fill="none" stroke="#121a38" stroke-width="20"/>
+    <circle cx="48" cy="-26" r="17" fill="#121a38"/>
+    <rect x="0" y="50" width="96" height="16" fill="#121a38"/>
+    <rect x="0" y="80" width="62" height="16" fill="#121a38"/>
+  </g>
+</svg>

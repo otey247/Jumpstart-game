@@ -67,14 +67,22 @@ button {
 :focus {
   outline: none;
 }
+/* Light Blue alone is under 3:1 on light surfaces: a Dark Blue ring inside it keeps the focus visible on every
+   surface, light or dark */
 :focus-visible {
   outline: 3px solid var(--light);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--ink);
 }
-/* view headings take focus on a view switch so screen readers land there; they are not controls */
+/* view headings take focus on a view switch, and what says why takes it when a lock takes a control away, so
+   screen readers land there; they are not controls */
 h1[tabindex="-1"]:focus-visible,
+h2[tabindex="-1"]:focus-visible,
+.reason[tabindex="-1"]:focus-visible,
+.error[tabindex="-1"]:focus-visible,
 main:focus-visible {
   outline: none;
+  box-shadow: none;
 }
 .ic {
   display: block;

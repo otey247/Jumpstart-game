@@ -7,8 +7,13 @@
 //     platform ingress (TRUST_PROXY=true): each multi-user test sends one address of its own, so rate limits count
 //     each test as its own venue (e2e/support/room.ts).
 // A project's server starts only when that project runs (every project runs when no --project is given).
+// A run ends only once its servers have exited: each gets SIGTERM and is waited for. The dev server runs as Vite
+// itself, not through npm, so the signal reaches it: Vite closes and removes its lock file (node_modules/.vite/lock),
+// and the next run, started at once, doesn't find another Vite dev process still exiting.
 
 import { randomBytes } from "node:crypto";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
 
@@ -18,6 +23,12 @@ const HOSTED_PORT = Number(process.env.GT_HOSTED_PORT ?? 18181);
 const HOSTED_URL = `http://localhost:${HOSTED_PORT}`;
 const HOSTED_DATABASE_URL = process.env.GT_HOSTED_DATABASE_URL ?? "postgres://gt:gt@localhost:5432/gt_c1";
 const WEB_DIST = fileURLToPath(new URL("../apps/web/dist", import.meta.url));
+const WEB_DIR = fileURLToPath(new URL("../apps/web", import.meta.url));
+/** Vite's command line, found from the web app as `npm run dev -w @gt/web` finds it. */
+const VITE_BIN = join(
+  dirname(createRequire(join(WEB_DIR, "package.json")).resolve("vite/package.json")),
+  "bin/vite.js",
+);
 
 /** The projects named with --project on the command line; empty means every project. */
 function requestedProjects(argv: readonly string[]): string[] {
@@ -34,12 +45,17 @@ const requested = requestedProjects(process.argv);
 const runs = (project: string): boolean => requested.length === 0 || requested.includes(project);
 const desktop = { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 };
 
+/** Stop a server with SIGTERM and wait for it to exit; SIGKILL only if it hasn't within the timeout. */
+const shutDown = (timeout: number) => ({ signal: "SIGTERM" as const, timeout });
+
 const localServer = {
-  command: `npm run dev -w @gt/web -- --port ${PORT} --strictPort`,
-  cwd: "..",
+  // exec: the shell becomes Vite, so the signal and the wait are Vite's own.
+  command: `exec "${process.execPath}" "${VITE_BIN}" --port ${PORT} --strictPort`,
+  cwd: WEB_DIR,
   url: `${BASE_URL}/dev/local`,
   reuseExistingServer: !process.env.CI,
   timeout: 120_000,
+  gracefulShutdown: shutDown(15_000),
   stdout: "ignore" as const,
   stderr: "pipe" as const,
 };
@@ -54,6 +70,8 @@ const hostedServer = {
   url: `${HOSTED_URL}/readyz`,
   reuseExistingServer: !process.env.CI,
   timeout: 120_000,
+  // The server closes realtime connections, flushes their documents, and closes its pool within 25 seconds.
+  gracefulShutdown: shutDown(30_000),
   stdout: "ignore" as const,
   stderr: "pipe" as const,
   env: {

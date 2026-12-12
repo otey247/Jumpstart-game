@@ -17,6 +17,7 @@ import {
   type WorkshopJson,
 } from "../../../server/test/integration/helpers.ts";
 import { LiveServer, OriginWebSocket, inDays } from "../../../server/test/integration/live.ts";
+import type { AppOverrides } from "../../../server/src/app.ts";
 import type { StoreLease } from "../../src/app/store-factory.ts";
 import type { RemoteStore } from "../../src/store/remote-store.ts";
 import { request, type Http, type Method } from "../../src/store/remote/http.ts";
@@ -26,6 +27,26 @@ import { RemoteStores, type Signed } from "../../src/store/remote/provider.ts";
 
 export { inDays };
 export type { Browser, CodeJson, WorkshopJson };
+
+/**
+ * localStorage, kept in memory and shared by every device the way tabs share a browser's: where the list of recovery
+ * copies not downloaded yet lives. Returns what takes it away again.
+ */
+export function useMemoryStorage(): () => void {
+  const items = new Map<string, string>();
+  const storage: Storage = {
+    get length() {
+      return items.size;
+    },
+    clear: () => items.clear(),
+    getItem: (key) => items.get(key) ?? null,
+    key: (i) => [...items.keys()][i] ?? null,
+    removeItem: (key) => void items.delete(key),
+    setItem: (key, value) => void items.set(key, String(value)),
+  };
+  vi.stubGlobal("localStorage", storage);
+  return () => vi.unstubAllGlobals();
+}
 
 /** Waits for a condition, polling. */
 export const until = <T>(fn: () => T | Promise<T>, timeout = 10_000): Promise<T> =>
@@ -76,6 +97,9 @@ export class Net implements NetworkWatch {
         net.created += 1;
         net.sockets.add(this);
         this.once("close", () => net.sockets.delete(this));
+        // A browser's WebSocket reports a failed or aborted connection as an event, never as a thrown error. The
+        // provider stops listening before it closes a socket that is still connecting, and ws would then throw.
+        this.on("error", () => undefined);
       }
     };
   }
@@ -202,10 +226,11 @@ export class Stack {
     readonly live: LiveServer,
   ) {}
 
-  static async start(): Promise<Stack> {
+  /** The server with these changes to how it is built: lower workshop bounds, say. */
+  static async start(overrides?: AppOverrides): Promise<Stack> {
     const db = testPool();
     await resetDatabase(db);
-    const live = await LiveServer.start(db);
+    const live = await LiveServer.start(db, { overrides });
     return new Stack(db, live);
   }
 

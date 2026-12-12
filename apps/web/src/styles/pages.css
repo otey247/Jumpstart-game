@@ -215,6 +215,12 @@
 .choice:has(input:focus-visible) {
   outline: 3px solid var(--light);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--ink);
+}
+.choice:has(input:checked):has(input:focus-visible) {
+  box-shadow:
+    inset 0 0 0 2px var(--ink),
+    0 0 0 2px var(--ink);
 }
 .choice input:focus-visible {
   outline: none;
@@ -276,6 +282,7 @@
 .seg-opt:has(input:focus-visible) {
   outline: 3px solid var(--light);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--ink);
 }
 .code-list {
   display: flex;
@@ -489,18 +496,45 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 16px;
-  padding: 14px 16px;
+  gap: 12px 20px;
+  padding: 16px 18px;
   background: var(--surface);
   border: 1px solid var(--line-2);
   border-radius: var(--r);
   box-shadow: var(--shadow-md);
-  font-weight: 500;
+}
+/* In a companion view's column: the companion's main has no padding of its own. */
+.recovery-notice--view {
+  width: calc(100% - 56px);
+  max-width: 1664px;
+  margin: 20px auto 0;
+}
+.recovery-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.recovery-title {
+  margin: 0;
+  font-weight: 700;
+  color: var(--ink);
+}
+.recovery-next {
+  margin: 0;
+  color: var(--ink-2);
 }
 .recovery-actions {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+@media (max-width: 959px) {
+  .recovery-notice--view {
+    width: calc(100% - 40px);
+    margin-top: 16px;
+  }
 }
 
 /* ---------- printed code sheet ---------- */

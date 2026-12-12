@@ -37,6 +37,7 @@ import {
   type NewWorkshopInit,
   type PresenceEntry,
   type Principal,
+  type RecoveryCopy,
   type StoreCapabilities,
   type SuggestionKind,
   type SyncStatus,
@@ -131,6 +132,12 @@ export class LocalStore extends StoreCore {
   /** Act out a connection problem (tests): LocalStore itself is always "local". */
   simulateStatus(status: SyncStatus): void {
     this.setStatus(status);
+  }
+
+  /** Act out a recovery copy being kept, or (null) every change in it reaching the workshop (tests). */
+  simulateRecovery(copy: RecoveryCopy | null): void {
+    this.recovery$ = copy;
+    this.emitter.emit("recovery", copy);
   }
 
   // ---------------------------------------------------------------- documents

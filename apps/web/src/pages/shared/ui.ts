@@ -1,9 +1,8 @@
 // What the pages outside a workshop share: the small app bar, page titles and live regions, and dates. Dialogs and
 // files are in dialog.ts (sign-out uses them too).
 
-import { esc } from "../../companion/dom.ts";
-import { toast } from "../../companion/feedback.ts";
-import { signOut } from "../../app/session.ts";
+import { esc } from "../../companion/basics.ts";
+import { toast } from "../../companion/notify.ts";
 import { displayNameOf, type Me } from "../../store/remote/me.ts";
 
 export { chooseDialog, confirmDialog, readFileText, saveFile, type DialogChoice } from "./dialog.ts";
@@ -14,7 +13,8 @@ export function setTitle(text: string): void {
 
 /** The live regions and toast stack that announce() and toast() write to. */
 export const liveRegionsHtml = (): string => `<div class="toasts" id="toasts"></div>
-<div class="sr-only" id="sr-status" aria-live="polite" aria-atomic="true"></div>`;
+<div class="sr-only" id="sr-status" aria-live="polite" aria-atomic="true"></div>
+<div class="sr-only" id="sr-notice" aria-live="polite" aria-atomic="true"></div>`;
 
 const ROLE_WORD: Readonly<Record<string, string>> = {
   facilitator: "Facilitator",
@@ -45,15 +45,18 @@ export function wireAppBar(root: HTMLElement, signal: AbortSignal): void {
       const b = ev.target instanceof Element ? ev.target.closest<HTMLButtonElement>('[data-act="sign-out"]') : null;
       if (!b || b.disabled) return;
       b.disabled = true;
-      signOut().then(
-        () => {
-          b.disabled = false;
-        },
-        (err: unknown) => {
-          b.disabled = false;
-          toast(err instanceof Error && err.message ? err.message : "That didn't work. Try again.");
-        },
-      );
+      // Signing out needs the code that keeps workshops on this device; it loads the first time it is used.
+      import("../../app/session.ts")
+        .then((m) => m.signOut())
+        .then(
+          () => {
+            b.disabled = false;
+          },
+          (err: unknown) => {
+            b.disabled = false;
+            toast(err instanceof Error && err.message ? err.message : "That didn't work. Try again.");
+          },
+        );
     },
     { signal },
   );

@@ -4,8 +4,8 @@
 
 import { SESSION } from "@gt/content";
 import { LIMITS } from "@gt/model";
-import { IC, esc } from "../../companion/dom.ts";
-import { announce, toast } from "../../companion/feedback.ts";
+import { IC, esc } from "../../companion/basics.ts";
+import { announce, toast } from "../../companion/notify.ts";
 import {
   ApiError,
   codesApi,

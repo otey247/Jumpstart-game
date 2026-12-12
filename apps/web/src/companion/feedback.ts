@@ -1,65 +1,14 @@
-// Announcements, toasts, and undo, as the companion has them. Undo is per device: each record is tagged with
-// its workshop, and every undo looks its notes up by id when it runs, so it never acts on stale objects.
+// Undo and refused changes, as the companion has them, with the announcements and toasts of notify.ts. Undo is per
+// device: each record is tagged with its workshop, and every undo looks its notes up by id when it runs, so it
+// never acts on stale objects.
 
 import type { RejectReason } from "@gt/model";
 import type { RejectedChange } from "../store/types.ts";
-import { $$, MOD, esc } from "./dom.ts";
-import { commit, ctx, isMounted, ui } from "./state.ts";
+import { $$, MOD } from "./basics.ts";
+import { dropUndoToasts, toast } from "./notify.ts";
+import { commit, ctx, isMounted, lockText, ui } from "./state.ts";
 
-/** What a screen reader hears when a facilitator's banner goes up or changes, on every screen. */
-export const bannerAnnouncement = (text: string): string => `Message for the room: ${text}`;
-
-export function announce(msg: string, el: "sr-status" | "sr-timer" = "sr-status"): void {
-  const box = document.getElementById(el);
-  if (!box) return;
-  box.textContent = "";
-  setTimeout(() => {
-    box.textContent = msg;
-  }, 30);
-}
-
-interface ToastAction {
-  label: string;
-  fn: () => void;
-  rec?: UndoRecord | undefined;
-}
-
-const toastRecs = new WeakMap<Element, UndoRecord>();
-
-export function toast(msg: string, action?: ToastAction): void {
-  const box = document.getElementById("toasts");
-  if (!box) return;
-  // Only the newest Undo toast stays: an older one would undo a different change than it names.
-  if (action) $$(".toast.has-action", box).forEach((x) => x.remove());
-  const t = document.createElement("div");
-  t.className = action ? "toast has-action" : "toast";
-  if (action?.rec) toastRecs.set(t, action.rec);
-  t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button type="button">${esc(action.label)}</button>` : ""}`;
-  if (action) {
-    t.querySelector("button")?.addEventListener("click", () => {
-      action.fn();
-      t.remove();
-    });
-  }
-  box.appendChild(t);
-  while (box.children.length > 3) box.firstElementChild?.remove();
-  announce(action ? `${msg}. ${action.label} is available.` : msg);
-  setTimeout(() => t.remove(), action ? 6500 : 3200);
-}
-
-/** A message to show once the next workshop opens (after a new, duplicated, or deleted workshop). */
-let carried: { msg: string; focus: string | null } | null = null;
-/** focus: the id of a field to focus once the next workshop is on screen. */
-export function carryToast(msg: string, focus: string | null = null): void {
-  carried = { msg, focus };
-}
-export function showCarriedToast(): void {
-  if (!carried) return;
-  const { msg, focus } = carried;
-  carried = null;
-  toast(msg);
-  if (focus) document.getElementById(focus)?.focus();
-}
+export { announce, bannerAnnouncement, carryToast, showCarriedToast, toast } from "./notify.ts";
 
 // ---------------------------------------------------------------- undo
 
@@ -123,11 +72,15 @@ export function undoLast(): void {
     toast("Nothing to undo in this workshop");
     return;
   }
+  // Nothing can change now (the session ended, or the workshop was archived): keep the record and say why.
+  const locked = lockText();
+  if (locked) {
+    toast(locked);
+    return;
+  }
   const u = undoStack.pop()!;
   updateUndoButtons();
-  $$(".toast", document.getElementById("toasts") ?? document).forEach((x) => {
-    if (toastRecs.get(x) === u) x.remove();
-  });
+  dropUndoToasts(u);
   u.fn();
   commit();
   ui.rerender();

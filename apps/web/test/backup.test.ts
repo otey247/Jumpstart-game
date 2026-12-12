@@ -2,7 +2,14 @@
 // The offline companion's backup format: download, round trip, import as a new workshop, and merge.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BACKUP_MESSAGES, fromOfflineBackup, toOfflineBackup, type OfflineWorkshop } from "@gt/model";
+import {
+  BACKUP_LIMITS,
+  BACKUP_MAX_BYTES,
+  BACKUP_MESSAGES,
+  fromOfflineBackup,
+  toOfflineBackup,
+  type OfflineWorkshop,
+} from "@gt/model";
 import { GAME } from "@gt/content";
 import { LocalStore } from "../src/store/local-store.ts";
 import { seedDocs } from "../src/store/seed.ts";
@@ -16,6 +23,12 @@ afterEach(() => {
 });
 
 const GAME_ID = { name: GAME.game.name, version: GAME.game.version };
+
+/** A backup with one table more than the format allows. */
+const TOO_MANY_TABLES = JSON.stringify({
+  entries: [],
+  tables: Array.from({ length: BACKUP_LIMITS.tables + 1 }, () => ({})),
+});
 
 /** Strip what a round trip may legitimately renumber or restamp. */
 const core = (w: OfflineWorkshop) => ({
@@ -128,6 +141,38 @@ describe("backups", () => {
     h.mount(store, "harvest");
     await handleImportText(JSON.stringify(toOfflineBackup(store.workshop, GAME_ID, h.clock.t)));
     expect(($("#modal") as HTMLDialogElement).open).toBe(false);
+    expect(h.workspace.list()).toHaveLength(1);
+  });
+
+  it("refuses a backup too large to import with what a workshop on this device can hold", async () => {
+    h = harness();
+    h.mount(h.device("facilitator"), "harvest");
+    await handleImportText(TOO_MANY_TABLES);
+    expect(text("#toasts")).toContain(BACKUP_MESSAGES.tooLarge);
+    expect(h.workspace.list()).toHaveLength(1);
+  });
+
+  it("refuses a backup too large to import with what a workshop on the server can hold, in a hosted view", async () => {
+    h = harness();
+    const store = h.device("facilitator");
+    Object.defineProperty(store, "mode", { value: "hosted" });
+    h.mount(store, "harvest");
+    const hosted = "That backup is too large to import. A workshop can have up to 50 tables and 15,000 notes.";
+    await handleImportText(TOO_MANY_TABLES);
+    expect(text("#toasts")).toContain(hosted);
+    expect(text("#toasts")).not.toContain("200 tables");
+
+    // A file larger than any import reads is refused before it is read, with the same limits.
+    $("#toasts").replaceChildren();
+    let read = false;
+    const file = { size: BACKUP_MAX_BYTES + 1, text: async () => ((read = true), "{}") };
+    const input = $("#import-file") as HTMLInputElement;
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(read).toBe(false);
+    expect(text("#toasts")).toContain(hosted);
+    expect(text("#toasts")).not.toContain("200 tables");
     expect(h.workspace.list()).toHaveLength(1);
   });
 });

@@ -24,6 +24,7 @@ import {
   type Lens,
 } from "@gt/content";
 import { LIMITS, type Entry, type Table } from "@gt/model";
+import { signInAgainHref } from "../app/auth.ts";
 import {
   ALT,
   IC,
@@ -53,6 +54,7 @@ import {
 } from "./entries.ts";
 import { undoToast, updateUndoButtons } from "./feedback.ts";
 import { inboxHtml } from "./inbox.ts";
+import { isGuest } from "./people.ts";
 import type { LogForm } from "./prefs.ts";
 import {
   RENDER,
@@ -63,6 +65,7 @@ import {
   tableById,
   ui,
   writableTables,
+  writeLock,
   ws,
   type LogState,
 } from "./state.ts";
@@ -292,15 +295,77 @@ const defaultLink = (type: string): string => defaultLinkFor(type, ctx().log.tab
 
 // ---------------------------------------------------------------- the view
 
+/** Why this person can't log here: the session ended, the workshop is archived, or no table is theirs to log. */
+export type LogLock = "ended" | "archived" | "not-scribe";
+
+/**
+ * The heading and reason of the Log's locked panel, chosen by why it is locked. A guest joined with a code and has
+ * no sign-in to come back to: they join again with a new code.
+ */
+export function logLockCopy(lock: LogLock, guest: boolean): { heading: string; reason: string } {
+  switch (lock) {
+    case "ended":
+      return {
+        heading: "Your session has ended",
+        reason: guest
+          ? "Notes can’t be logged from this device. Ask the facilitator for a new code to join again."
+          : "Notes can’t be logged until you sign in again.",
+      };
+    case "archived":
+      return {
+        heading: "This workshop is archived",
+        reason: "It can be read but not changed. Open the Board to read what the tables logged.",
+      };
+    case "not-scribe":
+      return {
+        heading: "Logging is for the table’s scribe",
+        reason: "Facilitators and table scribes log notes here. Open the Board to follow what the tables have logged.",
+      };
+  }
+}
+
+/**
+ * What was typed but not logged when the Log locked, field by field, for each open companion: the locked panel shows
+ * it, and the fields get it back if the Log opens again (the workshop reactivated, the session back).
+ */
+const HELD = new WeakMap<object, { values: string[]; text: string }>();
+
+/**
+ * The typed fields as one text to copy: the answer, then each other field shown and filled in, after its label.
+ * Read while the form is still on screen.
+ */
+function typedText(values: readonly string[]): string {
+  const lines: string[] = [];
+  DRAFT_FIELDS.forEach((id, i) => {
+    const v = values[i]?.trim() ?? "";
+    if (!v) return;
+    if (i === 0) {
+      lines.push(values[i] ?? "");
+      return;
+    }
+    if (byId(id)?.closest<HTMLElement>(".field")?.hidden) return;
+    const label = document.querySelector(`label[for="${id}"]`)?.firstChild?.textContent?.trim() ?? "";
+    lines.push(label ? `${label}: ${v}` : v);
+  });
+  return lines.join("\n");
+}
+
+/** What was typed but not logged when the Log locked: kept on screen so the person can copy it. */
+function unloggedHtml(text: string): string {
+  if (!text.trim()) return "";
+  return `<div class="field"><label class="label" for="log-unlogged">What you were typing</label><textarea class="input" id="log-unlogged" rows="${Math.min(6, Math.max(3, text.split("\n").length))}" readonly aria-describedby="log-unlogged-hint">${esc(text)}</textarea><p class="hint" id="log-unlogged-hint">It wasn’t logged. Copy it to keep it.</p></div>`;
+}
+
 export function renderLog(): void {
   const host = byId("view-log");
   if (!host) return;
   const t = logTable();
-  const g = ctx().store.grant;
+  const principal = ctx().store.principal;
+  const lock: LogLock = writeLock() ?? "not-scribe";
   // The frame of the view only changes between logging and the locked panel. Once built it stays, and a
   // re-render (another device's note, say) fills in the parts around the fields: the field being typed in keeps
   // its text, selection, any text being composed, and the on-screen keyboard.
-  const shape = t ? "compose" : g.archived ? "archived" : "locked";
+  const shape = t ? "compose" : lock;
   if (host.dataset.shape === shape && (!t || byId("compose-form"))) {
     if (!t) return;
     setFieldValue("card-q", ctx().log.query);
@@ -309,20 +374,32 @@ export function renderLog(): void {
     return;
   }
   host.dataset.shape = shape;
-  // Rebuilding the view must not wipe what the scribe is typing.
-  const draft = DRAFT_FIELDS.map((id) => fieldValue(id));
+  // Rebuilding the view must not wipe what the scribe is typing: from the form, or what the locked panel held.
+  const c = ctx();
+  const held = HELD.get(c);
+  const draft = byId("compose-form") || !held ? DRAFT_FIELDS.map((id) => fieldValue(id)) : held.values;
   if (!t) {
+    const text = byId("compose-form") || !held ? typedText(draft) : held.text;
+    if (text.trim()) HELD.set(c, { values: draft, text });
+    else HELD.delete(c);
+    const guest = isGuest(principal);
+    const copy = logLockCopy(lock, guest);
+    const signIn =
+      lock === "ended" && !guest
+        ? `<a class="btn btn-primary" href="${esc(signInAgainHref())}" data-fk="log-sign-in">Sign in again</a>`
+        : "";
     host.innerHTML = `
-    <h1 class="sr-only" id="log-h">Log answers</h1>
+    <h1 class="sr-only" id="log-h" tabindex="-1">Log answers</h1>
     <section class="panel compose-locked" aria-labelledby="log-locked-h">
-      <h2 id="log-locked-h">Logging is for the table’s scribe</h2>
-      <p class="reason">${IC.lock}<span>${esc(g.archived ? "This workshop is archived. It can be read but not changed." : "Facilitators and table scribes log notes here. Open the Board to follow what the tables have logged.")}</span></p>
-      <div><button type="button" class="btn btn-secondary" data-act="view" data-view="board">Open the Board</button></div>
+      <h2 id="log-locked-h" tabindex="-1" data-why>${esc(copy.heading)}</h2>
+      <p class="reason">${IC.lock}<span>${esc(copy.reason)}</span></p>
+      ${unloggedHtml(text)}
+      <div class="row">${signIn}<button type="button" class="btn btn-secondary" data-act="view" data-view="board" data-fk="log-open-board">Open the Board</button></div>
     </section>`;
     return;
   }
   host.innerHTML = `
-    <h1 class="sr-only" id="log-h">Log answers</h1>
+    <h1 class="sr-only" id="log-h" tabindex="-1">Log answers</h1>
     <div class="log-grid">
       <section class="panel picker" aria-label="Pick a card">
         <div class="picker-cols">
@@ -373,6 +450,7 @@ export function renderLog(): void {
         <div id="log-inbox"></div>
       </div>
     </div>`;
+  HELD.delete(c);
   DRAFT_FIELDS.forEach((id, i) => setFieldValue(id, draft[i] ?? ""));
   setFieldValue("card-q", ctx().log.query);
   renderLogDynamic();
@@ -504,7 +582,7 @@ export function syncCompose(): void {
     title = `<span class="ttl">No card selected</span>`;
   }
   if (l.card || l.action)
-    title += `<button type="button" class="btn btn-ghost" data-act="clear-card" style="margin-left:auto;padding:0 10px">Clear <kbd>Esc</kbd></button>`;
+    title += `<button type="button" class="btn btn-ghost" data-act="clear-card" data-fk="clear-card" style="margin-left:auto;padding:0 10px">Clear <kbd>Esc</kbd></button>`;
   const set = (id: string, html: string): void => {
     const el = byId(id);
     if (el) el.innerHTML = html;

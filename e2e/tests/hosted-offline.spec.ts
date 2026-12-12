@@ -2,8 +2,11 @@
 // edited while away reaches every device once, nothing is lost or doubled, and an edit the facilitator made to the
 // same note meanwhile resolves as the contract says (different fields both kept, the same field one value on every
 // device). Then the scribe's page is reloaded while offline: the service worker opens the app, the notes kept on
-// the device show, and a note logged there syncs when the device is back online.
+// the device show, and a note logged there syncs when the device is back online. Last, still offline, the scribe's
+// device opens every page it never opened before: the service worker keeps every page's code and styles after one
+// visit.
 
+import type { Page } from "@playwright/test";
 import { expect, test } from "../support/room.ts";
 import {
   STATUS,
@@ -32,6 +35,12 @@ test("edits made offline sync on reconnect without loss, and the scribe's page o
   scribe.allowOffline();
   const fb = facDev.page;
   const sp = scribe.page;
+  // The scripts the scribe's page loads from here on, to show which pages it never opened.
+  const scripts: string[] = [];
+  sp.on("request", (r) => {
+    const path = new URL(r.url()).pathname;
+    if (path.endsWith(".js")) scripts.push(path);
+  });
 
   const both = room.text("Pallets wait at the dock");
   const same = room.text("Receipts are scanned at night");
@@ -114,5 +123,44 @@ test("edits made offline sync on reconnect without loss, and the scribe's page o
     await expect(phone.page.locator(".pv-note", { hasText: later })).toHaveCount(1);
     const texts = (await fac.exportJson(wid)).workshop.entries.map((e) => e.text);
     expect(texts.filter((t) => t === later)).toHaveLength(1);
+  });
+
+  await test.step("offline, every page this device never opened opens from what the service worker keeps", async () => {
+    const heading =
+      (name: string) =>
+      (page: Page): Promise<void> =>
+        expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+    const pages = [
+      { path: `/w/${wid}/p`, chunk: "/assets/participant-", shows: heading("This page is for participants") },
+      { path: `/w/${wid}/room`, chunk: "/assets/room-", shows: heading("This page is for facilitators") },
+      { path: `/w/${wid}/people`, chunk: "/assets/people-", shows: heading("You're offline") },
+      { path: "/join", chunk: "/assets/join-", shows: heading("Join a workshop") },
+      { path: "/signed-out", chunk: "/assets/signed-out-", shows: heading("You're signed out") },
+      {
+        path: "/",
+        chunk: "/assets/home-",
+        // The start page sends a guest on to their workshop.
+        shows: async (page: Page): Promise<void> => {
+          await expect(page).toHaveURL(new RegExp(`/w/${wid}/log$`));
+          await expect(page.locator("#view-log")).toBeVisible();
+        },
+      },
+    ];
+    for (const p of pages) {
+      expect(
+        scripts.filter((s) => s.startsWith(p.chunk)),
+        `${p.path} was never opened on this device`,
+      ).toEqual([]);
+    }
+    await scribe.setOffline(true);
+    for (const p of pages) {
+      await sp.goto(p.path);
+      await p.shows(sp);
+      expect(
+        scripts.filter((s) => s.startsWith(p.chunk)),
+        `${p.path} loaded its own code`,
+      ).toHaveLength(1);
+    }
+    await scribe.setOffline(false);
   });
 });

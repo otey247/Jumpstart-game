@@ -4,8 +4,8 @@
 
 import { StoreError } from "../store/types.ts";
 import { parseMe, type AuthMode, type Me } from "../store/remote/me.ts";
-import { ApiError, api } from "./api.ts";
-import { cachedMe, rememberMe } from "./offline.ts";
+import { ApiError, api } from "./api-base.ts";
+import { cachedMe, rememberMe } from "./offline-me.ts";
 
 export interface WhoAmI {
   me: Me | null;
@@ -64,6 +64,9 @@ export function safePath(value: unknown): string {
     return "/";
   }
 }
+
+/** Where a person whose session ended signs in again: the start page, coming back to `path` afterwards. */
+export const signInAgainHref = (path: string = location.pathname): string => `/?next=${encodeURIComponent(path)}`;
 
 /** The identity provider's sign-in, coming back to `returnTo`. */
 export const signInHref = (returnTo = "/"): string =>

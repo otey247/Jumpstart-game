@@ -9,18 +9,20 @@ import "./styles/views.css";
 import "./styles/pages.css";
 import "./styles/print.css";
 
-import { registerServiceWorker } from "./app/offline.ts";
 import { registerRoutes } from "./app/pages.ts";
 import { Router } from "./app/router.ts";
-import { hostedStores } from "./app/session.ts";
+import { registerServiceWorker } from "./app/service-worker.ts";
 import { registerStoreProvider } from "./app/store-factory.ts";
 
 const root = document.getElementById("app");
 
 if (root) {
   const router = registerRoutes(new Router(root));
-  // Workshops on the live server. Registered first, so the development workshops below are asked before it.
-  registerStoreProvider(hostedStores(router));
+  // Workshops on the live server. Registered first, so the development workshops below are asked before it. Its
+  // code (realtime sync, and what the device keeps) loads with the first workshop a page opens.
+  registerStoreProvider({
+    acquire: async (workshopId) => (await import("./app/session.ts")).hostedStores(router).acquire(workshopId),
+  });
   if (import.meta.env.DEV) {
     // Development only: the in-memory workshop at /dev/local. Never part of the production build.
     import("./app/dev-local.ts").then(

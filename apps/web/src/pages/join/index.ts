@@ -3,12 +3,13 @@
 // participants) and join. Joining replaces whatever session this browser had, so a signed-in person is asked first.
 
 import { LIMITS } from "@gt/model";
-import { IC, esc } from "../../companion/dom.ts";
-import { ApiError, formatJoinCode, isJoinCode, joinApi, normalizeJoinCode, type JoinPreview } from "../../app/api.ts";
+import { IC, esc } from "../../companion/basics.ts";
+import { ApiError } from "../../app/api-base.ts";
+import { formatJoinCode, isJoinCode, joinApi, normalizeJoinCode, type JoinPreview } from "../../app/join-api.ts";
 import { forgetWhoAmI, whoAmI } from "../../app/auth.ts";
 import type { Page, PageContext } from "../../app/router.ts";
-import { clearDevice, confirmLeavingUnsynced } from "../../app/session.ts";
 import { displayNameOf, type Me } from "../../store/remote/me.ts";
+import { mountKeptCopies } from "../shared/recovery.ts";
 import { appBarHtml, checkedValue, chooseDialog, dayLabel, liveRegionsHtml, setTitle } from "../shared/ui.ts";
 
 /** What a person reads when a code can't be used. */
@@ -60,14 +61,22 @@ export function joinPage({ root }: PageContext): Page {
       ? `<p class="pg-state" id="join-session">${IC.person}<span>You're signed in as ${esc(displayNameOf(me))}. Joining with a code signs you out on this device.</span></p>`
       : "";
 
-  const frame = (body: string): void => {
+  /** Removes the offer of a guest's earlier changes, on the code step. */
+  let offKept: (() => void) | null = null;
+  const frame = (body: string, { kept = false } = {}): void => {
+    offKept?.();
+    offKept = null;
     root.innerHTML = `${appBarHtml(null)}<main class="page join" id="main" tabindex="-1">${body}</main>${liveRegionsHtml()}`;
+    const main = root.querySelector<HTMLElement>("#main");
+    // A guest whose session ended joins again here: changes their device couldn't save are offered until downloaded.
+    if (kept && main) offKept = mountKeptCopies(main, (ref) => ref.guest);
   };
 
   const showCode = (error = "", focus = true): void => {
     preview = null;
     setTitle("Join a workshop");
-    frame(`<section class="panel" aria-labelledby="page-h">
+    frame(
+      `<section class="panel" aria-labelledby="page-h">
     <h1 id="page-h">Join a workshop</h1>
     <p>Enter the code your facilitator shared. It has eight letters and digits.</p>
     ${sessionLine()}
@@ -76,7 +85,9 @@ export function joinPage({ root }: PageContext): Page {
       <p class="error" id="code-error" role="alert">${esc(error)}</p>
       <div><button type="submit" class="btn btn-primary">Continue</button></div>
     </form>
-  </section>`);
+  </section>`,
+      { kept: true },
+    );
     if (focus) root.querySelector<HTMLInputElement>("#join-code")?.focus();
   };
 
@@ -179,6 +190,8 @@ export function joinPage({ root }: PageContext): Page {
         cancel: false,
       });
       if (!ok || signal.aborted) return;
+      // The code that keeps workshops on this device loads only when someone signed in joins with a code.
+      const { confirmLeavingUnsynced } = await import("../../app/session.ts");
       if (
         !(await confirmLeavingUnsynced(
           "This device has changes that haven't synced yet. Join anyway?",
@@ -194,7 +207,7 @@ export function joinPage({ root }: PageContext): Page {
     try {
       const joined = await joinApi.join(code, name, tableId);
       // The previous session ended on the server; remove what this device kept for it.
-      if (previous) await clearDevice(previous);
+      if (previous) await (await import("../../app/session.ts")).clearDevice(previous);
       forgetWhoAmI();
       const base = `/w/${encodeURIComponent(joined.workshopId)}`;
       location.assign(joined.role === "participant" ? `${base}/p` : `${base}/log`);
@@ -246,6 +259,7 @@ export function joinPage({ root }: PageContext): Page {
 
   return {
     destroy() {
+      offKept?.();
       abort.abort();
     },
   };

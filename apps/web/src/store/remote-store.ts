@@ -9,6 +9,10 @@
 //   - The server's closes and refusals decide: session ended (stop, keep local data), access changed (fetch the
 //     grant and documents again), update refused (keep a recovery copy, then reload that document from the server),
 //     document deleted (drop it).
+//   - No change made here is lost without the person knowing. Each document lists what this device changed and the
+//     server has not confirmed (remote/pending.ts). When the workshop won't take those changes (the server refused
+//     them, the device may no longer write the document, the document or the workshop went, or the session ended),
+//     they go into the recovery copy (remote/recovery.ts) and the "recovery" event tells the page to offer it.
 //   - Awareness: the live document carries what this device has open; a table's Spotlight document says this
 //     device shows it. The device with the lowest client id among those that show it and may write it drives it.
 
@@ -17,7 +21,6 @@ import { Awareness } from "y-protocols/awareness";
 import * as Y from "yjs";
 import { isSessionId } from "@gt/content";
 import {
-  GAME_INFO,
   LIMITS,
   canWrite,
   cleanLine,
@@ -29,26 +32,31 @@ import {
   normalizeTableName,
   own,
   tableDocRefs,
-  toOfflineBackup,
   workshopDocRefs,
   type Access,
   type DocRef,
   type DocSource,
   type Grant,
   type OfflineWorkshop,
+  type Table,
 } from "@gt/model";
 import { StoreCore, clampPosition, type RegistryRequest } from "./core.ts";
 import type { FrameScheduler } from "./emitter.ts";
 import { ApiError, request, storeErrorOf } from "./remote/http.ts";
 import type { BudgetSocket, RemoteHub } from "./remote/hub.ts";
+import { clearPending, hasPending, listsChanges, noPending, notePending, type Pending } from "./remote/pending.ts";
 import {
-  DocPersistence,
+  deleteRecoveryCopy,
   deleteWorkshopData,
   docDbName,
+  forgetKeptCopy,
   newestRecoveryCopy,
+  rememberKeptCopy,
   saveRecoveryCopy,
 } from "./remote/persistence.ts";
+import { DocPersistence } from "./remote/doc-persistence.ts";
 import { drivesFrom, presenceFrom, samePresence } from "./remote/presence.ts";
+import { keepInCopy, refusedIn, settleCopy } from "./remote/recovery.ts";
 import { authFailureAction, docCloseAction, statusOf } from "./remote/status.ts";
 import type { TokenInfo, TokenSource } from "./remote/token.ts";
 import {
@@ -105,6 +113,10 @@ interface DocEntry {
   detached: boolean;
   /** Holds changes the server has not confirmed. */
   dirty: boolean;
+  /** Which changes: what a recovery copy keeps if the workshop won't take them. */
+  pending: Pending;
+  /** Its unconfirmed changes went into the recovery copy when the session ended (once: not again on every event). */
+  endKept: boolean;
   authTries: number;
   timers: Set<ReturnType<typeof setTimeout>>;
   offs: Array<() => void>;
@@ -162,7 +174,18 @@ export class RemoteStore extends StoreCore {
   private offlineOpen: boolean;
   private awarenessTable: string | null;
   private presence$: PresenceEntry[] = [];
-  private recovery$: RecoveryCopy | null = null;
+  /** The newest recovery copy kept on this device, once read (changes are added to it after that). */
+  private readonly copyRead: Promise<void>;
+  /** Settles once the store started, or failed to: a recovery copy names tables and details from the workshop. */
+  private readonly whenStarted: Promise<void>;
+  private startSettled: () => void = () => undefined;
+  /** Tables as this device last knew them, also ones removed since: a recovery copy names them. */
+  private readonly lastTables = new Map<string, Table>();
+  /**
+   * Documents closing until this device's copy of them is deleted: none opens again before then, or it would load
+   * the very changes being dropped from that copy.
+   */
+  private readonly closing = new Set<string>();
   private gone = false;
   private refreshing: Promise<void> | null = null;
   private readonly renameAt = new Map<string, number>();
@@ -198,20 +221,47 @@ export class RemoteStore extends StoreCore {
         const e = this.entries.get(docName(ref));
         return e && e.ready && !e.closed ? e.doc : null;
       },
-      access: (ref) => accessOf(this.grant, ref),
+      access: (ref) => {
+        const access = accessOf(this.grant, ref);
+        // Once the session has ended nothing more reaches the workshop: a change made now would only stay here.
+        return access === "write" && this.hub.sessionEnded ? "read" : access;
+      },
     };
     hub.retain();
     this.hubOffs.push(
-      hub.on("change", () => this.refreshStatus()),
+      hub.on("change", () => {
+        if (hub.sessionEnded) this.keepEnded();
+        // Signed in again on this page: a session that ends later keeps what is unconfirmed then.
+        else for (const e of this.entries.values()) e.endKept = false;
+        this.refreshStatus();
+      }),
       hub.on("connect", () => {
         this.unreachable = false;
         this.refreshStatus();
       }),
       hub.on("access-changed", () => void this.refreshAccess()),
     );
+    // Only a device that keeps workshops keeps recovery copies; looking for one would create the database.
+    this.copyRead = this.persist ? this.readCopy() : Promise.resolve();
+    this.whenStarted = new Promise<void>((r) => {
+      this.startSettled = r;
+    });
     this.ready = this.boot(opts.info);
     // A failed open is reported through `ready`; nothing else waits on it.
-    this.ready.catch(() => undefined);
+    this.ready.catch(() => undefined).finally(() => this.startSettled());
+  }
+
+  /**
+   * Read the recovery copy: copies not downloaded yet are offered again on this visit, taken over as one that only
+   * this page adds to (another tab of the same person keeps its own).
+   */
+  private async readCopy(): Promise<void> {
+    const copy = await newestRecoveryCopy(this.principal.id, this.workshopId, { take: true }).catch(() => null);
+    if (!copy || this.recovery$ || this.destroyed) return;
+    this.recovery$ = copy;
+    if (copy.downloadedAt !== null) return;
+    this.emitter.emit("recovery", copy);
+    for (const e of this.entries.values()) this.settleKept(e);
   }
 
   // ---------------------------------------------------------------- opening
@@ -243,14 +293,9 @@ export class RemoteStore extends StoreCore {
     for (const e of this.entries.values()) if (e.ready) this.handOver(e);
     this.start();
     this.started = true;
+    this.startSettled();
     // A table added or removed while the documents opened.
     this.openTableDocs();
-    // Only a device that keeps workshops keeps recovery copies; looking for one would create the database.
-    if (this.persist) {
-      void newestRecoveryCopy(this.principal.id, this.workshopId).then((copy) => {
-        if (copy && !this.recovery$) this.recovery$ = copy;
-      });
-    }
     this.refreshStatus();
     this.refreshPresence();
   }
@@ -312,6 +357,8 @@ export class RemoteStore extends StoreCore {
       refused: false,
       detached: false,
       dirty: false,
+      pending: noPending(),
+      endKept: false,
       authTries: 0,
       timers: new Set(),
       offs: [],
@@ -333,9 +380,11 @@ export class RemoteStore extends StoreCore {
     provider.on("synced", ({ state }: { state: boolean }) => {
       if (!state || e.closed) return;
       e.markReady();
+      // What the recovery copy holds may have reached the workshop while this device was away.
+      this.settleKept(e);
       this.refreshStatus();
     });
-    provider.on("authenticated", () => {
+    provider.on("authenticated", ({ scope }: { scope?: unknown }) => {
       if (e.closed) return;
       e.authTries = 0;
       // The server dropped this device's awareness when the connection closed; say it again with a new clock.
@@ -343,6 +392,8 @@ export class RemoteStore extends StoreCore {
         const state = e.awareness.getLocalState();
         if (state !== null) e.awareness.setLocalState({ ...state });
       }
+      if (scope === "readonly") this.readOnlyNow(e);
+      else if (scope === "read-write") this.writableNow(e);
     });
     provider.on("authenticationFailed", ({ reason }: { reason: string }) => this.authFailed(e, reason));
     provider.on("close", ({ event }: { event?: { code?: unknown; reason?: unknown } }) => {
@@ -350,14 +401,26 @@ export class RemoteStore extends StoreCore {
       if (action === null || e.closed) return;
       // The server closed this document: nothing more of it goes out on this socket.
       this.letGo(e);
-      if (action === "refused") void this.updateRefused(e);
+      if (action === "refused") void this.dropRefused(e);
       else this.docDeleted(e);
     });
     provider.on("unsyncedChanges", ({ number }: { number: number }) => {
-      if (number === 0 && provider.isSynced) this.setDirty(e, false);
+      if (number !== 0 || !provider.isSynced) return;
+      // The server has every change this device sent.
+      this.setDirty(e, false);
+      this.settleKept(e);
     });
-    const onUpdate = (_u: Uint8Array, origin: unknown): void => {
-      if (isLocalOrigin(origin) && canWrite(accessOf(this.grant, ref))) this.setDirty(e, true);
+    const onUpdate = (_u: Uint8Array, origin: unknown, _d: Y.Doc, tr: Y.Transaction): void => {
+      if (!isLocalOrigin(origin)) {
+        // Something from the server: it may be what the recovery copy holds (a facilitator merged it).
+        if (origin === provider) this.settleKept(e);
+        return;
+      }
+      if (!canWrite(accessOf(this.grant, ref))) return;
+      // Every change marks the document anew: another tab that read the mark before it never counts it as confirmed.
+      if (e.dirty) e.persistence?.markUnsynced(true);
+      else this.setDirty(e, true);
+      if (listsChanges(ref.kind) && notePending(e.pending, ref, doc, tr)) e.persistence?.savePending(e.pending);
     };
     doc.on("update", onUpdate);
     e.offs.push(() => doc.off("update", onUpdate));
@@ -368,13 +431,32 @@ export class RemoteStore extends StoreCore {
     }
 
     if (this.persist) {
-      const p = new DocPersistence(docDbName(this.principal.id, name), doc);
+      const p = new DocPersistence(docDbName(this.principal.id, name), doc, {
+        lost: () => this.keptCopyLost(e),
+        keepAgain: () => !this.destroyed && !e.closed && !this.hub.sessionEnded,
+      });
       e.persistence = p;
       void p.loaded(LOAD_TIMEOUT_MS).then(async (ok) => {
         if (e.closed) return;
-        if (ok) e.dirty = e.dirty || (await p.unsynced());
+        if (ok) {
+          const unsynced = await p.unsynced();
+          const kept = unsynced ? await p.pending() : null;
+          if (e.closed) return;
+          e.dirty = e.dirty || unsynced;
+          if (kept) {
+            for (const id of kept.entries) e.pending.entries.add(id);
+            e.pending.table ||= kept.table;
+            e.pending.meta ||= kept.meta;
+            e.pending.all ||= kept.all;
+          } else if (unsynced && listsChanges(ref.kind)) {
+            // Left unconfirmed with no list of what changed: everything in it counts.
+            e.pending.all = true;
+          }
+        }
         if (e.closed) return;
         e.loaded = true;
+        // The session ended before this device's copy of the document loaded: keep what it holds now.
+        if (this.hub.sessionEnded) this.keepEnded();
         const unreachable = !this.hub.online || this.unreachable || this.hub.socketState !== "connected";
         if (this.offlineOpen && unreachable) e.markReady();
         // The handshake then carries what this device kept.
@@ -404,7 +486,12 @@ export class RemoteStore extends StoreCore {
   }
 
   private setDirty(e: DocEntry, dirty: boolean): void {
-    if (e.dirty === dirty || e.closed) return;
+    if (e.closed) return;
+    if (!dirty && hasPending(e.pending)) {
+      clearPending(e.pending);
+      e.persistence?.savePending(null);
+    }
+    if (e.dirty === dirty) return;
     e.dirty = dirty;
     e.persistence?.markUnsynced(dirty);
   }
@@ -439,7 +526,8 @@ export class RemoteStore extends StoreCore {
         }
         e.refused = true;
         this.letGo(e);
-        this.closeDoc(e, true);
+        // This person can't open the table any more: what they changed there goes into the recovery copy.
+        void this.closeKeeping([e]);
         if (this.started) this.absorb(true);
         this.refreshStatus();
         return;
@@ -491,20 +579,31 @@ export class RemoteStore extends StoreCore {
         if (accessOf(this.grant, ref) === "none") continue;
         const name = docName(ref);
         want.add(name);
-        if (!this.entries.has(name)) this.openDoc(name, ref);
+        if (!this.entries.has(name) && !this.closing.has(name)) this.openDoc(name, ref);
       }
     }
+    const gone: DocEntry[] = [];
     for (const e of [...this.entries.values()]) {
       const tid = e.ref.tableId;
       if (tid === undefined || want.has(e.name)) continue;
       // A table this device is still adding is not in the registry yet.
       if (this.pendingTable(tid) === "adding") continue;
-      this.closeDoc(e, true);
+      gone.push(e);
     }
+    // A table removed while this device held changes there (it was offline, and the registry synced before the
+    // table's own documents said so): those changes go into the recovery copy first.
+    if (gone.length) void this.closeKeeping(gone);
     if (this.shownSpotlight) this.showSpotlight(this.shownSpotlight);
   }
 
+  protected override onDocUpdate(ref: DocRef, origin: unknown): void {
+    // The tables as they were before the registry changes: a recovery copy can still name one this change removes.
+    if (ref.kind === "tables" && this.started) for (const t of this.workshop.tables) this.lastTables.set(t.id, t);
+    super.onDocUpdate(ref, origin);
+  }
+
   protected override onRegistryChanged(): void {
+    for (const t of this.workshop.tables) this.lastTables.set(t.id, t);
     if (!this.started || this.gone) return;
     this.openTableDocs();
     this.refreshStatus();
@@ -513,31 +612,147 @@ export class RemoteStore extends StoreCore {
   // ---------------------------------------------------------------- the server's closes
 
   /**
-   * The server refused an update from this device and closed the document. Keep a recovery copy of what this
-   * device has first, then drop the document and its local copy (the refused content would be sent again) and
-   * open it fresh from the server.
+   * The workshop won't take what this device changed in a document: the server refused an update and closed the
+   * document, or the device may no longer write it (the workshop was archived, say). Keep those changes in the
+   * recovery copy first, then drop the document and this device's copy of it (the refused content would be sent
+   * again) and open it fresh from the server.
    */
-  private async updateRefused(e: DocEntry): Promise<void> {
+  private async dropRefused(e: DocEntry): Promise<void> {
     if (e.closed || this.destroyed) return;
     const { name, ref } = e;
-    // What this device shows now, before the document is dropped.
-    const copy: RecoveryCopy | null = this.started
-      ? { savedAt: new Date().toISOString(), backup: toOfflineBackup(this.workshop, GAME_INFO, this.serverNow()) }
-      : null;
-    this.setDirty(e, false);
-    const p = e.persistence;
-    e.persistence = null;
-    this.closeDoc(e, false);
-    if (copy) {
-      this.recovery$ = copy;
-      if (this.persist) await saveRecoveryCopy(this.principal.id, this.workshopId, copy).catch(() => undefined);
-      if (!this.destroyed) this.emitter.emit("recovery", copy);
-    }
-    if (p) await p.clear();
+    if (!(await this.closeKeeping([e]))) return;
     if (this.destroyed || this.gone || this.entries.has(name)) return;
     // The workshop keeps showing what it had until the fresh copy has synced and is absorbed.
     this.openDoc(name, ref);
     this.refreshStatus();
+  }
+
+  /**
+   * Close documents the workshop won't take this device's changes in: keep those changes in the recovery copy, read
+   * before they close, and once the copy is kept, delete this device's copies of the documents. Resolves whether the
+   * changes were kept (not when the store closed first: the documents' copies then stay on the device).
+   */
+  private async closeKeeping(list: DocEntry[]): Promise<boolean> {
+    const kept = this.keepUnconfirmed(list);
+    const stores: DocPersistence[] = [];
+    const names: string[] = [];
+    for (const e of list) {
+      if (e.closed) continue;
+      if (e.persistence) stores.push(e.persistence);
+      e.persistence = null;
+      this.closeDoc(e, false);
+      if (!this.closing.has(e.name)) names.push(e.name);
+      this.closing.add(e.name);
+    }
+    const ok = await kept;
+    await Promise.all(stores.map((p) => (ok ? p.clear() : p.destroy())));
+    for (const name of names) this.closing.delete(name);
+    return ok;
+  }
+
+  /**
+   * The server opened a document read-only. When this device thought it could write it, the grant it has is out of
+   * date: fetch it again. When it can't write it and holds changes the server never confirmed, those are refused.
+   */
+  private readOnlyNow(e: DocEntry): void {
+    if (e.closed || this.destroyed) return;
+    if (canWrite(accessOf(this.grant, e.ref))) void this.refreshAccess();
+    else if (e.dirty) void this.dropRefused(e);
+  }
+
+  /**
+   * The server opened a document this device may write. When the grant it has says it may only read it, the grant
+   * changed while this device's connection was down (the workshop was reactivated, say), so no close told it: fetch
+   * it again.
+   */
+  private writableNow(e: DocEntry): void {
+    if (e.closed || this.destroyed) return;
+    if (!canWrite(accessOf(this.grant, e.ref))) void this.refreshAccess();
+  }
+
+  /**
+   * The session ended: what the server never confirmed goes into the recovery copy (it stays in the documents too,
+   * and syncs if the person signs in again). Each document once, when its copy on this device has loaded: the hub
+   * reports a change on every network event, and a copy the person downloaded must not come back as a new one.
+   */
+  private keepEnded(): void {
+    const list = [...this.entries.values()].filter((e) => e.loaded && !e.endKept && !e.closed);
+    if (!list.length) return;
+    for (const e of list) e.endKept = true;
+    void this.keepUnconfirmed(list);
+  }
+
+  /**
+   * Keep what these documents hold that the server never confirmed in the recovery copy. It is read now, before any of
+   * them closes; the copy is built once the store has started. Resolves whether it is kept (or there was nothing).
+   */
+  private async keepUnconfirmed(list: DocEntry[]): Promise<boolean> {
+    const held = list.filter((e) => !e.closed && (e.dirty || hasPending(e.pending)) && listsChanges(e.ref.kind));
+    if (!held.length) return true;
+    const refused = refusedIn(held.map((e) => ({ ref: e.ref, doc: e.doc, pending: e.pending })));
+    const stamp = new Date().toISOString();
+    await this.whenStarted;
+    await this.copyRead;
+    if (this.destroyed || !this.started) return false;
+    for (const t of this.workshop.tables) this.lastTables.set(t.id, t);
+    const prev = this.recovery$;
+    const next = keepInCopy(prev, refused, {
+      workshop: this.workshop,
+      table: (id) => this.workshop.tables.find((t) => t.id === id) ?? this.lastTables.get(id) ?? null,
+      now: this.serverNow(),
+      stamp,
+    });
+    if (next === prev || !next) return true;
+    this.recovery$ = next;
+    await this.storeCopy(prev, next);
+    if (!this.destroyed && this.recovery$ === next) this.emitter.emit("recovery", next);
+    return true;
+  }
+
+  /**
+   * Another tab of this person deleted this device's copy of a document (the workshop refused that tab's changes,
+   * or the document went). What this page changed there and the server hasn't confirmed is no longer kept on the
+   * device, so it goes into the recovery copy, which settles once the server has it. A change made here later keeps
+   * the document on the device again.
+   */
+  private keptCopyLost(e: DocEntry): void {
+    if (e.closed || this.destroyed || this.hub.sessionEnded) return;
+    if (e.dirty || hasPending(e.pending)) void this.keepUnconfirmed([e]);
+  }
+
+  /** What a document the server fully confirmed now holds of the recovery copy has reached the workshop. */
+  private settleKept(e: DocEntry): void {
+    const copy = this.recovery$;
+    if (!copy || copy.downloadedAt !== null || e.closed || e.dirty || !listsChanges(e.ref.kind)) return;
+    if (!e.provider.isSynced || e.provider.hasUnsyncedChanges) return;
+    const next = settleCopy(copy, e.ref, e.doc);
+    if (next === copy) return;
+    this.recovery$ = next;
+    void this.storeCopy(copy, next);
+    this.emitter.emit("recovery", next);
+  }
+
+  protected override onRecoveryDownloaded(copy: RecoveryCopy): void {
+    void this.storeCopy(copy, copy);
+  }
+
+  /**
+   * Keep a copy on this device, or remove one that settled, and keep the list of copies not downloaded in step: it
+   * names the workshop while any copy of it is not downloaded, this page's or another tab's.
+   */
+  private async storeCopy(prev: RecoveryCopy | null, next: RecoveryCopy | null): Promise<void> {
+    if (!this.persist) return;
+    const person = this.principal.id;
+    try {
+      let waiting: boolean;
+      if (next) waiting = await saveRecoveryCopy(person, this.workshopId, next);
+      else if (prev) waiting = await deleteRecoveryCopy(person, this.workshopId, prev.savedAt);
+      else return;
+      if (waiting) rememberKeptCopy({ personId: person, workshopId: this.workshopId, guest: !this.staff });
+      else forgetKeptCopy(person, this.workshopId);
+    } catch {
+      // IndexedDB refused: the copy is still offered on this page.
+    }
   }
 
   private docDeleted(e: DocEntry): void {
@@ -547,7 +762,7 @@ export class RemoteStore extends StoreCore {
       this.lostWorkshop();
       return;
     }
-    this.closeDoc(e, true);
+    void this.closeKeeping([e]);
     if (this.started) this.absorb(true);
     this.refreshStatus();
     this.emitter.emit("deleted", { tableId });
@@ -558,8 +773,10 @@ export class RemoteStore extends StoreCore {
     if (this.gone || this.destroyed) return;
     this.gone = true;
     const names = [...this.entries.values()].map((e) => docDbName(this.principal.id, e.name));
-    for (const e of [...this.entries.values()]) this.closeDoc(e, true);
-    void deleteWorkshopData(this.principal.id, this.workshopId, names);
+    // What this device changed and the server never confirmed goes into the recovery copy before the rest goes.
+    void this.closeKeeping([...this.entries.values()]).then((kept) => {
+      if (kept) void deleteWorkshopData(this.principal.id, this.workshopId, names);
+    });
     this.tokens.invalidate();
     this.emitter.emit("deleted", { tableId: null });
   }
@@ -580,8 +797,16 @@ export class RemoteStore extends StoreCore {
       if (this.destroyed || this.gone) return;
       this.applyGrant(info.grant);
       const listed = new Set(info.docs.map((d) => d.name));
-      for (const d of info.docs) if (!this.entries.has(d.name)) this.openDoc(d.name, d.ref);
-      for (const e of [...this.entries.values()]) if (!listed.has(e.name)) this.closeDoc(e, true);
+      const unlisted = [...this.entries.values()].filter((e) => !listed.has(e.name));
+      // Documents this person can no longer open: what they changed there goes into the recovery copy first.
+      if (unlisted.length) void this.closeKeeping(unlisted);
+      // Documents they can now only read: what the server never confirmed there is refused.
+      for (const e of [...this.entries.values()]) {
+        if (e.dirty && !canWrite(accessOf(this.grant, e.ref))) void this.dropRefused(e);
+      }
+      for (const d of info.docs) {
+        if (!this.entries.has(d.name) && !this.closing.has(d.name)) this.openDoc(d.name, d.ref);
+      }
       if (this.started) {
         this.openTableDocs();
         this.absorb(true);
@@ -712,10 +937,6 @@ export class RemoteStore extends StoreCore {
     // A change made while the document could be written stays unconfirmed if access dropped since: count it.
     for (const e of this.entries.values()) if (!e.closed && e.dirty) return true;
     return false;
-  }
-
-  override recoveryCopy(): RecoveryCopy | null {
-    return this.recovery$;
   }
 
   /** The names of the databases this store keeps on the device (for sign-out). */

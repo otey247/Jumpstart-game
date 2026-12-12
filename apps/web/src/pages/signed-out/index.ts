@@ -1,6 +1,6 @@
 // The page after signing out, and where a failed staff sign-in comes back to (/signed-out?error=<reason>).
 
-import { esc } from "../../companion/dom.ts";
+import { esc } from "../../companion/basics.ts";
 import { signInHref, whoAmI } from "../../app/auth.ts";
 import type { Page, PageContext } from "../../app/router.ts";
 import { appBarHtml, liveRegionsHtml, setTitle } from "../shared/ui.ts";

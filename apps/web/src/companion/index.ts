@@ -3,8 +3,10 @@
 
 import { setTimeSource, toOfflineBackup } from "@gt/model";
 import { GAME } from "@gt/content";
+import { mountRecoveryNotice } from "../pages/shared/recovery.ts";
 import type { CompanionStore, SyncStatus } from "../store/types.ts";
-import { keepFocus } from "./dom.ts";
+import { checkEditor } from "./dialogs.ts";
+import { keepFocus } from "./basics.ts";
 import { wireEvents } from "./events.ts";
 import { rejectedMessage, showCarriedToast, toast } from "./feedback.ts";
 import { buildCsv, buildMarkdown } from "./harvest-export.ts";
@@ -110,7 +112,9 @@ export function mountCompanion(
   let status: SyncStatus = store.status;
   c.offs.push(
     store.on("change", () => {
-      if (isMounted() && ctx() === c) rerender();
+      if (!isMounted() || ctx() !== c) return;
+      rerender();
+      checkEditor();
     }),
     store.on("status", (next) => {
       if (!isMounted() || ctx() !== c) return;
@@ -118,6 +122,11 @@ export function mountCompanion(
       status = next;
       renderStatus();
       announceStatus(prev, next);
+      // The session ended (or came back): every place that writes locks or opens again.
+      if ((prev === "session-ended") !== (next === "session-ended")) {
+        rerender();
+        checkEditor();
+      }
     }),
     store.on("rejected", (rejected) => {
       if (isMounted() && ctx() === c) toast(rejectedMessage(rejected));
@@ -132,6 +141,8 @@ export function mountCompanion(
 
   renderHeader();
   c.offs.push(mountHeaderLive());
+  const main = root.querySelector<HTMLElement>("#main");
+  if (main) c.offs.push(mountRecoveryNotice(main, store, { inset: true }));
   const bar = document.getElementById("topbar");
   if (bar) document.documentElement.style.setProperty("--bar-h", `${bar.offsetHeight}px`);
   const first = view ?? defaultView(prefs.view);

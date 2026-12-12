@@ -1,32 +1,13 @@
-// The REST calls the pages make, with every answer checked before a page renders it. Workshops, members, codes,
-// and joining. The store's own calls (tables, suggestions, realtime tokens) live in the store.
+// The REST calls the pages make, with every answer checked before a page renders it: workshops, members and codes
+// here, joining in join-api.ts. The store's own calls (tables, suggestions, realtime tokens) live in the store.
 
 import { isSessionId } from "@gt/content";
 import { LIMITS, cleanLine, isId, isRecord, own, type Role } from "@gt/model";
-import { ApiError, browserHttp, request, type Http, type Method } from "../store/remote/http.ts";
+import { ApiError, api, apiHttp, isRole, isoOrNull, ymd } from "./api-base.ts";
 
-export { ApiError };
+export { ApiError, api, apiHttp, setApiHttp } from "./api-base.ts";
+export { formatJoinCode, isJoinCode, joinApi, normalizeJoinCode, type JoinPreview, type Joined } from "./join-api.ts";
 
-let http: Http | null = null;
-
-/** Where requests go: this page's origin, unless a test says otherwise. */
-export function apiHttp(): Http {
-  return (http ??= browserHttp());
-}
-
-/** Tests: send requests through another fetch (null puts the page's own back). */
-export function setApiHttp(next: Http | null): void {
-  http = next;
-}
-
-export function api<T = unknown>(method: Method, path: string, body?: unknown): Promise<T> {
-  return request<T>(apiHttp(), method, path, body);
-}
-
-const ROLES: readonly Role[] = ["facilitator", "scribe", "participant"];
-const isRole = (v: unknown): v is Role => ROLES.includes(v as Role);
-const isoOrNull = (v: unknown): string | null => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : null);
-const ymd = (v: unknown): string => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : "");
 const ids = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter(isId))] : []);
 const count = (v: unknown): number => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : 0);
 const wid = (id: string): string => `/api/workshops/${encodeURIComponent(id)}`;
@@ -251,76 +232,5 @@ export const codesApi = {
   },
   async revoke(id: string, codeId: string): Promise<void> {
     await api("DELETE", `${wid(id)}/codes/${encodeURIComponent(codeId)}`);
-  },
-};
-
-// ---------------------------------------------------------------- joining
-
-/** A typed or scanned code, normalized the way the server reads it: no spaces or dashes, upper case. */
-export function normalizeJoinCode(v: string): string {
-  return v.replace(/[\s-]+/g, "").toUpperCase();
-}
-
-/** A normalized code that could be a join code (eight characters from the code alphabet). */
-export const isJoinCode = (v: string): boolean => /^[23456789ABCDEFGHJKMNPQRSTVWXYZ]{8}$/.test(v);
-
-/** "ABCD2345" as "ABCD-2345". */
-export const formatJoinCode = (v: string): string => (v.length === 8 ? `${v.slice(0, 4)}-${v.slice(4)}` : v);
-
-export interface JoinPreview {
-  workshop: { id: string; title: string; date: string; status: "active" | "archived" };
-  role: "scribe" | "participant";
-  /** The table a scribe code is for. */
-  tableId: string | null;
-  tables: Array<{ id: string; name: string }>;
-}
-
-export interface Joined {
-  workshopId: string;
-  role: Role;
-}
-
-export const joinApi = {
-  async preview(code: string): Promise<JoinPreview> {
-    const data = await api("POST", "/api/join/preview", { code });
-    const w = isRecord(data) ? own(data, "workshop") : null;
-    const id = isRecord(w) ? own(w, "id") : null;
-    const role = isRecord(data) ? own(data, "role") : null;
-    if (!isRecord(data) || !isRecord(w) || !isId(id) || (role !== "scribe" && role !== "participant")) {
-      throw new ApiError(502, "bad_response", "The workshop server sent something unexpected. Try again.");
-    }
-    const tables: JoinPreview["tables"] = [];
-    const list = own(data, "tables");
-    for (const t of Array.isArray(list) ? list : []) {
-      const tid = isRecord(t) ? own(t, "id") : null;
-      if (isRecord(t) && isId(tid) && !tables.some((x) => x.id === tid)) {
-        tables.push({ id: tid, name: cleanLine(own(t, "name"), LIMITS.name) });
-      }
-    }
-    const tableId = own(data, "tableId");
-    return {
-      workshop: {
-        id,
-        title: cleanLine(own(w, "title"), LIMITS.name),
-        date: ymd(own(w, "date")),
-        status: own(w, "status") === "archived" ? "archived" : "active",
-      },
-      role,
-      tableId: isId(tableId) ? tableId : null,
-      tables,
-    };
-  },
-  async join(code: string, displayName: string, tableId: string | null): Promise<Joined> {
-    const body: Record<string, unknown> = { code, displayName };
-    if (tableId) body.tableId = tableId;
-    const data = await api("POST", "/api/join", body);
-    const w = isRecord(data) ? own(data, "workshop") : null;
-    const p = isRecord(data) ? own(data, "principal") : null;
-    const id = isRecord(w) ? own(w, "id") : null;
-    const role = isRecord(p) ? own(p, "role") : null;
-    if (!isId(id) || !isRole(role)) {
-      throw new ApiError(502, "bad_response", "The workshop server sent something unexpected. Try again.");
-    }
-    return { workshopId: id, role };
   },
 };
