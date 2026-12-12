@@ -5,6 +5,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MAP, docName, newId, normalizeEntry, nowIso, writeEntry, type DocRef } from "@gt/model";
 import { storedDoc } from "../../../server/test/integration/live.ts";
+import { suggestionEntryId } from "../../src/companion/inbox.ts";
 import type { RemoteStore } from "../../src/store/remote-store.ts";
 import {
   Stack,
@@ -227,6 +228,44 @@ describe("a device that loses its connection", () => {
     });
   });
 
+  it("keeps one note when two devices log the same suggestion while one of them is offline", async () => {
+    const [, fac] = await facilitatorDevice();
+    const [scribeDevice, scribe] = await guestDevice(f.scribeCode.code, "Sam Scribe");
+    const [, participant] = await guestDevice(f.roomCode.code, "Pat Participant", f.t1);
+    const question = "Who signs off on a changed referral?";
+    await participant.submitSuggestion(f.t1, "find-out", question);
+    const waiting = (store: RemoteStore) => store.suggestions(f.t1).find((s) => s.text === question);
+    await until(() => waiting(fac) && waiting(scribe));
+    const sid = waiting(fac)!.id;
+
+    // What the inbox's "Log it" does on a device: the note, then the decision.
+    const logIt = (store: RemoteStore): string => {
+      const note = addNote(store, f.t1, question, { id: suggestionEntryId(sid), type: "find-out" });
+      store.decideSuggestion(f.t1, sid, { status: "logged", entryId: note.id });
+      return note.id;
+    };
+    scribeDevice.net.down();
+    await until(() => scribe.status === "offline");
+    const offlineId = logIt(scribe);
+    const onlineId = logIt(fac);
+    expect(offlineId).toBe(onlineId);
+
+    scribeDevice.net.up();
+    await until(() => scribe.status === "live");
+    await until(() => !scribe.hasUnsyncedChanges() && !fac.hasUnsyncedChanges());
+    const notes = (store: RemoteStore): string[] =>
+      store.workshop.entries.filter((e) => e.text === question).map((e) => e.id);
+    await until(() => notes(fac).length > 0 && notes(scribe).length > 0);
+    // Checked once more after a while: a second note would arrive with the sync, not before it.
+    await pause(300);
+    for (const store of [fac, scribe]) {
+      expect(notes(store)).toEqual([onlineId]);
+      expect(waiting(store)).toMatchObject({ status: "logged", entryId: onlineId });
+    }
+    await until(async () => (await storedEntryIds(nameOf("table", f.t1))).includes(onlineId));
+    expect((await storedEntryIds(nameOf("table", f.t1))).filter((id) => id !== onlineId)).toEqual([]);
+  });
+
   it("reopens a workshop offline from what the device kept, and syncs it later", async () => {
     const [, fac] = await facilitatorDevice();
     const [scribeDevice, scribe] = await guestDevice(f.scribeCode.code, "Sam Scribe");
@@ -255,5 +294,73 @@ describe("a device that loses its connection", () => {
     await until(() => hasNote(fac, kept.id));
     await until(() => !reopened.hasUnsyncedChanges());
     lease!.release();
+  });
+
+  it.each([502, 503, 504])(
+    "reopens a workshop from what the device kept while the server is away and answers %i, and syncs once it is back",
+    async (status) => {
+      const [, fac] = await facilitatorDevice();
+      const [scribeDevice, scribe] = await guestDevice(f.scribeCode.code, "Sam Scribe");
+      const known = addNote(fac, f.t1, "Known before the server went away.");
+      await until(() => hasNote(scribe, known.id));
+      await pause(300);
+      scribeDevice.stores.closeAll();
+
+      // A restart, or the database out of reach: every request gets the platform's answer, and no socket connects.
+      // The device's network is fine all along.
+      scribeDevice.hub.tokenSource(wid).invalidate();
+      scribeDevice.net.serverAway(status);
+      const lease = await scribeDevice.stores.acquire(wid);
+      expect(lease).not.toBeNull();
+      const reopened = lease!.store as RemoteStore;
+      expect(scribeDevice.net.online()).toBe(true);
+      expect(reopened.status).toBe("offline");
+      expect(hasNote(reopened, known.id)).toBe(true);
+      const kept = addNote(reopened, f.t1, "Written while the server was away.");
+      expect(reopened.hasUnsyncedChanges()).toBe(true);
+      await pause(300);
+      expect(hasNote(fac, kept.id)).toBe(false);
+
+      // Nothing tells the device the server is back: it finds out by trying.
+      scribeDevice.net.serverBack();
+      await until(() => reopened.status === "live");
+      await until(() => hasNote(fac, kept.id));
+      await until(() => !reopened.hasUnsyncedChanges());
+      lease!.release();
+    },
+  );
+
+  it("reopens from what the device kept when only the realtime token can't be had, the server gone a moment after it said who is signed in", async () => {
+    const [facDevice, fac] = await facilitatorDevice();
+    const known = addNote(fac, f.t1, "Known before the server went away.");
+    await until(() => !fac.hasUnsyncedChanges());
+    await pause(300);
+    facDevice.stores.closeAll();
+
+    // A page that has just loaded holds no token yet.
+    facDevice.hub.tokenSource(wid).invalidate();
+    facDevice.net.serverAway(503, /\/realtime-token$/);
+    const lease = await facDevice.stores.acquire(wid);
+    expect(lease).not.toBeNull();
+    const reopened = lease!.store as RemoteStore;
+    expect(hasNote(reopened, known.id)).toBe(true);
+    expect(reopened.grant.role).toBe("facilitator");
+
+    facDevice.net.serverBack();
+    await until(() => reopened.status === "live");
+    lease!.release();
+  });
+
+  it("says a workshop can't be opened when the server answers with an error of its own", async () => {
+    const [facDevice, fac] = await facilitatorDevice();
+    addNote(fac, f.t1, "Known before the error.");
+    await until(() => !fac.hasUnsyncedChanges());
+    await pause(300);
+    facDevice.stores.closeAll();
+
+    facDevice.hub.tokenSource(wid).invalidate();
+    facDevice.net.serverAway(500, /\/realtime-token$/);
+    await expect(facDevice.stores.acquire(wid)).rejects.toMatchObject({ code: "unavailable" });
+    facDevice.net.serverBack();
   });
 });

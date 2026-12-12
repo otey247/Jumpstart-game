@@ -4,8 +4,12 @@
 
 import { str, typeset } from "@gt/content";
 import { CARDS, CHALLENGE_FIT_STEPS, measureOverflow } from "@gt/content/cards";
+import { bdi } from "./basics.ts";
 
-/** The card's face with the blanks filled in. Text goes in as text: nothing from the workshop is parsed as HTML. */
+/**
+ * The card's face with the blanks filled in. Every value from the workshop goes in escaped and in its own
+ * direction: nothing from the workshop is parsed as HTML, or turns the card's printed words around.
+ */
 export function challengeCardHtml(
   side: "front" | "back",
   values: readonly string[][],
@@ -17,7 +21,7 @@ export function challengeCardHtml(
   box.innerHTML = Object.prototype.hasOwnProperty.call(CARDS, key) ? CARDS[key]! : "";
   if (client) {
     const eb = box.querySelector(".gt-jeyebrow");
-    if (eb) eb.textContent = client;
+    if (eb) eb.innerHTML = bdi(client);
   }
   if (fitStep) box.querySelector(".gt-card")?.classList.add(`gt-fill-${fitStep}`);
   box.querySelectorAll(".gt-wline").forEach((li, i) => {
@@ -25,7 +29,7 @@ export function challengeCardHtml(
     let any = false;
     li.querySelectorAll(".gt-blank").forEach((b, k) => {
       const v = str(vals[k]);
-      b.textContent = typeset(v);
+      b.innerHTML = v ? bdi(typeset(v)) : "";
       if (v) any = true;
     });
     if (any) {

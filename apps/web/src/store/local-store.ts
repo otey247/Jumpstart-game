@@ -134,10 +134,29 @@ export class LocalStore extends StoreCore {
     this.setStatus(status);
   }
 
+  /** Act out the workshop being archived or reactivated while it is open (tests). */
+  simulateArchived(archived: boolean): void {
+    this.grant.archived = archived;
+    this.capabilities.deleteWorkshop = this.grant.role === "facilitator" && !archived;
+    this.emitter.emit("change", { remote: true });
+  }
+
   /** Act out a recovery copy being kept, or (null) every change in it reaching the workshop (tests). */
   simulateRecovery(copy: RecoveryCopy | null): void {
     this.recovery$ = copy;
     this.emitter.emit("recovery", copy);
+  }
+
+  private storageBad = false;
+
+  override storageProblem(): boolean {
+    return this.storageBad;
+  }
+
+  /** Act out the device failing to keep changes, or keeping them again (tests). */
+  simulateStorageProblem(bad: boolean): void {
+    this.storageBad = bad;
+    this.emitter.emit("storage", bad);
   }
 
   // ---------------------------------------------------------------- documents

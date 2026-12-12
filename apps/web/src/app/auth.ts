@@ -4,13 +4,14 @@
 
 import { StoreError } from "../store/types.ts";
 import { parseMe, type AuthMode, type Me } from "../store/remote/me.ts";
-import { ApiError, api } from "./api-base.ts";
+import { serverAway } from "../store/remote/http.ts";
+import { api } from "./api-base.ts";
 import { cachedMe, rememberMe } from "./offline-me.ts";
 
 export interface WhoAmI {
   me: Me | null;
   authMode: AuthMode;
-  /** The server could not be reached: `me` is the last person known on this device. */
+  /** The server could not be reached, or is away: `me` is the last person known on this device. */
   offline: boolean;
 }
 
@@ -18,7 +19,10 @@ const FRESH_MS = 30_000;
 let last: { at: number; who: WhoAmI } | null = null;
 let pending: Promise<WhoAmI> | null = null;
 
-/** GET /api/me, shared for a short while. Offline: the last known person. Rejects when neither is available. */
+/**
+ * GET /api/me, shared for a short while. Offline, or while the server is away (502, 503, 504): the last known
+ * person. Rejects when neither is available.
+ */
 export function whoAmI({ fresh = false }: { fresh?: boolean } = {}): Promise<WhoAmI> {
   if (!fresh && last && !last.who.offline && Date.now() - last.at < FRESH_MS) return Promise.resolve(last.who);
   if (pending) return pending;
@@ -30,10 +34,11 @@ export function whoAmI({ fresh = false }: { fresh?: boolean } = {}): Promise<Who
       last = { at: Date.now(), who };
       return who;
     } catch (err) {
-      if (err instanceof ApiError && err.status === 0) {
+      // No network, or the server is away (a restart, its database): the person this device last knew.
+      if (serverAway(err)) {
         const me = cachedMe();
         if (me) return { me, authMode: "oidc", offline: true };
-        throw new StoreError("unavailable", err.message);
+        throw new StoreError("unavailable", err instanceof Error ? err.message : "Try again in a moment.");
       }
       throw new StoreError("unavailable", err instanceof Error ? err.message : "Try again in a moment.");
     }

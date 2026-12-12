@@ -2,9 +2,8 @@
 // banner; view switching; and the re-render that keeps the person's place.
 
 import { SESSION } from "@gt/content";
-import type { Principal, SyncStatus } from "../store/types.ts";
-import { $, $$, IC, byId, esc, fmtDate, focusSpot, keepFocus, plural, refocusDropped } from "./basics.ts";
-import { announce, bannerAnnouncement, updateUndoButtons } from "./feedback.ts";
+import { $, $$, IC, bdi, byId, esc, fmtDate, focusSpot, keepFocus, plain, plural, refocusDropped } from "./basics.ts";
+import { announce, bannerAnnouncement, bannerHtml, updateUndoButtons } from "./feedback.ts";
 import {
   accountSlotHtml,
   clockSlotHtml,
@@ -14,10 +13,9 @@ import {
   renderRoomLink,
   roomLinkHtml,
 } from "./header-live.ts";
-import { isGuest } from "./people.ts";
 import { VIEWS, isViewId, type ViewId } from "./prefs.ts";
+import { renderStatusLine } from "./status.ts";
 import {
-  LOCK_TEXT,
   RENDER,
   canChangeWorkshops,
   ctx,
@@ -99,10 +97,13 @@ export function renderHeader(): void {
   const name = byId("ws-name");
   if (!name) return;
   const session = SESSION[w.session]?.name ?? "";
-  name.textContent = workshopTitle(w.client);
+  name.innerHTML = bdi(workshopTitle(w.client));
   const sub = byId("ws-sub");
   if (sub) sub.textContent = [fmtDate(w.date), session].filter(Boolean).join(" · ");
-  byId("ws-btn")?.setAttribute("aria-label", `Workshop: ${workshopTitle(w.client)}, ${session}. Switch workshop`);
+  byId("ws-btn")?.setAttribute(
+    "aria-label",
+    `Workshop: ${plain(workshopTitle(w.client))}, ${session}. Switch workshop`,
+  );
   renderStatus();
   renderBanner();
   renderRoomLink();
@@ -110,44 +111,13 @@ export function renderHeader(): void {
   renderAccount();
   const dl = byId("players-dl");
   const t = tableById(ctx().log.table) ?? w.tables[0];
-  if (dl) dl.innerHTML = (t ? t.players : []).map((p) => `<option value="${esc(p)}"></option>`).join("");
-}
-
-const STATUS: Record<SyncStatus, { text: string; problem: boolean }> = {
-  local: { text: "This device only", problem: false },
-  connecting: { text: "Connecting", problem: false },
-  live: { text: "Live", problem: false },
-  reconnecting: { text: "Reconnecting", problem: true },
-  offline: { text: "Offline: saved on this device. It syncs when you're back online.", problem: true },
-  "session-ended": { text: "Sign in again to sync", problem: true },
-};
-
-/** A guest has no sign-in: their session ends with their code (revoked or expired) or their table. */
-const GUEST_ENDED = LOCK_TEXT.endedGuest;
-
-/** What the status says to this person: a guest whose session ended is told how to get back in. */
-export function statusText(s: SyncStatus, principal: Pick<Principal, "role" | "tableId">): string {
-  return s === "session-ended" && isGuest(principal) ? GUEST_ENDED : STATUS[s].text;
+  if (dl) dl.innerHTML = (t ? t.players : []).map((p) => `<option value="${esc(plain(p))}"></option>`).join("");
 }
 
 export function renderStatus(): void {
   const el = byId("save-status");
   if (!el || !isMounted()) return;
-  const { status: s, principal } = ctx().store;
-  const st = STATUS[s];
-  const text = statusText(s, principal);
-  el.className = st.problem ? `save-status is-off${s === "reconnecting" ? "" : " is-wrap"}` : "save-status";
-  el.dataset.status = s;
-  el.innerHTML = `${s === "live" ? IC.check : ""}<span class="${st.problem ? "" : "save-label"}">${esc(text)}</span>`;
-  el.setAttribute("aria-label", text);
-}
-
-/** Tell screen readers when syncing has a problem, and when it is back. */
-export function announceStatus(prev: SyncStatus, next: SyncStatus): void {
-  if (prev === next) return;
-  if (STATUS[next].problem || (next === "live" && STATUS[prev].problem)) {
-    announce(statusText(next, ctx().store.principal));
-  }
+  renderStatusLine(el, ctx().store);
 }
 
 /** What each banner element shows now, so a re-render leaves an unchanged banner alone. */
@@ -175,7 +145,7 @@ export function renderBanner(): void {
     return;
   }
   el.hidden = false;
-  el.innerHTML = `<span>${esc(text)}</span>${by ? `<span class="banner-by">${esc(by)}</span>` : ""}`;
+  el.innerHTML = bannerHtml(text, by);
 }
 
 // ---------------------------------------------------------------- workshop switcher
@@ -233,7 +203,7 @@ function fillWsMenu(): void {
     items
       .map(
         (w) =>
-          `<button type="button" class="menu-item" role="menuitemradio" aria-checked="${w.id === here}" data-act="switch-ws" data-id="${esc(w.id)}" data-fk="wsm-${esc(w.id)}"><span class="mi-text"><span class="mi-title">${esc(workshopTitle(w.client))}</span><span class="mi-sub">${esc(wsSummaryParts(w).join(" · "))}</span></span>${w.id === here ? IC.check : ""}</button>`,
+          `<button type="button" class="menu-item" role="menuitemradio" aria-checked="${w.id === here}" data-act="switch-ws" data-id="${esc(w.id)}" data-fk="wsm-${esc(w.id)}"><span class="mi-text"><span class="mi-title">${bdi(workshopTitle(w.client))}</span><span class="mi-sub">${esc(wsSummaryParts(w).join(" · "))}</span></span>${w.id === here ? IC.check : ""}</button>`,
       )
       .join("") +
     (c.workshops === null ? `<p class="menu-note">Loading your other workshops</p>` : "") +

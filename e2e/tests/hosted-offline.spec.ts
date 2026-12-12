@@ -5,8 +5,12 @@
 // the device show, and a note logged there syncs when the device is back online. Last, still offline, the scribe's
 // device opens every page it never opened before: the service worker keeps every page's code and styles after one
 // visit.
+//
+// A second scribe reloads while the server is away, not the network: a restart, or the database out of reach, when
+// every request is answered 503. The page opens from the service worker's shell and the device's copy all the same,
+// takes a note, and syncs it once the server answers again.
 
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { expect, test } from "../support/room.ts";
 import {
   STATUS,
@@ -162,5 +166,62 @@ test("edits made offline sync on reconnect without loss, and the scribe's page o
       ).toHaveLength(1);
     }
     await scribe.setOffline(false);
+  });
+});
+
+test("a scribe who reloads while the server is away works from this device, and syncs when it is back", async ({
+  room,
+}) => {
+  const { wid, tables, fac, facilitator } = await room.workshop(["Front desk"]);
+  const code = await fac.createCode(wid, { kind: "scribe", tableId: tables[0]!.id });
+  const facDev = await room.signedIn("facilitator", facilitator);
+  const scribe = await room.joined("scribe", code.code, "Ana Scribe");
+  await openCompanion(facDev.page, wid, "board");
+  await openCompanion(scribe.page, wid, "log");
+  const fb = facDev.page;
+  const sp = scribe.page;
+
+  const before = room.text("Forms are faxed to the clinic");
+  await logNote(sp, { text: before, card: "W1" });
+  await expect(boardNote(fb, before)).toBeVisible();
+  await sp.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+
+  // From here every request this device makes, its service worker's included, gets the answer the platform gives
+  // while the server restarts and the server gives without its database. The device's network is up all along.
+  const answered: string[] = [];
+  const away = async (route: Route): Promise<void> => {
+    const req = route.request();
+    answered.push(`${req.serviceWorker() ? "worker" : "page"} ${new URL(req.url()).pathname}`);
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: { code: "unavailable", message: "The server is not ready. Try again in a moment." },
+      }),
+    });
+  };
+  scribe.allow(/status of 503/);
+  await scribe.context.route("**/*", away);
+
+  const during = room.text("The clinic calls back the next day");
+  await test.step("reloaded while the server answers 503, the Log opens with the device's notes and takes one", async () => {
+    await sp.reload();
+    await expect(sp.locator("#view-log")).toBeVisible();
+    // The service worker asked the server for the page and got 503; the page it then opened asked who is signed in.
+    expect(answered).toContain(`worker /w/${wid}/log`);
+    expect(answered).toContain("page /api/me");
+    await expect(status(sp)).not.toHaveText(STATUS.live);
+    await expect(sp.locator("#recent-list")).toContainText(before);
+    await logNote(sp, { text: during, card: "W2" });
+    await expect(sp.locator("#recent-list")).toContainText(during);
+    await expect(boardNote(fb, during), "nothing arrives while the server is away").toHaveCount(0);
+  });
+
+  await test.step("once the server answers again, the device goes live by itself and the note arrives once", async () => {
+    await scribe.context.unroute("**/*", away);
+    await expectLive(sp);
+    await expect(boardNote(fb, during)).toHaveCount(1);
+    const texts = (await fac.exportJson(wid)).workshop.entries.map((e) => e.text);
+    expect(texts.filter((t) => t === during)).toHaveLength(1);
   });
 });

@@ -298,7 +298,7 @@ describe("server time", () => {
     expect(time.now() - device).toBe(10_000);
   });
 
-  it("keeps the last offset when the server can't be reached, and measures again after a reconnect only after a pause", async () => {
+  it("keeps the last offset when the server can't be reached, and measures again after a reconnect only after a pause since its last answer", async () => {
     vi.useFakeTimers({ now: 0, toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     try {
       let reachable = true;
@@ -315,14 +315,83 @@ describe("server time", () => {
       const time = new TimeSync(http, { samples: 1, minGapMs: 30_000 });
       await time.sync();
       expect(Math.round(time.now() - Date.now())).toBe(5000);
+      // A reconnect a moment after a measurement that got its answer asks nothing.
+      await vi.advanceTimersByTimeAsync(29_000);
+      time.resync();
+      expect(asked).toBe(1);
       reachable = false;
-      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(1000);
       time.resync();
       await vi.advanceTimersByTimeAsync(0);
+      expect(asked).toBe(2);
       expect(Math.round(time.now() - Date.now())).toBe(5000);
-      const before = asked;
+      // That attempt got no answer, so it doesn't count: the next reconnect measures.
+      reachable = true;
       time.resync();
-      expect(asked).toBe(before);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked).toBe(3);
+      time.resync();
+      expect(asked).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("measures as soon as the socket connects when the first attempt got no answer", async () => {
+    vi.useFakeTimers({ now: 0, toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    try {
+      // The server's clock is three minutes ahead of this device's, and the page opens before the network is up.
+      const SKEW = 3 * 60_000;
+      let reachable = false;
+      const http: Http = {
+        origin: "http://gt.test",
+        fetch: () =>
+          reachable ? Promise.resolve(json(200, { now: Date.now() + SKEW })) : Promise.reject(new TypeError("down")),
+      };
+      const time = new TimeSync(http, { samples: 1, minGapMs: 30_000 });
+      await time.start();
+      expect(time.hasMeasured).toBe(false);
+      // Ten seconds later the socket connects, well inside the pause that follows a measurement.
+      await vi.advanceTimersByTimeAsync(10_000);
+      reachable = true;
+      time.resync();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(time.hasMeasured).toBe(true);
+      expect(Math.round(time.now() - Date.now())).toBe(SKEW);
+      time.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("measures once more when the socket connects during an attempt that then gets no answer", async () => {
+    vi.useFakeTimers({ now: 0, toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    try {
+      const SKEW = 90_000;
+      let asked = 0;
+      let failFirst: (err: Error) => void = () => undefined;
+      const http: Http = {
+        origin: "http://gt.test",
+        fetch: () => {
+          asked += 1;
+          if (asked === 1) return new Promise<Response>((_resolve, reject) => (failFirst = reject));
+          return Promise.resolve(json(200, { now: Date.now() + SKEW }));
+        },
+      };
+      const time = new TimeSync(http, { samples: 1, minGapMs: 30_000 });
+      void time.start();
+      // The socket connects while the first request still hangs; the request then fails.
+      time.resync();
+      expect(asked).toBe(1);
+      failFirst(new TypeError("down"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked).toBe(2);
+      expect(Math.round(time.now() - Date.now())).toBe(SKEW);
+      // An attempt that got its answer is not repeated by a connect a moment later.
+      time.resync();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked).toBe(2);
+      time.stop();
     } finally {
       vi.useRealTimers();
     }

@@ -13,16 +13,7 @@ import { buildCsv, buildMarkdown } from "./harvest-export.ts";
 import { mountHeaderLive } from "./header-live.ts";
 import { chooseLogTable, logStateFrom, renderInbox } from "./log.ts";
 import { loadPrefs, type HarvestOpts, type ViewId } from "./prefs.ts";
-import {
-  announceStatus,
-  refreshWorkshops,
-  renderBanner,
-  renderHeader,
-  renderStatus,
-  rerender,
-  setView,
-  shellHtml,
-} from "./shell.ts";
+import { refreshWorkshops, renderBanner, renderHeader, renderStatus, rerender, setView, shellHtml } from "./shell.ts";
 import { spState, spTableId, stackSpotlight, stopTicker } from "./spotlight.ts";
 import { SP_UI_BLANK, canWriteAny, ctx, isMounted, setCtx, tableById, type CompanionHost, type Ctx } from "./state.ts";
 
@@ -116,12 +107,16 @@ export function mountCompanion(
       rerender();
       checkEditor();
     }),
+    // The device stopped keeping changes, or keeps them again: the status line never says "saved on this device"
+    // while it doesn't.
+    store.on("storage", () => {
+      if (isMounted() && ctx() === c) renderStatus();
+    }),
     store.on("status", (next) => {
       if (!isMounted() || ctx() !== c) return;
       const prev = status;
       status = next;
       renderStatus();
-      announceStatus(prev, next);
       // The session ended (or came back): every place that writes locks or opens again.
       if ((prev === "session-ended") !== (next === "session-ended")) {
         rerender();

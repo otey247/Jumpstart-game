@@ -91,12 +91,19 @@
   font-weight: 700;
   box-shadow: inset 0 -2px 0 var(--light);
 }
+/* The open view's tab keeps its underline and the focus ring's Dark Blue ring together. */
+.tab[aria-current="page"]:focus-visible {
+  box-shadow:
+    inset 0 -2px 0 var(--light),
+    0 0 0 2px var(--ink);
+}
 .bar-end {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 .save-status {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -201,8 +208,9 @@
 /* ---------- banner: the facilitator's broadcast, above every view ---------- */
 .banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 4px 12px;
   padding: 12px 20px;
   background: var(--surface);
   color: var(--ink);
@@ -216,12 +224,20 @@
   width: 22px;
   height: 22px;
 }
+/* A message can hold a word longer than the screen, such as a survey link: it wraps rather than widen the page, and
+   who posted it goes under it when the line is full. */
+.banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .banner-by {
   margin-left: auto;
+  min-width: 0;
   font-weight: 400;
   font-size: 13px;
   color: var(--muted);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- layout ---------- */
@@ -269,6 +285,21 @@
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 16px;
+}
+/* A button beside a heading keeps its size and place, however long the heading. */
+.panel-head > .btn {
+  flex: none;
+}
+/* Here the second item goes under the heading when the two don't fit on one line. */
+.panel-head--wrap {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+/* Something people typed, such as a table or player name, in a line with other words. It can be one long word with
+   nowhere to break, so it may shrink and break anywhere rather than push the line past its panel. */
+.user-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .panel h2,
 .h2 {
@@ -581,6 +612,14 @@ select.input:disabled {
   border-color: var(--ink-2);
   color: #fff;
 }
+/* Choices that are names people typed, such as tables: a long one wraps inside its button. */
+.seg--names [role="radio"] {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
 .seg--fill {
   display: grid;
   grid-auto-flow: column;
@@ -710,6 +749,47 @@ dialog::backdrop {
   justify-content: flex-end;
   margin-top: 6px;
 }
+/* Leaving with changes that exist only on this device: one row per file, each with its own Download button. */
+.leave-files {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.leave-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r);
+}
+.leave-what {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.leave-label {
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.leave-name {
+  font-size: 14px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+/* Always in the layout, so a screen reader hears it when the words arrive. */
+.modal .leave-said {
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
 .help-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -835,6 +915,11 @@ dialog::backdrop {
 .choice[aria-checked="true"] {
   box-shadow: inset 0 0 0 2px var(--ink);
   border-color: var(--ink);
+}
+.choice[aria-checked="true"]:focus-visible {
+  box-shadow:
+    inset 0 0 0 2px var(--ink),
+    0 0 0 2px var(--ink);
 }
 .choice .t {
   font-weight: 700;

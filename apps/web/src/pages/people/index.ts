@@ -4,7 +4,7 @@
 
 import { SESSION } from "@gt/content";
 import { LIMITS } from "@gt/model";
-import { IC, esc } from "../../companion/basics.ts";
+import { IC, bdi, esc, isolated, plain } from "../../companion/basics.ts";
 import { announce, toast } from "../../companion/notify.ts";
 import {
   ApiError,
@@ -69,7 +69,7 @@ export function peoplePage({ root, match, router }: PageContext): Page {
   setTitle("People and codes");
   root.innerHTML = `<main class="page" id="main" tabindex="-1" aria-busy="true"><p role="status">Opening the workshop</p></main>`;
 
-  const plain = (
+  const statePage = (
     title: string,
     body: string,
     link: { href: string; label: string } | null,
@@ -86,7 +86,7 @@ export function peoplePage({ root, match, router }: PageContext): Page {
       const who = await whoAmI();
       if (signal.aborted) return;
       if (who.offline) {
-        plain(
+        statePage(
           "You're offline",
           "People and codes need a connection. Connect, then try again.",
           { href: workshopHref(wid), label: "Open the workshop" },
@@ -96,7 +96,7 @@ export function peoplePage({ root, match, router }: PageContext): Page {
       }
       me = who.me;
     } catch {
-      if (!signal.aborted) plain("Can't reach the workshop server", "Check the connection and try again.", null);
+      if (!signal.aborted) statePage("Can't reach the workshop server", "Check the connection and try again.", null);
       return;
     }
     if (!me) {
@@ -109,14 +109,14 @@ export function peoplePage({ root, match, router }: PageContext): Page {
     } catch (err) {
       if (signal.aborted) return;
       if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
-        plain(
+        statePage(
           "This page isn't available",
           "This workshop can't be opened here. Check the address.",
           { href: "/", label: "Go to the start page" },
           me,
         );
       } else {
-        plain(
+        statePage(
           "Can't reach the workshop server",
           err instanceof Error ? err.message : "Try again in a moment.",
           null,
@@ -127,7 +127,7 @@ export function peoplePage({ root, match, router }: PageContext): Page {
     }
     if (signal.aborted) return;
     if (workshop.role !== "facilitator") {
-      plain(
+      statePage(
         "This page is for facilitators",
         "Facilitators add staff, share join codes, and manage tables here.",
         { href: workshopHref(wid), label: "Back to the workshop" },
@@ -152,7 +152,7 @@ export function peoplePage({ root, match, router }: PageContext): Page {
     setTitle(`People and codes · ${titleOf(workshop.title)}`);
     root.innerHTML = `${appBarHtml(me)}<main class="pg" id="main" tabindex="-1">
   <div class="pg-head">
-    <div><p class="eyebrow">People and codes</p><h1 id="ppl-h">${esc(titleOf(workshop.title))}</h1><p class="pg-lead">${esc(
+    <div><p class="eyebrow">People and codes</p><h1 id="ppl-h">${bdi(titleOf(workshop.title))}</h1><p class="pg-lead">${esc(
       [dayLabel(workshop.date), SESSION[workshop.session]?.name ?? ""].filter(Boolean).join(" · "),
     )}</p></div>
     <div class="pg-actions"><a class="btn btn-secondary" href="${esc(workshopHref(wid))}">Open the workshop</a><a class="btn btn-secondary" href="${esc(`${workshopHref(wid)}/room`)}">Control room</a></div>
@@ -195,7 +195,7 @@ export function peoplePage({ root, match, router }: PageContext): Page {
     <section class="panel ppl-tables" aria-labelledby="tables-h">
       <div class="panel-head"><div><h2 id="tables-h">Tables</h2><p class="sub">Rename, reorder, add, or remove tables. Removing a table removes its notes.</p></div></div>
       <div class="ppl-trows" id="ppl-tables"><p class="empty">Opening the tables</p></div>
-      <div><button type="button" class="btn btn-secondary" data-act="add-table" disabled>${IC.plus}Add a table</button></div>
+      <div><button type="button" class="btn btn-secondary" data-act="add-table" disabled>${IC.plus}Add table</button></div>
     </section>
   </div>
 </main>
@@ -229,7 +229,7 @@ ${liveRegionsHtml()}`;
       if (sel) {
         const keep = sel.value;
         sel.innerHTML = tableList()
-          .map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`)
+          .map((t) => `<option value="${esc(t.id)}">${esc(plain(t.name))}</option>`)
           .join("");
         if (keep && tableList().some((t) => t.id === keep)) sel.value = keep;
       }
@@ -241,7 +241,7 @@ ${liveRegionsHtml()}`;
         host.innerHTML = tableList()
           .map(
             (t) =>
-              `<label class="check"><input type="checkbox" value="${esc(t.id)}"${(host.dataset.touched ? checked : initial).has(t.id) ? " checked" : ""}>${esc(t.name)}</label>`,
+              `<label class="check"><input type="checkbox" value="${esc(t.id)}"${(host.dataset.touched ? checked : initial).has(t.id) ? " checked" : ""}>${bdi(t.name)}</label>`,
           )
           .join("");
       }
@@ -254,15 +254,15 @@ ${liveRegionsHtml()}`;
 
     const codeHtml = (c: CodeDto): string => {
       const id = esc(c.id);
-      const what =
-        c.kind === "room" ? "Room code" : `Scribe code${tableName(c.tableId) ? ` · ${tableName(c.tableId)}` : ""}`;
+      const table = c.kind === "room" ? "" : tableName(c.tableId);
+      const what = c.kind === "room" ? "Room code" : `Scribe code${table ? ` · ${bdi(table)}` : ""}`;
       const uses =
         c.maxUses === null ? `${c.uses} ${c.uses === 1 ? "use" : "uses"}, no limit` : `${c.uses} of ${c.maxUses} uses`;
       const active = c.state === "active";
       return `<article class="code-row${active ? "" : " is-off"}" data-id="${id}" aria-labelledby="code-${id}-h">
         ${active && c.joinUrl ? `<div class="code-qr" data-qr="${id}"></div>` : ""}
         <div class="code-main">
-          <h3 class="code-kind" id="code-${id}-h">${esc(what)}${c.label ? `<span class="code-label">${esc(c.label)}</span>` : ""}</h3>
+          <h3 class="code-kind" id="code-${id}-h"><span>${what}</span>${c.label ? `<span class="code-label">${bdi(c.label)}</span>` : ""}</h3>
           <p class="code-text tnum">${c.code ? esc(c.code) : "Hidden"}</p>
           <p class="code-meta">${active ? "" : `<b>${esc(STATE_WORD[c.state] ?? "")}</b> · `}${[
             active ? `Expires ${timeLabel(c.expiresAt)}` : c.state === "expired" ? timeLabel(c.expiresAt) : "",
@@ -361,7 +361,8 @@ ${liveRegionsHtml()}`;
     };
 
     const revoke = async (c: CodeDto): Promise<void> => {
-      const what = c.kind === "room" ? "the room code" : `the scribe code for ${tableName(c.tableId) || "this table"}`;
+      const what =
+        c.kind === "room" ? "the room code" : `the scribe code for ${isolated(tableName(c.tableId)) || "this table"}`;
       const ok = await confirmDialog({
         title: `Revoke ${c.code ?? "this code"}?`,
         body: `Nobody can join with ${what} after this, and anyone who joined with it is signed out of the workshop.`,
@@ -383,7 +384,7 @@ ${liveRegionsHtml()}`;
       if (!c.code || !c.joinUrl) return;
       present.innerHTML = `<div class="present-inner">
         <div class="present-text">
-          <p class="present-title">${esc(titleOf(workshop.title))}</p>
+          <p class="present-title">${bdi(titleOf(workshop.title))}</p>
           <h2 id="present-h">Join the workshop</h2>
           <p class="present-how">Scan the code, or go to <b>${esc(`${location.host}/join`)}</b> and enter</p>
           <p class="present-code tnum">${esc(c.code)}</p>
@@ -401,10 +402,11 @@ ${liveRegionsHtml()}`;
       if (!c.code || !c.joinUrl) return;
       const sheet = document.createElement("div");
       sheet.className = "print-sheet";
-      const who = c.kind === "room" ? "Participants" : `Scribe for ${tableName(c.tableId) || "one table"}`;
-      sheet.innerHTML = `<p class="print-title">${esc(titleOf(workshop.title))}</p>
+      const table = c.kind === "room" ? "" : tableName(c.tableId);
+      const who = c.kind === "room" ? "Participants" : `Scribe for ${table ? bdi(table) : "one table"}`;
+      sheet.innerHTML = `<p class="print-title">${bdi(titleOf(workshop.title))}</p>
         <h1>Join the workshop</h1>
-        <p class="print-who">${esc(who)}</p>
+        <p class="print-who">${who}</p>
         <div class="print-qr"></div>
         <p>Scan the code, or go to <b>${esc(`${location.host}/join`)}</b> and enter</p>
         <p class="print-code">${esc(c.code)}</p>
@@ -443,12 +445,15 @@ ${liveRegionsHtml()}`;
       const key = esc(m.email);
       const only = m.role === "facilitator" && facilitators() < 2;
       const idBase = `mem-${i}`;
+      // Each control says whose it is: a list of controls would otherwise read "Role, Save, Remove" for every row.
+      const who = esc(plain(m.name || m.email));
+      const forWho = `<span class="sr-only"> for ${bdi(m.name || m.email)}</span>`;
       return `<li class="mem-row" data-email="${key}">
-        <div class="mem-who"><span class="mem-name">${esc(m.name || m.email)}</span>${m.name ? `<span class="mem-email">${esc(m.email)}</span>` : ""}${m.pending ? `<span class="mem-pending">Not signed in yet</span>` : ""}</div>
+        <div class="mem-who"><span class="mem-name">${bdi(m.name || m.email)}</span>${m.name ? `<span class="mem-email">${bdi(m.email)}</span>` : ""}${m.pending ? `<span class="mem-pending">Not signed in yet</span>` : ""}</div>
         <form class="mem-edit" data-email="${key}" novalidate>
-          <div class="field"><label class="label" for="${idBase}-role">Role</label><select class="input" id="${idBase}-role" data-role${only || archived() ? " disabled" : ""}><option value="facilitator"${m.role === "facilitator" ? " selected" : ""}>Facilitator</option><option value="scribe"${m.role === "scribe" ? " selected" : ""}>Scribe</option></select></div>
-          <fieldset class="field mem-tables"${m.role === "scribe" ? "" : " hidden"}><legend class="label">Tables</legend><div class="check-grid" data-tables="${key}"></div></fieldset>
-          <div class="row mem-actions">${only ? "" : `<button type="submit" class="btn btn-secondary"${archived() ? " disabled" : ""}>Save</button>`}<button type="button" class="btn btn-ghost" data-act="remove-member" data-email="${key}"${only || archived() ? " disabled" : ""}>${IC.trash}Remove</button></div>
+          <div class="field"><label class="label" for="${idBase}-role">Role${forWho}</label><select class="input" id="${idBase}-role" data-role${only || archived() ? " disabled" : ""}><option value="facilitator"${m.role === "facilitator" ? " selected" : ""}>Facilitator</option><option value="scribe"${m.role === "scribe" ? " selected" : ""}>Scribe</option></select></div>
+          <fieldset class="field mem-tables"${m.role === "scribe" ? "" : " hidden"}><legend class="label">Tables${forWho}</legend><div class="check-grid" data-tables="${key}"></div></fieldset>
+          <div class="row mem-actions">${only ? "" : `<button type="submit" class="btn btn-secondary" aria-label="Save changes for ${who}"${archived() ? " disabled" : ""}>Save</button>`}<button type="button" class="btn btn-ghost" data-act="remove-member" data-email="${key}" aria-label="Remove ${who}"${only || archived() ? " disabled" : ""}>${IC.trash}Remove</button></div>
           ${only ? `<p class="reason">The workshop needs at least one facilitator.</p>` : ""}
           <p class="error" role="alert"></p>
         </form>
@@ -538,8 +543,8 @@ ${liveRegionsHtml()}`;
       const m = members?.find((x) => x.email === email);
       if (!m) return;
       const ok = await confirmDialog({
-        title: `Remove ${m.name || m.email}?`,
-        body: `${m.name || m.email} loses access to this workshop and is signed out of it on every device.`,
+        title: `Remove ${isolated(m.name || m.email)}?`,
+        body: `${isolated(m.name || m.email)} loses access to this workshop and is signed out of it on every device.`,
         confirm: "Remove",
       });
       if (!ok || signal.aborted) return;
@@ -567,8 +572,8 @@ ${liveRegionsHtml()}`;
           const off = !fac || pending === "removing";
           return `<div class="ppl-trow" data-table="${id}">
             <div class="field"><label class="label" for="pt-${id}">Table ${i + 1}</label><input class="input" id="pt-${id}" data-bind="ppl-table-name" data-table="${id}" value="${esc(t.name)}" autocomplete="off" maxlength="${LIMITS.name}"${off ? " disabled" : ""}></div>
-            <div class="trow-move"><button type="button" class="icon-btn" data-act="table-up" data-id="${id}" data-fk="up-${id}" aria-label="Move ${esc(t.name)} up"${off || i === 0 ? " disabled" : ""}>${IC.up}</button><button type="button" class="icon-btn" data-act="table-down" data-id="${id}" data-fk="down-${id}" aria-label="Move ${esc(t.name)} down"${off || i === n - 1 ? " disabled" : ""}>${IC.down}</button></div>
-            <button type="button" class="icon-btn" data-act="table-remove" data-id="${id}" data-fk="rm-${id}" aria-label="Remove ${esc(t.name)}"${off || n < 2 ? " disabled" : ""}>${IC.trash}</button>
+            <div class="trow-move"><button type="button" class="icon-btn" data-act="table-up" data-id="${id}" data-fk="up-${id}" aria-label="Move ${esc(plain(t.name))} up"${off || i === 0 ? " disabled" : ""}>${IC.up}</button><button type="button" class="icon-btn" data-act="table-down" data-id="${id}" data-fk="down-${id}" aria-label="Move ${esc(plain(t.name))} down"${off || i === n - 1 ? " disabled" : ""}>${IC.down}</button></div>
+            <button type="button" class="icon-btn" data-act="table-remove" data-id="${id}" data-fk="rm-${id}" aria-label="Remove ${esc(plain(t.name))}"${off || n < 2 ? " disabled" : ""}>${IC.trash}</button>
             ${pending ? `<p class="trow-status">${esc(PENDING_TEXT[pending] ?? "")}</p>` : ""}
           </div>`;
         })
@@ -639,9 +644,9 @@ ${liveRegionsHtml()}`;
       if (!s || !t || s.workshop.tables.length < 2) return;
       const notes = s.workshop.entries.filter((e) => e.table === id).length;
       const ok = await confirmDialog({
-        title: `Remove ${t.name}?`,
+        title: `Remove ${isolated(t.name)}?`,
         body: notes
-          ? `${notes} ${notes === 1 ? "note" : "notes"} logged at ${t.name} will be removed with it. Its scribe codes stop working.`
+          ? `${notes} ${notes === 1 ? "note" : "notes"} logged at ${isolated(t.name)} will be removed with it. Its scribe codes stop working.`
           : `Its scribe codes stop working, and scribes of this table lose access to it.`,
         confirm: "Remove table",
       });

@@ -48,7 +48,25 @@ import {
   type Spotlight,
   type Table,
 } from "@gt/model";
-import { ALT, IC, byId, cardHtml, darkTile, esc, fieldValue, keepFocus, lensTile, setHtml, zoneName } from "./dom.ts";
+import {
+  ALT,
+  IC,
+  bdi,
+  byId,
+  cardBackHtml,
+  cardHtml,
+  darkTile,
+  esc,
+  fieldValue,
+  isolated,
+  keepFocus,
+  keyHint,
+  lensTile,
+  plain,
+  sentenceHtml,
+  setHtml,
+  zoneName,
+} from "./dom.ts";
 import { addEntry, answersIn, entryCode, linkCandidates, linkLabel, zoneOf } from "./entries.ts";
 import { announce, toast, topUndo, undoToast } from "./feedback.ts";
 import { confirmDialog } from "./dialogs.ts";
@@ -234,7 +252,7 @@ export function updateTimerUi(): void {
   const pb = byId<HTMLButtonElement>("sp-pause");
   if (pb) {
     pb.disabled = !run || !timed;
-    pb.innerHTML = view.running || !timed ? `${IC.pause}Pause <kbd>P</kbd>` : `${IC.play}Resume <kbd>P</kbd>`;
+    pb.innerHTML = `${view.running || !timed ? `${IC.pause}Pause` : `${IC.play}Resume`} ${keyHint("P")}`;
   }
 }
 
@@ -494,7 +512,7 @@ export function spResolve(outcome: OutcomeId): void {
   renderSpotlight();
   const nextName = spNow(after);
   const what = outcome === "name-it" ? "Sent back with Name it" : `Saved to ${zoneName(zoneOf(e))}`;
-  undoToast(`${what}${nextName ? `. Next: ${nextName}` : ""}`);
+  undoToast(`${what}${nextName ? `. Next: ${isolated(nextName)}` : ""}`);
   byId("sp-draw")?.focus({ preventScroll: true });
 }
 
@@ -628,7 +646,7 @@ function composedChallenge(
       if (k < parts.length - 1) {
         const v = str(values[i]?.[k]);
         if (v) filled = true;
-        html += v ? `<b>${esc(typeset(v))}</b>` : `<span class="blank">___</span>`;
+        html += v ? `<b>${bdi(typeset(v))}</b>` : `<span class="blank">___</span>`;
       }
     });
     return { html, filled };
@@ -683,19 +701,19 @@ export function renderSpotlight(): void {
   let capture = "";
   if (!players.length) {
     capture = run
-      ? `<section class="panel stack" aria-labelledby="spp-h"><h2 id="spp-h">Who is playing?</h2><p class="muted">Spotlight names each player in turn. Add the players at ${esc(table.name)}, in turn order.</p>
+      ? `<section class="panel stack" aria-labelledby="spp-h"><h2 id="spp-h">Who is playing?</h2><p class="muted">Spotlight names each player in turn. Add the players at ${bdi(table.name)}, in turn order.</p>
       <div class="field"><label class="label" for="sp-players">Players in turn order <span class="lbl-note">(comma separated)</span></label><input class="input" id="sp-players" data-fk="sp-players" maxlength="4000" placeholder="For example: Priya, Sam, Jordan, Alex" autocomplete="off"></div>
       <div><button type="button" class="btn btn-primary" data-act="sp-set-players" data-fk="sp-set-players">Save players</button></div></section>`
-      : `<section class="panel stack" aria-labelledby="spp-h"><h2 id="spp-h">Who is playing?</h2><p class="muted">The players at ${esc(table.name)} haven’t been added yet.</p></section>`;
+      : `<section class="panel stack" aria-labelledby="spp-h"><h2 id="spp-h">Who is playing?</h2><p class="muted">The players at ${bdi(table.name)} haven’t been added yet.</p></section>`;
   } else if (cur && run) {
     const outBtns = (): string =>
-      `<div class="sp-outcomes">${OUTCOMES.map((o, i) => `<button type="button" class="btn ${i === 0 ? "btn-primary" : "btn-secondary"}" data-act="sp-outcome" data-id="${o.id}" data-fk="spo-${o.id}" aria-keyshortcuts="${i === 0 ? "Enter" : `Alt+${i + 1}`}">${esc(o.label)} <kbd>${i === 0 ? "Enter" : `${ALT}+${i + 1}`}</kbd></button>`).join("")}</div>`;
+      `<div class="sp-outcomes">${OUTCOMES.map((o, i) => `<button type="button" class="btn ${i === 0 ? "btn-primary" : "btn-secondary"}" data-act="sp-outcome" data-id="${o.id}" data-fk="spo-${o.id}" aria-keyshortcuts="${i === 0 ? "Enter" : `Alt+${i + 1}`}">${esc(o.label)} ${keyHint(i === 0 ? "Enter" : `${ALT}+${i + 1}`)}</button>`).join("")}</div>`;
     const askField = `<div class="field"><label class="label" for="sp-ask">Who would know <span class="lbl-note">(for Find out)</span></label><input class="input" id="sp-ask" data-fk="sp-ask" value="${esc(spUi.askWho)}" autocomplete="off" maxlength="${LIMITS.name}" placeholder="A name or a role"></div>`;
     const textField = (label: string, hint: string): string =>
-      `<div class="field"><label class="label" for="sp-text">${esc(label)}</label><textarea class="input" id="sp-text" rows="3" data-fk="sp-text" maxlength="${LIMITS.text}" aria-describedby="sp-text-hint">${esc(spUi.text)}</textarea><p class="hint" id="sp-text-hint">${esc(hint)}</p></div>`;
+      `<div class="field"><label class="label" for="sp-text">${sentenceHtml(label)}</label><textarea class="input" id="sp-text" rows="3" data-fk="sp-text" maxlength="${LIMITS.text}" aria-describedby="sp-text-hint">${esc(spUi.text)}</textarea><p class="hint" id="sp-text-hint">${esc(hint)}</p></div>`;
     const linkSelect = (label: string): string => {
       const cands = linkCandidates(spTableId(), w.session).slice(0, 40);
-      return `<div class="field"><label class="label" for="sp-link">${esc(label)}</label><select class="input" id="sp-link" data-fk="sp-link"><option value="">A note not in the log${aid === "ask-why" && anyChal ? " (or the Challenge card’s Today line)" : ""}</option>${cands.map((e) => `<option value="${esc(e.id)}" ${e.id === spUi.link ? "selected" : ""}>${esc(e.confidential ? `${entryCode(e) || zoneName(zoneOf(e))}: confidential note` : linkLabel(e))}</option>`).join("")}</select></div>`;
+      return `<div class="field"><label class="label" for="sp-link">${esc(label)}</label><select class="input" id="sp-link" data-fk="sp-link"><option value="">A note not in the log${aid === "ask-why" && anyChal ? " (or the Challenge card’s Today line)" : ""}</option>${cands.map((e) => `<option value="${esc(e.id)}" ${e.id === spUi.link ? "selected" : ""}>${esc(e.confidential ? `${entryCode(e) || zoneName(zoneOf(e))}: confidential note` : plain(linkLabel(e)))}</option>`).join("")}</select></div>`;
     };
     // Number tag and Confidential, as in Log: a shared screen still needs both before the note is saved.
     const metaRow = `<div class="sp-meta">${askField}
@@ -705,18 +723,18 @@ export function renderSpotlight(): void {
       `<fieldset class="field"><legend class="label" id="spl-l">${esc(label)}</legend><div class="seg" role="radiogroup" aria-labelledby="spl-l">${lenses.map((l) => `<button type="button" role="radio" aria-checked="${spUi.lens === l.id}" tabindex="${spUi.lens === l.id || (!spUi.lens && l === lenses[0]) ? 0 : -1}" data-act="sp-lens" data-id="${l.id}" data-fk="spl-${l.id}">${lensTile(l, 22)}${esc(l.name)}</button>`).join("")}</div></fieldset>`;
     if (!aid) {
       const cr = cardOf(cur.key)!;
-      capture = `<section class="panel stack" aria-labelledby="spc-h"><h2 id="spc-h">${esc(nowName)}’s answer to ${esc(cr.code)}${sp.buildOn ? ` · ${esc(ACTION["build-on-it"]!.name)}` : ""}</h2>
+      capture = `<section class="panel stack" aria-labelledby="spc-h"><h2 id="spc-h">${bdi(nowName)}’s answer to ${esc(cr.code)}${sp.buildOn ? ` · ${esc(ACTION["build-on-it"]!.name)}` : ""}</h2>
         ${sp.buildOn ? linkSelect("Builds on") : ""}
         ${textField("Answer, in the speaker’s words", "One sentence someone could check tomorrow. Say whether a number is measured or a guess.")}
         ${metaRow}${outBtns()}<p class="error">${esc(spUi.error)}</p></section>`;
     } else {
       const a = ACTION[aid]!;
       const effects: Record<string, string> = {
-        "their-side": `Play now runs the other way. ${esc(nowName)} makes the move.`,
-        "park-it": `${esc(nextName)} is skipped. ${esc(nowName)} makes the move.`,
-        "ask-why": `${esc(nowName)} reads out a pain or number from the log. ${esc(nextName)} names a cause behind it, then draws as normal.`,
-        "build-on-it": `${esc(nowName)} draws again and answers by building on someone else’s answer.`,
-        "switch-lens": `${esc(nowName)} chooses the lens of the next draw.`,
+        "their-side": `Play now runs the other way. ${bdi(nowName)} makes the move.`,
+        "park-it": `${bdi(nextName)} is skipped. ${bdi(nowName)} makes the move.`,
+        "ask-why": `${bdi(nowName)} reads out a pain or number from the log. ${bdi(nextName)} names a cause behind it, then draws as normal.`,
+        "build-on-it": `${bdi(nowName)} draws again and answers by building on someone else’s answer.`,
+        "switch-lens": `${bdi(nowName)} chooses the lens of the next draw.`,
       };
       let body: string;
       if (aid === "their-side")
@@ -731,7 +749,7 @@ export function renderSpotlight(): void {
         body =
           linkSelect("Pain or number read out") +
           (spUi.link ? "" : lensPick("Lens zone")) +
-          textField(`Cause, named by ${nextName}`, a.move) +
+          textField(`Cause, named by ${isolated(nextName)}`, a.move) +
           metaRow +
           outBtns();
       else if (aid === "switch-lens")
@@ -744,7 +762,7 @@ export function renderSpotlight(): void {
           metaRow +
           outBtns();
       else
-        body = `<div class="sp-draw-row"><button type="button" class="btn btn-accent" id="sp-draw" data-act="sp-draw" data-fk="sp-draw">Draw again <kbd>Space</kbd></button></div>`;
+        body = `<div class="sp-draw-row"><button type="button" class="btn btn-accent" id="sp-draw" data-act="sp-draw" data-fk="sp-draw" aria-keyshortcuts="Space">Draw again ${keyHint("Space")}</button></div>`;
       capture = `<section class="panel stack" aria-labelledby="spc-h"><div class="sp-effect">${darkTile(a.glyph, 48)}<div><h3 id="spc-h">${esc(a.name)}: ${esc(a.effect)}</h3><p class="muted">${effects[aid] ?? ""}</p></div></div>${body}<p class="error">${esc(spUi.error)}</p></section>`;
     }
   }
@@ -766,7 +784,7 @@ export function renderSpotlight(): void {
     <h1 class="sr-only" id="spot-h" tabindex="-1">Spotlight</h1>
     <div class="sp-grid">
       <div class="sp-stage" id="sp-stage">
-        ${cur ? cardHtml(cur.key, zoom) : cardHtml("back", zoom)}
+        ${cur ? cardHtml(cur.key, zoom) : cardBackHtml(zoom)}
         <p class="sp-deckline"><b>${left}</b> of ${sp.order.length} cards left · ${games ? esc(spGameName(sp)) : `${esc(s.name)} deck`}</p>
       </div>
       <div class="sp-side">
@@ -774,11 +792,11 @@ export function renderSpotlight(): void {
         <div class="sp-top">
           <section class="panel sp-turn" aria-labelledby="turn-h">
             <h2 class="eyebrow" id="turn-h">${cur ? "Now answering" : "Next to draw"}</h2>
-            <p class="sp-player">${players.length ? esc(cur && aid === "ask-why" ? `${nowName}, then ${nextName}` : nowName) : "Add players"}</p>
+            <p class="sp-player">${players.length ? (cur && aid === "ask-why" ? `${bdi(nowName)}, then ${bdi(nextName)}` : bdi(nowName)) : "Add players"}</p>
             ${
               players.length
-                ? `<p class="sp-next">${cur && aid === "ask-why" ? `<b>${esc(nextName)}</b> explains, then draws` : `Then <b>${esc(afterName)}</b>`}${(aid === "their-side" ? -sp.dir : sp.dir) < 0 ? " · play is reversed" : ""}</p>
-            <ol class="sp-order" aria-label="Turn order">${players.map((p, i) => `<li${i === nowIdx ? ' class="is-now" aria-current="true"' : ""}>${esc(p)}</li>`).join("")}</ol>`
+                ? `<p class="sp-next">${cur && aid === "ask-why" ? `<b>${bdi(nextName)}</b> explains, then draws` : `Then <b>${bdi(afterName)}</b>`}${(aid === "their-side" ? -sp.dir : sp.dir) < 0 ? " · play is reversed" : ""}</p>
+            <ol class="sp-order" aria-label="Turn order">${players.map((p, i) => `<li${i === nowIdx ? ' class="is-now" aria-current="true"' : ""}>${bdi(p)}</li>`).join("")}</ol>`
                 : ""
             }
           </section>
@@ -790,8 +808,8 @@ export function renderSpotlight(): void {
             ${
               run
                 ? `<div class="sp-ctrl">
-              <button type="button" class="btn btn-secondary" id="sp-pause" data-act="sp-pause" data-fk="sp-pause">${IC.pause}Pause <kbd>P</kbd></button>
-              <button type="button" class="btn btn-secondary" id="sp-skip" data-act="sp-skip" data-fk="sp-skip" ${spotlightView(sp, serverNow()).phase === "read" ? "" : "disabled"}>${IC.skip}Answer now <kbd>S</kbd></button>
+              <button type="button" class="btn btn-secondary" id="sp-pause" data-act="sp-pause" data-fk="sp-pause" aria-keyshortcuts="P Alt+P">${IC.pause}Pause ${keyHint("P")}</button>
+              <button type="button" class="btn btn-secondary" id="sp-skip" data-act="sp-skip" data-fk="sp-skip" ${spotlightView(sp, serverNow()).phase === "read" ? "" : "disabled"} aria-keyshortcuts="S Alt+S">${IC.skip}Answer now ${keyHint("S")}</button>
               <span class="sp-adj"><button type="button" class="btn btn-secondary" data-act="sp-minus" aria-label="Take off 5 seconds" title="Take off 5 seconds (-)" data-fk="sp-minus">−5</button><button type="button" class="btn btn-secondary" data-act="sp-plus" aria-label="Add 5 seconds" title="Add 5 seconds (+)" data-fk="sp-plus">+5</button></span>
             </div>`
                 : ""
@@ -803,11 +821,11 @@ export function renderSpotlight(): void {
             ? `<p class="error">${esc(stageNotice)}</p>${hasNext ? `<div class="row"><button type="button" class="btn btn-accent" data-act="sp-next-game" data-fk="sp-next-game-empty">Start ${esc(nextGameName(sp))}</button></div>` : ""}`
             : ""
         }
-        ${run && !cur && players.length ? `<div class="sp-draw-row"><button type="button" class="btn btn-accent" id="sp-draw" data-act="sp-draw" data-fk="sp-draw" ${drawDisabled || !left ? "disabled" : ""}>${sp.drawn ? "Draw" : "Draw the first card"} <kbd>Space</kbd></button>${cur ? "" : `<p class="muted">${esc(s.bar)}</p>`}</div>${spUi.error ? `<p class="error">${esc(spUi.error)}</p>` : ""}` : ""}
+        ${run && !cur && players.length ? `<div class="sp-draw-row"><button type="button" class="btn btn-accent" id="sp-draw" data-act="sp-draw" data-fk="sp-draw" aria-keyshortcuts="Space" ${drawDisabled || !left ? "disabled" : ""}>${sp.drawn ? "Draw" : "Draw the first card"} ${keyHint("Space")}</button>${cur ? "" : `<p class="muted">${esc(s.bar)}</p>`}</div>${spUi.error ? `<p class="error">${esc(spUi.error)}</p>` : ""}` : ""}
         ${capture}
         <div class="sp-top">
           <section class="panel" aria-labelledby="tally-h">
-            <div class="panel-head"><h2 id="tally-h">Answers by lens</h2><span class="muted">${esc(table.name)}</span></div>
+            <div class="panel-head panel-head--wrap"><h2 id="tally-h">Answers by lens</h2><span class="muted user-text">${bdi(table.name)}</span></div>
             <ul class="tally">${tally.map((t) => `<li>${lensTile(t.lens, 30)}<span class="nm">${esc(t.lens.name)}</span><span class="n">${t.n >= SPOT_TARGET ? `<span class="met" aria-hidden="true">${IC.check}</span>` : ""}${t.n}<span class="of"> / ${SPOT_TARGET}</span></span></li>`).join("")}</ul>
             <p class="${allMet ? "tally-done" : "muted"}" style="margin-top:12px;font-size:14px">${allMet ? "Every lens has three answers." : "The room aims for at least three answers in every lens."}</p>
           </section>
@@ -826,7 +844,7 @@ export function renderSpotlight(): void {
         <details class="panel" id="sp-settings" ${c.spSettingsOpen ? "open" : ""}>
           <summary class="h2 sp-set-sum" data-fk="sp-set-sum">Spotlight settings</summary>
           <div class="stack" style="margin-top:16px">
-            ${w.tables.length > 1 ? `<div class="field"><span class="label" id="spt-l">Table</span><div class="seg" role="radiogroup" aria-labelledby="spt-l">${w.tables.map((t) => `<button type="button" role="radio" aria-checked="${t.id === table.id}" tabindex="${t.id === table.id ? 0 : -1}" data-act="sp-table" data-id="${esc(t.id)}" data-fk="spt-${esc(t.id)}">${esc(t.name)}</button>`).join("")}</div></div>` : ""}
+            ${w.tables.length > 1 ? `<div class="field"><span class="label" id="spt-l">Table</span><div class="seg seg--names" role="radiogroup" aria-labelledby="spt-l">${w.tables.map((t) => `<button type="button" role="radio" aria-checked="${t.id === table.id}" tabindex="${t.id === table.id ? 0 : -1}" data-act="sp-table" data-id="${esc(t.id)}" data-fk="spt-${esc(t.id)}">${bdi(t.name)}</button>`).join("")}</div></div>` : ""}
             <div class="grid-2">
               <div class="field"><label class="label" for="sp-read">Read time (seconds)</label><input class="input" id="sp-read" type="number" min="0" max="300" step="5" value="${esc(sp.readSeconds)}" data-bind="sp-read"${off}></div>
               <div class="field"><label class="label" for="sp-ans">Answer time (seconds)</label><input class="input" id="sp-ans" type="number" min="5" max="600" step="5" value="${esc(sp.answerSeconds)}" data-bind="sp-ans"${off}></div>

@@ -2,6 +2,7 @@
 // Every companion view, rendered from a seeded in-memory workshop.
 
 import { afterEach, describe, expect, it } from "vitest";
+import { suggestionEntryId } from "../src/companion/inbox.ts";
 import { $, $$, $maybe, T1, click, harness, press, settle, text, value, type Harness } from "./helpers.ts";
 
 let h: Harness;
@@ -51,6 +52,67 @@ describe("the companion views render from a seeded store", () => {
     expect(text("#log-inbox")).toContain("Who approves changes to the referral form?");
     expect(text("#log-inbox")).toContain("Could the portal send referrals straight to scheduling?");
     expect($$('#log-inbox [data-act="sg-log"]')).toHaveLength(2);
+  });
+
+  it("keeps shortcut keys and the card back out of what a screen reader reads", () => {
+    h = harness();
+    h.mount(h.device("facilitator"), "log");
+    // No card picked: the card back is decoration, and the line under it says what to do.
+    expect($("#compose-card .cardzoom").getAttribute("aria-hidden")).toBe("true");
+    expect(text("#compose-card .compose-cap")).toBe("Pick a card, or type its code.");
+    // A key shown in a button is hidden from its name, and the button says which key works it.
+    const spoken = (): string[] =>
+      $$("button kbd")
+        .filter(
+          (k) => k.getAttribute("aria-hidden") !== "true" || !k.closest("button")?.getAttribute("aria-keyshortcuts"),
+        )
+        .map((k) => k.closest("button")?.id ?? "");
+    expect($$("button kbd").length).toBeGreaterThan(3);
+    expect(spoken()).toEqual([]);
+    expect($("#f-save").getAttribute("aria-keyshortcuts")).toBe("Enter");
+    // A picked card is content: its face is read.
+    click('[data-act="pick-card"]');
+    expect($("#compose-card .cardzoom").hasAttribute("aria-hidden")).toBe(false);
+    expect($('[data-act="clear-card"]').getAttribute("aria-keyshortcuts")).toBe("Escape");
+
+    h.mount(h.device("facilitator"), "spotlight");
+    expect($("#sp-stage .cardzoom").getAttribute("aria-hidden")).toBe("true");
+    expect($$("button kbd").length).toBeGreaterThan(0);
+    expect(spoken()).toEqual([]);
+    expect($("#sp-draw").getAttribute("aria-keyshortcuts")).toBe("Space");
+  });
+
+  it("logs a suggestion as one note however many devices log it, and again after an undo", () => {
+    h = harness();
+    const fac = h.device("facilitator");
+    const question = "Who approves changes to the referral form?";
+    const sid = fac.suggestions(T1).find((s) => s.text === question)!.id;
+    const notes = (): string[] => fac.workshop.entries.filter((e) => e.text === question).map((e) => e.id);
+    const logIt = (): void => click(`[data-act="sg-log"][data-id="${sid}"]`);
+
+    // The note's id comes from the suggestion's, so every device that logs it writes the same note.
+    expect(suggestionEntryId(sid)).toBe(suggestionEntryId(sid));
+    expect(suggestionEntryId(sid)).not.toBe(suggestionEntryId("sg_another"));
+    expect(suggestionEntryId("x".repeat(64))).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    h.mount(fac, "log");
+    logIt();
+    expect(notes()).toEqual([suggestionEntryId(sid)]);
+    expect(fac.suggestions(T1).find((s) => s.id === sid)).toMatchObject({ status: "logged", entryId: notes()[0] });
+
+    // The scribe's device has the note but not yet the decision: the suggestion still waits in its inbox.
+    const scribe = h.device("scribe");
+    scribe.decideSuggestion(T1, sid, { status: "new" });
+    h.mount(scribe, "log");
+    logIt();
+    expect(notes()).toEqual([suggestionEntryId(sid)]);
+    expect(scribe.suggestions(T1).find((s) => s.id === sid)?.status).toBe("logged");
+
+    // Undo takes the note away and puts the suggestion back; logging it again brings back one note.
+    click('[data-act="undo"]');
+    expect(notes()).toEqual([]);
+    expect(scribe.suggestions(T1).find((s) => s.id === sid)?.status).toBe("new");
+    logIt();
+    expect(notes()).toEqual([suggestionEntryId(sid)]);
   });
 
   it("Spotlight: the deck, the turn order, the timer, and the tally", () => {

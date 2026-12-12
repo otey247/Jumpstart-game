@@ -43,7 +43,7 @@ import {
   rememberKeptCopy,
   saveRecoveryCopy,
 } from "../src/store/remote/persistence.ts";
-import { RECOVERY_NOTICE, type RecoveryCopy } from "../src/store/types.ts";
+import { RECOVERY_NOTICE, STORAGE_NEXT, STORAGE_NOTICE, type RecoveryCopy } from "../src/store/types.ts";
 import {
   $,
   $$,
@@ -70,8 +70,6 @@ vi.mock("../src/app/session.ts", () => ({
   signOut: vi.fn(() => Promise.resolve()),
   hostedHub: vi.fn(),
   hostedStores: vi.fn(),
-  unsyncedStores: vi.fn(() => []),
-  downloadUnsynced: vi.fn(),
   confirmLeavingUnsynced: vi.fn(() => Promise.resolve(true)),
   clearDevice: vi.fn(() => Promise.resolve()),
 }));
@@ -132,6 +130,9 @@ function captureDownloads(): Array<{ name: string; blob: Blob }> {
 }
 
 const notice = (): HTMLElement | null => $maybe(".recovery-notice:not([hidden])");
+const storageNotice = (): HTMLElement | null => $maybe(".storage-notice:not([hidden])");
+
+const STATUS_TEXT_OFFLINE = "Offline: saved on this device. It syncs when you're back online.";
 
 /** Open the control room on this device's store. */
 async function openRoomOn(store: LocalStore): Promise<void> {
@@ -227,24 +228,54 @@ describe("the notice for changes this device couldn't save", () => {
     expect(notice()).not.toBeNull();
   });
 
-  it("downloads exactly the changes as a backup file, and stops coming back once downloaded", async () => {
+  it("downloads exactly the changes as a backup file, and keeps offering the file for the rest of the visit", async () => {
     h = harness();
     const scribe = h.device("scribe");
-    const copy = copyWith(scribe, [lost("e_lost", "Queue at the front desk")]);
+    const copy = copyWith(scribe, [lost("e_lost", "Queue at the front desk")], "2026-04-15T14:07:08.000Z");
     scribe.simulateRecovery(copy);
     h.mount(scribe, "log");
+    h.advance(100);
     const saved = captureDownloads();
     click('[data-act="recovery-download"]');
 
     expect(saved).toHaveLength(1);
     expect(saved[0]!.name).toBe(recoveryFileName(copy));
-    expect(saved[0]!.name).toMatch(/^ground-truth-.+-2026-04-15-not-saved-20260415140102\.json$/);
+    expect(saved[0]!.name).toMatch(/^ground-truth-.+-2026-04-15-not-saved-20260415140708\.json$/);
     expect(JSON.parse(await saved[0]!.blob.text())).toEqual(copy.backup);
     expect(scribe.recoveryCopy()?.downloadedAt).not.toBeNull();
-    // It stays on screen until closed, and doesn't come back.
-    expect(notice()).not.toBeNull();
+    // A browser never says whether it kept the file (a save dialog cancelled, a download blocked): the notice says
+    // where to look, and its button offers the file again.
+    const where = `Check your downloads for ${recoveryFileName(copy)}.`;
+    expect(text(".recovery-title")).toBe(where);
+    expect(text(".recovery-next")).toBe(RECOVERY_NEXT.guest);
+    expect($('[data-act="recovery-download"]').textContent?.trim()).toBe("Download again");
+    expect($('[data-act="recovery-download"]').className).toBe("btn btn-secondary");
+    h.advance(100);
+    expect(text("#sr-notice")).toBe(where);
+    click('[data-act="recovery-download"]');
+    expect(saved).toHaveLength(2);
+    expect(JSON.parse(await saved[1]!.blob.text())).toEqual(copy.backup);
+
+    // Closed, it is still within reach when the page is opened again during the visit, and isn't read out again.
     click('[data-act="recovery-close"]');
     expect(notice()).toBeNull();
+    $("#sr-notice").textContent = "";
+    h.mount(scribe, "log");
+    expect(notice()).not.toBeNull();
+    expect(text(".recovery-title")).toBe(where);
+    expect($('[data-act="recovery-download"]').textContent?.trim()).toBe("Download again");
+    h.advance(100);
+    expect(text("#sr-notice")).toBe("");
+    click('[data-act="recovery-download"]');
+    expect(saved).toHaveLength(3);
+    expect(saved[2]!.name).toBe(recoveryFileName(copy));
+  });
+
+  it("doesn't come back for a copy downloaded on an earlier visit", () => {
+    h = harness();
+    const scribe = h.device("scribe");
+    const copy = copyWith(scribe, [lost("e_lost", "Queue at the front desk")], "2026-04-15T14:09:10.000Z");
+    scribe.simulateRecovery({ ...copy, downloadedAt: "2026-04-15T14:10:00.000Z" });
     h.mount(scribe, "log");
     expect(notice()).toBeNull();
   });
@@ -261,14 +292,16 @@ describe("the notice for changes this device couldn't save", () => {
     expect(next({ role: "facilitator", ended: true })).toBe(RECOVERY_NEXT.signIn);
     expect(next({ ended: true })).toBe(RECOVERY_NEXT.signIn);
 
+    // What a merge can and can't do: it adds new notes, and changes nothing the workshop already has.
+    const again = "Changes to existing notes, players, use cases, and workshop details have to be made again by hand.";
     expect(RECOVERY_NEXT).toEqual({
-      guest: "Download them and give the file to the facilitator, who can add them back to the workshop.",
-      scribe: "Download them and give the file to a facilitator, who can add them back to the workshop.",
-      facilitator: "Download them, then add them back with Import a backup and Merge into this workshop.",
-      archived:
-        "Download them. To add them back, reactivate the workshop on the Workshops page, then use Import a backup and Merge into this workshop.",
+      guest: `Download them and give the file to the facilitator, who can add new notes back to the workshop. ${again}`,
+      scribe: `Download them and give the file to a facilitator, who can add new notes back to the workshop. ${again}`,
+      facilitator: `Download them, then add new notes back with Import a backup and Merge into this workshop. ${again}`,
+      archived: `Download them. To add new notes back, reactivate the workshop on the Workshops page, then use Import a backup and Merge into this workshop. ${again}`,
       signIn: "Sign in again to save them from this device, or download them to keep a copy.",
     });
+    for (const text of Object.values(RECOVERY_NEXT)) expect(text).not.toMatch(/add them back/);
   });
 
   it("tells a facilitator of an archived workshop to reactivate it first, and staff whose session ended to sign in", () => {
@@ -284,6 +317,88 @@ describe("the notice for changes this device couldn't save", () => {
     expect(text(".recovery-next")).toBe(RECOVERY_NEXT.scribe);
     staff.simulateStatus("session-ended");
     expect(text(".recovery-next")).toBe(RECOVERY_NEXT.signIn);
+  });
+
+  it("says so while this device can't keep a change, offers a backup, and goes once it can again", async () => {
+    h = harness();
+    const scribe = h.device("scribe");
+    h.mount(scribe, "log");
+    expect(storageNotice()).toBeNull();
+
+    // Offline, the status line says the change is saved on this device.
+    scribe.simulateStatus("offline");
+    expect(text("#save-status")).toBe(STATUS_TEXT_OFFLINE);
+    scribe.simulateStorageProblem(true);
+    const box = storageNotice()!;
+    expect(box.closest("#main")).not.toBeNull();
+    expect(box.getAttribute("aria-label")).toBe("Changes not kept on this device");
+    expect($(".recovery-title", box).textContent).toBe(STORAGE_NOTICE);
+    expect($(".recovery-next", box).textContent).toBe(STORAGE_NEXT);
+    h.advance(100);
+    expect(text("#sr-notice")).toBe(`${STORAGE_NOTICE} ${STORAGE_NEXT}`);
+    // It no longer does: the status line never says "saved on this device" while the device isn't keeping changes.
+    expect(text("#save-status")).toBe(
+      "Offline: not saved on this device. Keep this page open until you're back online.",
+    );
+
+    // The backup is the whole workshop as this page has it.
+    const saved = captureDownloads();
+    click($('[data-act="storage-backup"]', box));
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.name).toMatch(/^ground-truth-.+-2026-04-15-backup\.json$/);
+    const file = JSON.parse(await saved[0]!.blob.text()) as { workshop: { id: string; entries: unknown[] } };
+    expect(file.workshop.id).toBe(WID);
+    expect(file.workshop.entries).toHaveLength(scribe.workshop.entries.length);
+    h.advance(100);
+    expect(text("#sr-notice")).toBe(`Check your downloads for ${saved[0]!.name}.`);
+
+    // In every view, and beside the notice for changes the workshop didn't take.
+    click('[data-act="view"][data-view="board"]');
+    expect(storageNotice()).not.toBeNull();
+    scribe.simulateRecovery(copyWith(scribe, [lost("e_lost", "Queue at the front desk")]));
+    expect(
+      $$(".storage-notice:not([hidden]), .recovery-notice:not([hidden])").map((el) => el.getAttribute("aria-label")),
+    ).toEqual(["Changes not kept on this device", "Changes not saved"]);
+    scribe.simulateRecovery(null);
+    expect(notice()).toBeNull();
+
+    // The change synced, or the device keeps changes again.
+    scribe.simulateStorageProblem(false);
+    expect(storageNotice()).toBeNull();
+    expect(text("#save-status")).toBe(STATUS_TEXT_OFFLINE);
+  });
+
+  it("shows the storage notice in the control room", async () => {
+    h = harness();
+    const facilitator = h.device("facilitator");
+    document.body.innerHTML = `<div id="app"></div>`;
+    await openRoomOn(facilitator);
+    expect(storageNotice()).toBeNull();
+    facilitator.simulateStatus("offline");
+    facilitator.simulateStorageProblem(true);
+    expect($(".recovery-title", storageNotice()!).textContent).toBe(STORAGE_NOTICE);
+    expect(text('[data-status="offline"]')).toBe(
+      "Offline: not saved on this device. Keep this page open until you're back online.",
+    );
+    facilitator.simulateStorageProblem(false);
+    expect(storageNotice()).toBeNull();
+  });
+
+  it("shows the storage notice on a page opened while the device already isn't keeping a change", async () => {
+    h = harness();
+    const facilitator = h.device("facilitator");
+    facilitator.simulateStatus("offline");
+    facilitator.simulateStorageProblem(true);
+    document.body.innerHTML = `<div id="app"></div>`;
+    await openRoomOn(facilitator);
+    expect($(".recovery-title", storageNotice()!).textContent).toBe(STORAGE_NOTICE);
+    // The same for the companion's views.
+    const scribe = h.device("scribe");
+    scribe.simulateStatus("offline");
+    scribe.simulateStorageProblem(true);
+    h.mount(scribe, "log");
+    expect($(".recovery-title", storageNotice()!).textContent).toBe(STORAGE_NOTICE);
+    expect(storageNotice()!.closest("#main")).not.toBeNull();
   });
 
   it("shows in the control room", async () => {
@@ -354,6 +469,66 @@ describe("copies kept after a session ended", () => {
     expect(JSON.parse(await saved[0]!.blob.text())).toEqual(copy.backup);
     expect(keptCopyRefs()).toEqual([]);
     await vi.waitFor(async () => expect((await newestRecoveryCopy("p_guest", WID))?.downloadedAt).toBeTruthy());
+    // Still on screen, to download again.
+    expect(text(".recovery-title")).toBe(`Check your downloads for ${recoveryFileName(copy)}.`);
+    expect($('[data-act="recovery-download"]').textContent?.trim()).toBe("Download again");
+    click('[data-act="recovery-download"]');
+    expect(saved).toHaveLength(2);
+    off();
+  });
+
+  it("finds a signed-in person's copies on the device itself, whatever the list names", async () => {
+    h = harness();
+    const scribe = h.device("scribe");
+    const first = copyWith(scribe, [lost("e_one", "Queue at the front desk")], "2026-04-15T14:11:00.000Z");
+    const second = copyWith(scribe, [lost("e_two", "No scanner at the dock")], "2026-04-15T14:12:00.000Z");
+    await saveRecoveryCopy("p_two_tabs", "ws_listed", first);
+    await saveRecoveryCopy("p_two_tabs", "ws_unlisted", second);
+    await saveRecoveryCopy("p_other", "ws_theirs", first);
+    // Two tabs wrote the list at once: it names only one of the two.
+    rememberKeptCopy({ personId: "p_two_tabs", workshopId: "ws_listed", guest: false });
+    const host = document.createElement("main");
+    document.body.append(host);
+    const said: string[] = [];
+    const off = mountKeptCopies(host, (ref) => ref.personId === "p_two_tabs", {
+      person: "p_two_tabs",
+      announce: (t) => said.push(t),
+    });
+    await vi.waitFor(() => expect(host.querySelectorAll(".recovery-notice:not([hidden])")).toHaveLength(2));
+    // Read out once; nobody else's copy is offered.
+    expect(said).toHaveLength(1);
+
+    const saved = captureDownloads();
+    for (const b of $$('[data-act="recovery-download"]', host)) b.click();
+    const notes = await Promise.all(
+      saved.map(async (f) => (JSON.parse(await f.blob.text()) as typeof first.backup).workshop.entries[0]!.id),
+    );
+    expect(notes.sort()).toEqual(["e_one", "e_two"]);
+    off();
+  });
+
+  it("keeps offering a downloaded copy of a workshop that can't be opened any more, for a day", async () => {
+    h = harness();
+    const scribe = h.device("scribe");
+    const recent = copyWith(scribe, [lost("e_recent", "Queue at the front desk")], "2026-04-15T14:13:00.000Z");
+    const old = copyWith(scribe, [lost("e_old", "No scanner at the dock")], "2026-04-15T14:14:00.000Z");
+    const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
+    await saveRecoveryCopy("p_day", "ws_recent", { ...recent, downloadedAt: ago(60 * 60 * 1000) });
+    await saveRecoveryCopy("p_day", "ws_old", { ...old, downloadedAt: ago(25 * 60 * 60 * 1000) });
+    const host = document.createElement("main");
+    document.body.append(host);
+    const said: string[] = [];
+    const off = mountKeptCopies(host, () => true, { person: "p_day", announce: (t) => said.push(t) });
+    await vi.waitFor(() => expect(host.querySelector(".recovery-notice:not([hidden])")).not.toBeNull());
+    await settle();
+    expect($$(".recovery-notice:not([hidden])", host)).toHaveLength(1);
+    expect($(".recovery-title", host).textContent).toBe(`Check your downloads for ${recoveryFileName(recent)}.`);
+    expect($('[data-act="recovery-download"]', host).textContent?.trim()).toBe("Download again");
+    // Nothing new to hear: it was downloaded.
+    expect(said).toEqual([]);
+    const saved = captureDownloads();
+    click($('[data-act="recovery-download"]', host));
+    expect(JSON.parse(await saved[0]!.blob.text())).toEqual(recent.backup);
     off();
   });
 });

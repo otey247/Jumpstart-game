@@ -4,6 +4,7 @@
 import type { ActionId, EntryTypeId, LensId, OutcomeId, TagId } from "@gt/content";
 import { canWrite, canWriteTable, docAccess, type Entry, type Spotlight, type Table, type Workshop } from "@gt/model";
 import type { CompanionStore, WorkshopSummary } from "../store/types.ts";
+import { LOCK_TEXT } from "./locks.ts";
 import { isGuest } from "./people.ts";
 import { savePrefs, type Prefs, type ViewId } from "./prefs.ts";
 
@@ -142,11 +143,7 @@ export function writeLock(): WriteLock | null {
   return s.grant.archived ? "archived" : null;
 }
 
-export const LOCK_TEXT = Object.freeze({
-  archived: "This workshop is archived. It can be read but not changed.",
-  endedGuest: "Your session has ended. Ask the facilitator for a new code.",
-  endedStaff: "Your session has ended. Sign in again to make changes.",
-});
+export { LOCK_TEXT };
 
 /** A lock in plain words. A guest joined with a code: they have no sign-in to come back to. */
 export function lockTextFor(lock: WriteLock, guest: boolean): string {

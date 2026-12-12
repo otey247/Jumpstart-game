@@ -2,7 +2,7 @@
 // Spotlight; and a participant moving to the table they pick.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { docName } from "@gt/model";
+import { docName, newSpotlight, spotlightAdvance, spotlightDraw, spotlightTick, type Spotlight } from "@gt/model";
 import type { RemoteStore } from "../../src/store/remote-store.ts";
 import { Stack, fixture, pause, until, type Fixture, type WebDevice } from "./harness.ts";
 
@@ -179,6 +179,94 @@ describe("presence", () => {
     expect(kim.drivesSpotlight(f.t1)).toBe(false);
     await pause(500);
     expect(fran.drivesSpotlight(f.t1)).toBe(true);
+  });
+});
+
+describe("a Spotlight writer whose network drops", () => {
+  const sp = (s: RemoteStore, t: string): Spotlight | null => s.workshop.spotlights[t] ?? null;
+  function put(s: RemoteStore, t: string, next: Spotlight): void {
+    s.workshop.spotlights[t] = { ...next, table: t };
+    s.touch();
+  }
+  /** What a Spotlight view's ticker does on a device: write the transition that came due, only where it drives. */
+  function tick(s: RemoteStore, t: string, now: number): void {
+    const stored = sp(s, t);
+    const due = stored ? spotlightTick(stored, now) : null;
+    if (due && s.drivesSpotlight(t)) put(s, t, due);
+  }
+
+  it("writes nothing while it is offline, so the card drawn meanwhile stays on every screen", async () => {
+    const t = f.t1;
+    const [facDevice, fac] = await facilitatorDevice();
+    const [scribeDevice, scribe] = await guestDevice(f.scribeCode.code, "Sam Scribe");
+    scribe.workshop.tables.find((x) => x.id === t)!.players.push("Ana", "Ben", "Cy");
+    scribe.touch();
+    fac.showSpotlight(t);
+    scribe.showSpotlight(t);
+    const now0 = scribe.serverNow();
+    const first = spotlightDraw(newSpotlight({ session: scribe.workshop.session, table: t, seed: 7 }), {
+      players: 3,
+      now: now0,
+      at: new Date(now0).toISOString(),
+    });
+    if (!first.ok) throw new Error("The first card wasn't drawn");
+    put(scribe, t, first.spotlight);
+    await until(() => sp(fac, t)?.current?.key === first.spotlight.current?.key);
+    const writers = [fac, scribe];
+    await until(() => writers.filter((s) => s.drivesSpotlight(t)).length === 1);
+    await pause(300);
+    const driver = writers.find((s) => s.drivesSpotlight(t))!;
+    const [other, otherDevice] = driver === fac ? [scribe, scribeDevice] : [fac, facDevice];
+    expect(other.drivesSpotlight(t)).toBe(false);
+
+    // The other writer's network drops: with no one to agree with, it shows the derived phase and writes nothing.
+    otherDevice.net.down();
+    await until(() => other.status === "offline" && otherDevice.hub.socketState !== "connected");
+    expect(other.drivesSpotlight(t)).toBe(false);
+    // The read timer and then the answer timer come due on both screens.
+    const read = first.spotlight.endsAt;
+    for (const s of writers) tick(s, t, read);
+    const answered = sp(driver, t)!;
+    expect(answered.phase).toBe("answer");
+    for (const s of writers) tick(s, t, answered.endsAt);
+    expect(sp(other, t)?.phase).toBe("read");
+    // The driver's table moves on to the next card.
+    put(driver, t, { ...spotlightAdvance(sp(driver, t)!, 3, 1), current: null, phase: "idle", running: false });
+    const later = driver.serverNow() + 1000;
+    const next = spotlightDraw(sp(driver, t)!, { players: 3, now: later, at: new Date(later).toISOString() });
+    if (!next.ok) throw new Error("The next card wasn't drawn");
+    put(driver, t, next.spotlight);
+    const card2 = next.spotlight.current?.key;
+    expect(card2).not.toBe(first.spotlight.current?.key);
+
+    // From the moment its socket is back it is connected, and has yet to hear of the card drawn meanwhile or of
+    // anyone else: it drives nothing until its documents have synced.
+    const reconnecting: boolean[] = [];
+    const unwatch = otherDevice.hub.on("change", () => {
+      if (otherDevice.hub.socketState === "connected") reconnecting.push(other.drivesSpotlight(t));
+    });
+    otherDevice.net.up();
+    await until(
+      () =>
+        otherDevice.hub.socketState === "connected" &&
+        other.status === "live" &&
+        !other.hasUnsyncedChanges() &&
+        !driver.hasUnsyncedChanges(),
+    );
+    unwatch();
+    expect(reconnecting.length).toBeGreaterThan(0);
+    expect(reconnecting).not.toContain(true);
+    const same = (): boolean => JSON.stringify(sp(driver, t)) === JSON.stringify(sp(other, t));
+    await until(same);
+    for (const s of writers) {
+      expect(sp(s, t)?.current?.key).toBe(card2);
+      expect(sp(s, t)?.drawn).toBe(next.spotlight.drawn);
+      expect(sp(s, t)?.phase).toBe("read");
+    }
+    // Back online, the device sees the others at once, rather than once each renews its presence 15 seconds on.
+    expect(driver.drivesSpotlight(t)).toBe(true);
+    expect(other.drivesSpotlight(t)).toBe(false);
+    await until(() => other.presence().some((p) => p.id === driver.principal.id), 3000);
   });
 });
 

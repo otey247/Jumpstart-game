@@ -104,6 +104,17 @@ const pageWidth = (page: Page) =>
 
 const tile = (page: Page, tableId: string) => page.locator(`.rtile[data-table="${tableId}"]`);
 
+/** The rightmost edge of what a selector matches, in CSS pixels from the page's left. */
+const rightEdge = (page: Page, selector: string) =>
+  page.evaluate(
+    (sel) => Math.max(0, ...[...document.querySelectorAll(sel)].map((el) => el.getBoundingClientRect().right)),
+    selector,
+  );
+
+/** A message with a link in it, as facilitators post for a survey: one word longer than any phone is wide. */
+const SURVEY =
+  "Survey: https://forms.office.com/Pages/ResponsePage.aspx?id=DQSIkWdsW0yxEjajBLZtrQAAAAAAAAAAAAMAAOV1mUBUQjBOVDZRUUtYUEhDMjBNWlZFMkk4V1RTRS4u";
+
 // ---------------------------------------------------------------- the room clock
 
 test("runs the room clock: presets, start, pause, a minute more, time call, end, reset, and a custom round", async ({
@@ -261,31 +272,46 @@ test("a broadcast and the room clock reach every screen: the companion and a par
   });
 
   await test.step("a message and a running round, then the companion's header shows both", async () => {
-    await page.fill("#bc-text", "Lunch is in the atrium.");
+    // A survey link is one long word: the banner wraps it on every screen rather than widen the page.
+    await page.fill("#bc-text", SURVEY);
     await page.click("#bc-post");
     await page.click("#rc-start");
     await expect(page.locator("#rc-face")).toHaveAttribute("data-state", "running");
+    for (const width of [1280, 768, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.locator("#banner")).toContainText(SURVEY);
+      expect(await pageWidth(page), `the control room at ${width}`).toBeLessThanOrEqual(0);
+      expect(await rightEdge(page, "#banner span"), `the banner at ${width}`).toBeLessThanOrEqual(width);
+    }
+    await page.setViewportSize({ width: 768, height: 1024 });
     await page.click('.room-nav a[href$="/log"]');
     await page.waitForSelector("#view-log:not([hidden])");
-    await expect(page.locator("#banner")).toContainText("Lunch is in the atrium.");
+    await expect(page.locator("#banner")).toContainText(SURVEY);
+    expect(await pageWidth(page), "the Log at 768").toBeLessThanOrEqual(0);
+    expect(await rightEdge(page, "#banner span"), "the banner on the Log at 768").toBeLessThanOrEqual(768);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await expect(page.locator("#room-clock")).toHaveAttribute("data-state", "running");
     await expect(page.locator("#room-clock-time")).toHaveText(/^24:5\d$/);
     await expect(page.locator("#room-link")).toBeVisible();
     await expect(page.locator("#room-link")).toHaveAttribute("href", `/w/${WID}/room`);
   });
 
-  await test.step("a participant sees the same message and clock on every tab", async () => {
+  await test.step("a participant sees the same message and clock on every tab, with nothing to scroll sideways", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
     await switchTo(page, "participant");
     await page.waitForSelector("#pv-challenge:not([hidden])");
     await expect(page).toHaveURL(new RegExp(`/w/${WID}/p\\?tab=challenge$`));
     for (const tab of ["challenge", "live", "board", "ask"] as const) {
       await page.click(`#pv-tab-${tab}`);
       await page.waitForSelector(`#pv-${tab}:not([hidden])`);
-      await expect(page.locator("#banner")).toContainText("Lunch is in the atrium.");
+      await expect(page.locator("#banner")).toContainText(SURVEY);
+      expect(await pageWidth(page), `the ${tab} tab`).toBeLessThanOrEqual(0);
+      expect(await rightEdge(page, "#banner span"), `the banner on the ${tab} tab`).toBeLessThanOrEqual(390);
       await expect(page.locator("#pv-clock")).toHaveAttribute("data-state", "running");
       await expect(page.locator("#pv-clock-time")).toHaveText(/^24:\d\d$/);
       await expect(page.locator("#pv-clock-phase")).toHaveText("Round 1");
     }
+    await page.setViewportSize({ width: 1440, height: 900 });
   });
 
   await test.step("back in the control room, the round goes on where it was", async () => {
@@ -294,7 +320,7 @@ test("a broadcast and the room clock reach every screen: the companion and a par
     await page.click("#room-link");
     await page.waitForSelector("#rc-face");
     await expect(page.locator("#rc-face")).toHaveAttribute("data-state", "running");
-    await expect(page.locator(".rbc-text")).toHaveText("Lunch is in the atrium.");
+    await expect(page.locator(".rbc-text")).toHaveText(SURVEY);
   });
 });
 

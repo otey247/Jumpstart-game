@@ -193,7 +193,19 @@ export interface StoreEvents {
    * whole workshop it stopped syncing and removed this device's copy.
    */
   deleted: { tableId: string | null };
+  /**
+   * Whether this device fails to keep a change the server has not confirmed (storageProblem() answers the same): a
+   * write to the device failed, so the change lives on the open page alone until it syncs. Show STORAGE_NOTICE with
+   * a way to download a backup while it is true.
+   */
+  storage: boolean;
 }
+
+/** What to tell the person while the device can't keep their changes. Pair it with a backup download. */
+export const STORAGE_NOTICE = "This device can't keep your changes right now.";
+/** What to do about it. */
+export const STORAGE_NEXT =
+  "They reach the workshop when this device is back online. Until then, keep this page open, or download a backup to keep them.";
 
 /** What to tell the person when a recovery copy was kept. Pair it with a Download action. */
 export const RECOVERY_NOTICE = "Some changes on this device couldn't be saved to the workshop.";
@@ -298,6 +310,11 @@ export interface CompanionStore {
    * still on their way). Always false for the in-memory store.
    */
   hasUnsyncedChanges(): boolean;
+  /**
+   * Whether this device fails to keep a change the server has not confirmed: see the "storage" event. Always false
+   * for the in-memory store.
+   */
+  storageProblem(): boolean;
   /** The newest recovery copy kept for this workshop on this device, or null. See the "recovery" event. */
   recoveryCopy(): RecoveryCopy | null;
   /** The person downloaded this copy: it stops coming back, and later changes start a new one. */

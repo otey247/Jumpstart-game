@@ -2,7 +2,7 @@
 
 import { ACTION, LENS_TYPES, OUTCOME, TAG, TYPE, str } from "@gt/content";
 import { newId, normalizeEntry, nowIso, type Entry } from "@gt/model";
-import { esc, zoneName } from "./dom.ts";
+import { bdi, esc, zoneName } from "./dom.ts";
 import { announce, pushUndo, undoToast } from "./feedback.ts";
 import { commit, entryById, tableName, ui, ws } from "./state.ts";
 
@@ -104,12 +104,12 @@ export function answersIn(entries: readonly Entry[], lensId: string): number {
 /** The small print under a note, escaped. */
 export function metaBits(e: Entry, { table = false } = {}): string[] {
   const bits: string[] = [];
-  if (e.who) bits.push(esc(e.who));
-  if (table) bits.push(esc(tableName(e.table)));
+  if (e.who) bits.push(bdi(e.who));
+  if (table) bits.push(bdi(tableName(e.table)));
   if (e.tag) bits.push(esc(TAG[e.tag]?.label ?? ""));
   if (e.outcome !== "answered") bits.push(esc(OUTCOME[e.outcome]?.label ?? ""));
-  if (e.type === "find-out" && e.askWho) bits.push(`Who would know: ${esc(e.askWho)}`);
-  if (e.type === "ground-truth" && e.how) bits.push(`How we know: ${esc(e.how)}`);
+  if (e.type === "find-out" && e.askWho) bits.push(`Who would know: ${bdi(e.askWho)}`);
+  if (e.type === "ground-truth" && e.how) bits.push(`How we know: ${bdi(e.how)}`);
   if (e.confidential) bits.push("Confidential");
   return bits;
 }

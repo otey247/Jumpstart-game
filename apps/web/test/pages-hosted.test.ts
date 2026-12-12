@@ -30,8 +30,10 @@ import {
 import { registerRoutes } from "../src/app/pages.ts";
 import { Router, pagesLoaded } from "../src/app/router.ts";
 import { registerStoreProvider } from "../src/app/store-factory.ts";
+import { LOCK_TEXT } from "../src/companion/locks.ts";
 import { LocalWorkspace } from "../src/store/local-workspace.ts";
 import {
+  deletePersonData,
   docDbName,
   keptCopyRefs,
   newestRecoveryCopy,
@@ -43,6 +45,7 @@ import { QUIET_ZONE, qrModules, qrPath, qrSvg } from "../src/pages/shared/qr.ts"
 import { RECOVERY_NEXT } from "../src/pages/shared/recovery.ts";
 import type { Http } from "../src/store/remote/http.ts";
 import type { Me } from "../src/store/remote/me.ts";
+import { SHOWN, X, directionFindings, injected } from "./hostile.ts";
 
 const ORIGIN = "http://gt.test";
 
@@ -400,6 +403,36 @@ describe("the start page", () => {
     expect(cachedWorkshops(cachedMe()!).map((w) => w.id)).toEqual(["ws_b"]);
   });
 
+  it("shows a client and a name people typed as text, in the list, the question, and what it says after", async () => {
+    api
+      .on("GET /api/me", { ...STAFF, principal: { ...STAFF.principal, name: `Fran ${X}` } })
+      .on("GET /api/workshops", { workshops: [workshop("ws_a", `Title ${X}`), workshop("ws_b", "Contoso")] })
+      .on("DELETE /api/workshops/ws_a", () => noContent());
+    await start("/");
+    await until(() => expect($$(".wl-row")).toHaveLength(2));
+    const title = $('.wl-row[data-id="ws_a"] .wl-title');
+    expect(title.textContent).toBe(`Title ${SHOWN}`);
+    expect(injected()).toEqual([]);
+    expect(directionFindings()).toEqual([]);
+
+    // The question names the workshop inside the app's own sentence: the name is set apart, the sentence stays.
+    click('[data-act="delete"][data-id="ws_a"]');
+    expect(text("dialog.modal h2")).toBe(`Delete Title ${SHOWN}?`);
+    expect($("dialog.modal h2").querySelector("bdi")?.textContent).toBe(`Title ${SHOWN}`);
+    expect(text("dialog.modal p")).toBe(
+      `This deletes the Title ${SHOWN} workshop for everyone: every table, note, and join code. It can't be undone.`,
+    );
+    expect(injected()).toEqual([]);
+    expect(directionFindings()).toEqual([]);
+
+    click('dialog.modal [data-i="0"]');
+    await until(() => expect($$(".wl-row").map((r) => r.getAttribute("data-id"))).toEqual(["ws_b"]));
+    expect(text("#toasts")).toBe(`Title ${SHOWN} deleted`);
+    expect($("#toasts bdi")?.textContent).toBe(`Title ${SHOWN}`);
+    expect(injected()).toEqual([]);
+    expect(directionFindings()).toEqual([]);
+  });
+
   it("removes this device's copy of a workshop it deletes, and nothing else", async () => {
     const meta = (wid: string): string => docName({ kind: "meta", workshopId: wid });
     const kept = [
@@ -479,6 +512,40 @@ describe("the start page", () => {
     expect($('.wl-row[data-id="ws_a"] a.btn-primary').getAttribute("href")).toBe("/w/ws_a");
   });
 
+  it.each([502, 503, 504])(
+    "shows staff the workshops saved on this device while the server is away and answers %i",
+    async (status) => {
+      api
+        .on("GET /api/me", STAFF)
+        .on("GET /api/workshops", { workshops: [workshop("ws_a", TITLE), workshop("ws_b", "Contoso")] });
+      await start("/");
+      await until(() => expect($$(".wl-row")).toHaveLength(2));
+
+      // The server restarts, or loses its database: the platform or the server answers, but not with the page's data.
+      const away = (): Response => refusal(status, "unavailable", "The server is not ready. Try again in a moment.");
+      api.on("GET /api/me", away).on("GET /api/workshops", away);
+      forgetWhoAmI();
+      await start("/");
+      await until(() => expect(text("#home-state")).toContain("You're offline."));
+      expect($$(".wl-row").map((r) => r.getAttribute("data-id"))).toEqual(["ws_a", "ws_b"]);
+      expect($('.wl-row[data-id="ws_a"] a.btn-primary').getAttribute("href")).toBe("/w/ws_a");
+      // The person this device knows stays known: the next answer from the server decides.
+      expect(cachedMe()?.presenceId).toBe("p_fran");
+    },
+  );
+
+  it("takes any other error from the server as the server's own answer, not as being offline", async () => {
+    api.on("GET /api/me", STAFF).on("GET /api/workshops", { workshops: [workshop("ws_a", TITLE)] });
+    await start("/");
+    await until(() => expect($$(".wl-row")).toHaveLength(1));
+
+    api.on("GET /api/me", () => refusal(500, "internal", "Something went wrong."));
+    forgetWhoAmI();
+    await start("/");
+    await until(() => expect(text("h1")).toBe("Can't reach the workshop server"));
+    expect($$(".wl-row")).toHaveLength(0);
+  });
+
   it("says so when the server can't be reached and nobody is known on this device", async () => {
     api.down = true;
     await start("/");
@@ -549,13 +616,14 @@ describe("signing out from the app bar", () => {
   });
 
   it("asks first when a workshop kept on this device has changes that haven't synced, open or not", async () => {
-    // Left by an earlier visit: changes made offline that never reached the server.
+    // Left by an earlier visit: changes made offline that never reached the server. The workshop can no longer be
+    // opened (the API answers that it isn't there), so they can't sync: the device keeps them in a copy to offer.
     const kept = docDbName("p_fran", docName({ kind: "table", workshopId: "ws_a", tableId: "t1" }));
     const p = new IndexeddbPersistence(kept, new Y.Doc());
     await p.whenSynced;
     await p.set("unsynced", 1);
     await p.destroy();
-    const keptHere = async (): Promise<boolean> => (await indexedDB.databases()).some((d) => d.name === kept);
+    const copyHere = async (): Promise<boolean> => (await newestRecoveryCopy("p_fran", "ws_a")) !== null;
     api
       .on("GET /api/me", STAFF)
       .on("GET /api/workshops", { workshops: [workshop("ws_a", TITLE)] })
@@ -568,13 +636,20 @@ describe("signing out from the app bar", () => {
       timeout: 9000,
       interval: 20,
     });
-    expect(text("dialog.modal p")).toBe("This device has changes that haven't synced yet. Sign out anyway?");
-    expect($$("dialog.modal button").map((b) => b.textContent)).toEqual(["Cancel", "Sign out anyway"]);
-    click('dialog.modal [data-i="-1"]');
+    expect($$("dialog.modal p:not(.leave-said)").map((el) => el.textContent)).toEqual([
+      "This device has changes that haven't synced yet. Signing out removes them from this device.",
+      "Download them first. A facilitator can add new notes back with Import a backup and Merge into this workshop. Changes to existing notes, players, use cases, and workshop details have to be made again by hand.",
+    ]);
+    expect(text("dialog.modal .leave-label")).toBe("Changes not saved to this workshop");
+    expect(text("dialog.modal .leave-name")).toMatch(/-not-saved-\d{14}\.json$/);
+    expect($$("dialog.modal button").map((b) => b.textContent)).toEqual(["Download", "Cancel", "Sign out anyway"]);
+    // Focus starts on what keeps the changes.
+    expect(document.activeElement).toBe($('dialog.modal [data-file="0"]'));
+    click('dialog.modal [data-act="cancel"]');
     await until(() => expect($$("dialog.modal")).toHaveLength(0));
     expect(api.sent("POST", "/api/auth/logout")).toHaveLength(0);
     expect(assign).not.toHaveBeenCalled();
-    expect(await keptHere()).toBe(true);
+    expect(await copyHere()).toBe(true);
 
     await until(() => expect($<HTMLButtonElement>('[data-act="sign-out"]').disabled).toBe(false));
     click('[data-act="sign-out"]');
@@ -582,9 +657,10 @@ describe("signing out from the app bar", () => {
       timeout: 9000,
       interval: 20,
     });
-    click('dialog.modal [data-i="0"]');
+    click('dialog.modal [data-act="go"]');
     await until(() => expect(assign).toHaveBeenCalledWith("/signed-out"));
-    expect(await keptHere()).toBe(false);
+    expect((await indexedDB.databases()).some((d) => d.name?.startsWith("gt:v1:p_fran:"))).toBe(false);
+    expect(await copyHere()).toBe(false);
   }, 20_000);
 
   it("asks first when a copy of changes the workshop didn't take isn't downloaded yet, and downloads it", async () => {
@@ -633,20 +709,104 @@ describe("signing out from the app bar", () => {
 
     click('[data-act="sign-out"]');
     await until(() => expect(text("dialog.modal h2")).toBe("Some changes haven't synced"));
-    expect($$("dialog.modal button").map((b) => b.textContent)).toEqual([
-      "Cancel",
-      "Download a copy",
-      "Sign out anyway",
-    ]);
-    click('dialog.modal [data-i="0"]');
+    expect(text("dialog.modal .leave-label")).toBe(`Changes not saved to ${TITLE}`);
+    expect($$("dialog.modal button").map((b) => b.textContent)).toEqual(["Download", "Cancel", "Sign out anyway"]);
+    expect($('dialog.modal [data-act="go"]').className).toBe("btn btn-dark");
+    click('dialog.modal [data-file="0"]');
+    // One click, one file.
     expect(saved).toHaveLength(1);
     expect(saved[0]!.name).toMatch(/-not-saved-20261211140102\.json$/);
     expect(JSON.parse(await saved[0]!.blob.text())).toEqual(backup);
     expect(keptCopyRefs()).toEqual([]);
+    // A browser never says whether it kept the file: the person is told where to look, the file stays within reach,
+    // and the button that leaves no longer warns.
+    expect(text("dialog.modal .leave-said")).toBe(`Check your downloads for ${saved[0]!.name}.`);
+    expect($("dialog.modal .leave-said").getAttribute("role")).toBe("status");
+    expect($$("dialog.modal button").map((b) => b.textContent)).toEqual(["Download again", "Cancel", "Sign out"]);
+    expect($('dialog.modal [data-file="0"]').getAttribute("aria-label")).toBe(
+      `Download again: Changes not saved to ${TITLE}`,
+    );
+    expect($('dialog.modal [data-act="go"]').className).toBe("btn btn-primary");
+    expect(document.activeElement).toBe($('dialog.modal [data-file="0"]'));
+    click('dialog.modal [data-file="0"]');
+    expect(saved).toHaveLength(2);
+    expect(saved[1]!.name).toBe(saved[0]!.name);
 
-    click('dialog.modal [data-i="1"]');
+    // Staying keeps the copy on the device; asked again, the copy downloaded on this page is offered once more,
+    // with no warning.
+    click('dialog.modal [data-act="cancel"]');
+    await until(() => expect($$("dialog.modal")).toHaveLength(0));
+    expect(await newestRecoveryCopy("p_fran", "ws_a")).not.toBeNull();
+    await until(() => expect($<HTMLButtonElement>('[data-act="sign-out"]').disabled).toBe(false));
+    click('[data-act="sign-out"]');
+    await until(() => expect(text("dialog.modal h2")).toBe("Sign out?"));
+    expect($$("dialog.modal p:not(.leave-said)").map((el) => el.textContent)).toEqual([
+      "You downloaded the changes this device couldn't save. Signing out removes them from this device, so check that you have the file first.",
+    ]);
+    expect($$("dialog.modal button").map((b) => b.textContent)).toEqual(["Download again", "Cancel", "Sign out"]);
+
+    click('dialog.modal [data-act="go"]');
     await until(() => expect(assign).toHaveBeenCalledWith("/signed-out"));
     expect(await newestRecoveryCopy("p_fran", "ws_a")).toBeNull();
+  });
+
+  it("offers every copy this device keeps before signing out, whatever the list of copies names", async () => {
+    // Two tabs wrote the list of copies at the same moment, and one name was lost: the copies themselves are both
+    // on the device.
+    const copyOf = (workshopId: string, noteId: string, savedAt: string): RecoveryCopy => {
+      const note = normalizeEntry({
+        id: noteId,
+        at: "2026-12-11T13:58:00.000Z",
+        table: "t1",
+        text: "Queue at the front desk",
+        card: "W4",
+        type: "answer",
+      })!;
+      const backup = toOfflineBackup(
+        normalizeWorkshop({
+          id: workshopId,
+          client: `Client ${workshopId}`,
+          date: "2026-12-11",
+          tables: [{ id: "t1", name: "Front desk", position: 0 }],
+          entries: [note],
+        }),
+      );
+      return { savedAt, downloadedAt: null, held: { entries: [note.id], tables: [], meta: false }, backup };
+    };
+    await saveRecoveryCopy("p_fran", "ws_listed", copyOf("ws_listed", "e_listed", "2026-12-11T14:01:02.000Z"));
+    await saveRecoveryCopy("p_fran", "ws_unlisted", copyOf("ws_unlisted", "e_unlisted", "2026-12-11T14:03:04.000Z"));
+    rememberKeptCopy({ personId: "p_fran", workshopId: "ws_listed", guest: false });
+    api
+      .on("GET /api/me", STAFF)
+      .on("GET /api/workshops", { workshops: [workshop("ws_listed", TITLE), workshop("ws_unlisted", TITLE)] })
+      .on("POST /api/auth/logout", () => noContent());
+    await start("/");
+    await until(() => expect($$(".wl-row")).toHaveLength(2));
+    const saved: string[] = [];
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:copy");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.download);
+    });
+
+    click('[data-act="sign-out"]');
+    await until(() => expect($$("dialog.modal")).toHaveLength(1));
+    // Every button that downloads: one file each.
+    for (const b of $$("dialog.modal button").filter((el) => /^Download/.test(el.textContent ?? "")))
+      (b as HTMLElement).click();
+    expect(saved.map((name) => name.replace(/^.*-not-saved-/, "")).sort()).toEqual([
+      "20261211140102.json",
+      "20261211140304.json",
+    ]);
+    expect($$("dialog.modal .leave-label").map((el) => el.textContent)).toEqual([
+      "Changes not saved to Client ws_listed",
+      "Changes not saved to Client ws_unlisted",
+    ]);
+    // Every file was downloaded on this page: the button that signs out no longer warns.
+    expect(text('dialog.modal [data-act="go"]')).toBe("Sign out");
+    click('dialog.modal [data-act="go"]');
+    await until(() => expect(assign).toHaveBeenCalledWith("/signed-out"));
+    expect((await indexedDB.databases()).some((d) => d.name?.startsWith("gt:v1:p_fran:"))).toBe(false);
   });
 
   it("refuses while offline, and keeps what this device has", async () => {
@@ -766,6 +926,15 @@ describe("joining with a code", () => {
     expect(api.calls.filter((c) => leaks(c.path))).toEqual([]);
     expect(logged.map((v) => String(v)).filter(leaks)).toEqual([]);
     expect(leaks(JSON.stringify({ ...localStorage }))).toBe(false);
+  });
+
+  it("says an archived workshop is archived in the words every other screen uses", async () => {
+    api
+      .on("GET /api/me", SIGNED_OUT("dev"))
+      .on("POST /api/join/preview", { ...PREVIEW, workshop: { ...PREVIEW.workshop, status: "archived" } });
+    await start("/join#code=abcd-2345");
+    await until(() => expect(text("h1")).toBe(TITLE));
+    expect(text(".pg-state")).toBe(LOCK_TEXT.archived);
   });
 
   it("joins a scribe at the code's table, with no table to pick", async () => {
@@ -895,6 +1064,44 @@ describe("joining with a code", () => {
     await until(() => expect(assign).toHaveBeenCalledWith("/w/ws_n/p"));
     expect(cachedMe()).toBeNull();
   });
+
+  it("shows a title, a table and a name people typed as text, and never lets them turn the page's own words around", async () => {
+    const preview = {
+      ...PREVIEW,
+      workshop: { ...PREVIEW.workshop, title: `Title ${X}` },
+      tables: [
+        { id: "t1", name: `Table ${X}` },
+        { id: "t2", name: "Billing" },
+      ],
+    };
+    let answer: unknown = preview;
+    api
+      .on("GET /api/me", { ...STAFF, principal: { ...STAFF.principal, name: `Fran ${X}` } })
+      .on("POST /api/join/preview", () => json(answer));
+    await start("/join#code=abcd-2345");
+    await until(() => expect(text("h1")).toBe(`Title ${SHOWN}`));
+    expect(document.title).toBe(`Join Title ${SHOWN} · Ground Truth`);
+    await until(() =>
+      expect(text("#join-session")).toBe(
+        `You're signed in as Fran ${SHOWN}. Joining with a code signs you out on this device.`,
+      ),
+    );
+    expect($$(".choice .t").map((el) => el.textContent)).toContain(`Table ${SHOWN}`);
+    expect(injected()).toEqual([]);
+    expect(directionFindings()).toEqual([]);
+
+    // A scribe's code names the table in a sentence: the name reads in its own direction, the sentence stays.
+    answer = { ...preview, role: "scribe", tableId: "t1" };
+    await start("/join#code=abcd-2345");
+    await until(() => expect(text("h1")).toBe(`Title ${SHOWN}`));
+    const as = $("main p:not(.eyebrow)");
+    expect(as.textContent).toBe(
+      `Dec 11, 2026. You'll join as the scribe for Table ${SHOWN}: you log your table's notes.`,
+    );
+    expect(as.querySelector("bdi")?.textContent).toBe(`Table ${SHOWN}`);
+    expect(injected()).toEqual([]);
+    expect(directionFindings()).toEqual([]);
+  });
 });
 
 // ---------------------------------------------------------------- people and codes
@@ -918,6 +1125,97 @@ describe("people and codes", () => {
         ],
       });
   }
+
+  it("shows titles, labels, names and tables people typed as text, and never lets them turn the page's own words around", async () => {
+    const tables = [
+      { id: "t1", name: `Table ${X}`, position: 0 },
+      { id: "t2", name: "Billing", position: 1 },
+    ];
+    api
+      .on("GET /api/me", { ...STAFF, principal: { ...STAFF.principal, name: `Fran ${X}` } })
+      .on("GET /api/workshops/ws_a", { workshop: workshop("ws_a", `Title ${X}`, { tables }) })
+      .on("GET /api/workshops/ws_a/codes", {
+        codes: [
+          code("c_room", { label: `Label ${X}`, joinUrl: "https://gt.test/join#code=ABCD2345" }),
+          code("c_scribe", { kind: "scribe", tableId: "t1", code: "WXYZ-2345", label: `Scribes ${X}` }),
+          code("c_old", { kind: "scribe", tableId: "t1", code: "QRST-2345", state: "revoked", label: `Old ${X}` }),
+        ],
+      })
+      .on("GET /api/workshops/ws_a/members", {
+        members: [
+          { email: "fran@example.com", name: `Fran ${X}`, role: "facilitator", tableIds: [], pending: false },
+          { email: "sam@example.com", name: `Sam ${X}`, role: "scribe", tableIds: ["t1"], pending: true },
+        ],
+      });
+    const workspace = new LocalWorkspace();
+    workspace.seed("sample", "ws_a", { tableIds: ["t1", "t2", "t3"] });
+    const grant = { role: "facilitator" as const, tableIds: [], archived: false };
+    const store = workspace.open("ws_a", grant, {
+      id: "p_fran",
+      name: `Fran ${X}`,
+      role: "facilitator",
+      tableIds: [],
+      tableId: null,
+    });
+    await store.renameTable("t1", `Table ${X}`);
+    const offProvider = registerStoreProvider({
+      acquire: (wid) => (wid === "ws_a" ? { store, release: () => undefined } : null),
+    });
+    const clean = (what: string): void => {
+      expect(injected(), what).toEqual([]);
+      expect(directionFindings(), what).toEqual([]);
+    };
+    try {
+      await start("/w/ws_a/people");
+      await until(() => expect($$(".code-row")).toHaveLength(2));
+      await until(() => expect($$(".mem-row")).toHaveLength(2));
+      await until(() => expect($$(".ppl-trow")).toHaveLength(3));
+      expect(text("h1")).toBe(`Title ${SHOWN}`);
+      expect(document.title).toBe(`People and codes · Title ${SHOWN} · Ground Truth`);
+      expect(text(".appbar-name")).toBe(`Fran ${SHOWN}`);
+      expect($$(".code-label").map((el) => el.textContent)).toEqual([`Label ${SHOWN}`, `Scribes ${SHOWN}`]);
+      // A scribe code names its table beside the app's own words: the name reads in its own direction.
+      const kind = $('.code-row[data-id="c_scribe"] .code-kind');
+      expect(kind.textContent).toBe(`Scribe code · Table ${SHOWN}Scribes ${SHOWN}`);
+      expect([...kind.firstElementChild!.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue)).toEqual([
+        "Scribe code · ",
+      ]);
+      expect($$(".mem-name").map((el) => el.textContent)).toEqual([`Fran ${SHOWN}`, `Sam ${SHOWN}`]);
+      expect($(`.mem-row[data-email="sam@example.com"] label`).textContent).toBe(`Role for Sam ${SHOWN}`);
+      expect($$("#code-table option").map((o) => o.textContent)).toContain(`Table ${SHOWN}`);
+      clean("the page");
+
+      click('[data-act="toggle-old"]');
+      expect(text(".code-row.is-off .code-label")).toBe(`Old ${SHOWN}`);
+      clean("old codes");
+
+      click('[data-act="present"]');
+      expect(text("#present .present-title")).toBe(`Title ${SHOWN}`);
+      clean("the presented code");
+      click('[data-act="present-close"]');
+
+      click('.code-row[data-id="c_scribe"] [data-act="revoke"]');
+      expect(text("dialog.modal[open] p")).toBe(
+        `Nobody can join with the scribe code for Table ${SHOWN} after this, and anyone who joined with it is signed out of the workshop.`,
+      );
+      clean("revoking a code");
+      click('dialog.modal[open] [data-i="-1"]');
+
+      click('.mem-row[data-email="sam@example.com"] [data-act="remove-member"]');
+      await until(() => expect(text("dialog.modal[open] h2")).toBe(`Remove Sam ${SHOWN}?`));
+      expect($("dialog.modal[open] h2 bdi").textContent).toBe(`Sam ${SHOWN}`);
+      clean("removing a person");
+      click('dialog.modal[open] [data-i="-1"]');
+
+      click('.ppl-trow [data-act="table-remove"]');
+      await until(() => expect(text("dialog.modal[open] h2")).toBe(`Remove Table ${SHOWN}?`));
+      clean("removing a table");
+      click('dialog.modal[open] [data-i="-1"]');
+    } finally {
+      offProvider();
+      store.destroy();
+    }
+  });
 
   it("is for facilitators; everyone else gets a way back to the workshop", async () => {
     serveWorkshop({ role: "scribe", tableIds: ["t1"] });
@@ -964,6 +1262,29 @@ describe("people and codes", () => {
       "The workshop needs at least one facilitator.",
     );
     expect(text('.mem-row[data-email="sam@example.com"] .mem-pending')).toBe("Not signed in yet");
+    // Each person's controls say whose they are, by name or, with no name yet, by email.
+    const named = (email: string): Array<string | null> => {
+      const row = $(`.mem-row[data-email="${email}"]`);
+      return [
+        row.querySelector("label")?.textContent ?? null,
+        row.querySelector("legend")?.textContent ?? null,
+        row.querySelector('button[type="submit"]')?.getAttribute("aria-label") ?? null,
+        row.querySelector('[data-act="remove-member"]')?.getAttribute("aria-label") ?? null,
+      ];
+    };
+    expect(named("fran@example.com")).toEqual([
+      "Role for Fran Facilitator",
+      "Tables for Fran Facilitator",
+      null,
+      "Remove Fran Facilitator",
+    ]);
+    expect(named("sam@example.com")).toEqual([
+      "Role for sam@example.com",
+      "Tables for sam@example.com",
+      "Save changes for sam@example.com",
+      "Remove sam@example.com",
+    ]);
+    expect(text('[data-act="add-table"]')).toBe("Add table");
     // No store serves the tables in this test.
     expect(text("#ppl-tables")).toBe("The tables can't be opened here right now.");
     expect($$("#code-table option").map((o) => o.textContent)).toEqual(["Front desk", "Billing"]);
@@ -1295,16 +1616,24 @@ describe("changes this device couldn't save, with no workshop open", () => {
   });
 
   it("offers staff their copies of workshops they can no longer open, and nobody else's", async () => {
+    // A device with nothing of this person's from before.
+    await deletePersonData("p_fran");
     const gone = await keep("p_fran", "ws_gone", false, "Kept for a workshop no longer listed");
     await keep("p_fran", "ws_a", false, "Kept for a workshop still listed");
     await keep("p_kim", "ws_kim", false, "Kept by someone else");
+    // On the device, and missing from the list of copies (two tabs wrote the list at once): found all the same.
+    const unlisted = keptCopy("ws_unlisted", "Kept, and not on the list");
+    await saveRecoveryCopy("p_fran", "ws_unlisted", unlisted);
     api.on("GET /api/me", STAFF).on("GET /api/workshops", { workshops: [workshop("ws_a", TITLE)] });
     await start("/");
     await until(() => expect($$(".wl-row")).toHaveLength(1));
-    await until(() => expect(notices()).toHaveLength(1));
-    expect(text(".recovery-next")).toBe(RECOVERY_NEXT.scribe);
+    await until(() => expect(notices()).toHaveLength(2));
+    expect($$(".recovery-next").map((el) => el.textContent)).toEqual([RECOVERY_NEXT.scribe, RECOVERY_NEXT.scribe]);
     const saved = captureDownloads();
-    click('[data-act="recovery-download"]');
-    expect(JSON.parse(await saved[0]!.blob.text())).toEqual(gone.backup);
+    for (const b of $$('[data-act="recovery-download"]')) (b as HTMLElement).click();
+    const files = await Promise.all(saved.map(async (f) => JSON.parse(await f.blob.text()) as unknown));
+    expect(files).toHaveLength(2);
+    expect(files).toContainEqual(gone.backup);
+    expect(files).toContainEqual(unlisted.backup);
   });
 });

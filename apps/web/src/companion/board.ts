@@ -18,7 +18,7 @@ import {
   type SessionId,
 } from "@gt/content";
 import type { Entry } from "@gt/model";
-import { IC, byId, esc, plural, setHtml, zoneName, zoneTile } from "./dom.ts";
+import { IC, bdi, byId, esc, plain, plural, setHtml, zoneName, zoneTile } from "./dom.ts";
 import { answersIn, entryCode, isLensNote, metaBits, shortText, typeLabel, zoneOf } from "./entries.ts";
 import { BOARD_DEFAULTS, type BoardOpts } from "./prefs.ts";
 import { RENDER, canWriteEntry, ctx, persistPrefs, tableById, ws } from "./state.ts";
@@ -79,8 +79,8 @@ const groupLabel = (id: string | null): string => FIND_GROUPS.find((g) => g.id =
 export function noteHtml(e: Entry, { kid = false, showTable = false } = {}): string {
   const meta = metaBits(e, { table: showTable });
   if (e.type === "find-out") {
-    if (e.owner) meta.push(`Owner: ${esc(e.owner)}`);
-    if (e.due) meta.push(`Due: ${esc(e.due)}`);
+    if (e.owner) meta.push(`Owner: ${bdi(e.owner)}`);
+    if (e.due) meta.push(`Due: ${bdi(e.due)}`);
     if (e.group) meta.push(esc(groupLabel(e.group)));
   }
   const zone = zoneName(zoneOf(e)).toLowerCase();
@@ -101,9 +101,9 @@ export function noteHtml(e: Entry, { kid = false, showTable = false } = {}): str
   const star =
     kid || !editable
       ? ""
-      : `<button type="button" class="icon-btn" data-act="star" data-id="${esc(e.id)}" aria-pressed="${e.starred}" aria-label="${e.starred ? "Remove star" : "Star"}: ${esc(shortText(e.text, 40))}" data-fk="bs-${esc(e.id)}">${e.starred ? `<span class="star-on">${IC.starOn}</span>` : IC.star}</button>`;
+      : `<button type="button" class="icon-btn" data-act="star" data-id="${esc(e.id)}" aria-pressed="${e.starred}" aria-label="${e.starred ? "Remove star" : "Star"}: ${esc(plain(shortText(e.text, 40)))}" data-fk="bs-${esc(e.id)}">${e.starred ? `<span class="star-on">${IC.starOn}</span>` : IC.star}</button>`;
   const edit = editable
-    ? `<button type="button" class="icon-btn" data-act="edit" data-id="${esc(e.id)}" aria-label="Edit: ${esc(shortText(e.text, 40))}" data-fk="be-${esc(e.id)}">${IC.edit}</button>`
+    ? `<button type="button" class="icon-btn" data-act="edit" data-id="${esc(e.id)}" aria-label="Edit: ${esc(plain(shortText(e.text, 40)))}" data-fk="be-${esc(e.id)}">${IC.edit}</button>`
     : "";
   const starMark =
     !editable && !kid && e.starred
@@ -112,7 +112,7 @@ export function noteHtml(e: Entry, { kid = false, showTable = false } = {}): str
   return `<li class="note${e.outcome === "name-it" ? " is-dim" : ""}" data-id="${esc(e.id)}">
     <div class="note-top"><span class="note-id">${kid ? `<span class="note-kid-label">${IC.reply}${esc(kidLabel)}</span>` : ""}${code ? `<span class="note-code">${esc(code)}</span>` : ""}${kind ? `<span class="note-type">${esc(kind)}</span>` : ""}</span>${e.confidential ? `<span class="note-conf" title="Confidential">${IC.lock}<span class="sr-only">Confidential</span></span>` : ""}
       <span class="note-actions">${star}${starMark}${edit}</span></div>
-    <p class="note-text">${e.text ? esc(e.text) : `<span class="muted">No text</span>`}</p>
+    <p class="note-text">${e.text ? bdi(e.text) : `<span class="muted">No text</span>`}</p>
     ${meta.length ? `<p class="note-meta">${meta.join(" · ")}</p>` : ""}
   </li>`;
 }
@@ -219,10 +219,10 @@ export function renderBoard(): void {
     host,
     `
     <div class="vhead">
-      <div><h1 id="board-h" tabindex="-1">${esc(LABELS.answersView || "Answers by lens")}</h1><p class="lead">${esc(o.session === "all" ? "All sessions" : sessionName)} · ${plural(visible.length, "note")}${w.client ? ` · ${esc(w.client)}` : ""}</p></div>
+      <div><h1 id="board-h" tabindex="-1">${esc(LABELS.answersView || "Answers by lens")}</h1><p class="lead">${esc(o.session === "all" ? "All sessions" : sessionName)} · ${plural(visible.length, "note")}${w.client ? ` · ${bdi(w.client)}` : ""}</p></div>
       <div class="filters">
         <div class="field"><label class="label" for="bf-session">Session</label><select class="input" id="bf-session" data-bind="board-session" data-fk="bf-session"><option value="current" ${o.session !== "all" ? "selected" : ""}>${esc(sessionName)}</option><option value="all" ${o.session === "all" ? "selected" : ""}>All sessions</option></select></div>
-        ${w.tables.length > 1 ? `<div class="field"><label class="label" for="bf-table">Table</label><select class="input" id="bf-table" data-bind="board-table" data-fk="bf-table"><option value="all">All tables</option>${w.tables.map((t) => `<option value="${esc(t.id)}" ${o.table === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></div>` : ""}
+        ${w.tables.length > 1 ? `<div class="field"><label class="label" for="bf-table">Table</label><select class="input" id="bf-table" data-bind="board-table" data-fk="bf-table"><option value="all">All tables</option>${w.tables.map((t) => `<option value="${esc(t.id)}" ${o.table === t.id ? "selected" : ""}>${esc(plain(t.name))}</option>`).join("")}</select></div>` : ""}
         <div class="field"><label class="label" for="bf-sort">Order</label><select class="input" id="bf-sort" data-bind="board-sort" data-fk="bf-sort"><option value="new" ${o.sort === "new" ? "selected" : ""}>Newest first</option><option value="card" ${o.sort === "card" ? "selected" : ""}>Card number</option></select></div>
         <div class="field"><label class="label" for="bf-q">Search</label><input class="input" id="bf-q" type="search" data-bind="board-q" value="${esc(o.q)}" maxlength="200" placeholder="Words, names, codes" data-fk="bf-q"></div>
         <label class="check"><input type="checkbox" data-bind="board-nameit" data-fk="bf-nameit" ${o.nameIt ? "checked" : ""}> Show Name it attempts</label>

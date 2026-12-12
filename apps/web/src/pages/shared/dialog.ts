@@ -1,6 +1,6 @@
 // Dialogs of the pages' own (these pages have no companion shell), and saving and reading files.
 
-import { esc } from "../../companion/basics.ts";
+import { esc, sentenceHtml } from "../../companion/basics.ts";
 
 export interface DialogChoice<T> {
   label: string;
@@ -25,8 +25,8 @@ export function chooseDialog<T>(o: {
   const d = document.createElement("dialog");
   d.className = "modal";
   d.setAttribute("aria-labelledby", "pg-dialog-h");
-  const paras = (typeof o.body === "string" ? [o.body] : [...o.body]).map((p) => `<p>${esc(p)}</p>`).join("");
-  d.innerHTML = `<div class="modal-inner"><h2 id="pg-dialog-h">${esc(o.title)}</h2>${paras}<div class="modal-actions"><button type="button" class="btn btn-ghost" data-i="-1">${esc(o.cancelLabel ?? "Cancel")}</button>${o.choices
+  const paras = (typeof o.body === "string" ? [o.body] : [...o.body]).map((p) => `<p>${sentenceHtml(p)}</p>`).join("");
+  d.innerHTML = `<div class="modal-inner"><h2 id="pg-dialog-h">${sentenceHtml(o.title)}</h2>${paras}<div class="modal-actions"><button type="button" class="btn btn-ghost" data-i="-1">${esc(o.cancelLabel ?? "Cancel")}</button>${o.choices
     .map(
       (c, i) => `<button type="button" class="btn btn-${c.tone ?? "secondary"}" data-i="${i}">${esc(c.label)}</button>`,
     )

@@ -4,7 +4,7 @@
 
 import { SESSION, SESSIONS } from "@gt/content";
 import { BACKUP_MAX_BYTES, LIMITS } from "@gt/model";
-import { IC, esc } from "../../companion/basics.ts";
+import { IC, bdi, esc, isolated } from "../../companion/basics.ts";
 import { announce, showCarriedToast, toast } from "../../companion/notify.ts";
 import { ApiError, workshopsApi, type WorkshopDto } from "../../app/api.ts";
 import { devSignIn, safePath, signInHref, whoAmI, type WhoAmI } from "../../app/auth.ts";
@@ -229,7 +229,10 @@ Table 4</textarea></div>
     if (offered || !main || signal.aborted) return;
     offered = true;
     const known = new Set(rows.map((w) => w.id));
-    const off = mountKeptCopies(main, (ref) => ref.personId === me.presenceId && !known.has(ref.workshopId));
+    // Found in this person's recovery database itself, whatever the list of copies names.
+    const off = mountKeptCopies(main, (ref) => ref.personId === me.presenceId && !known.has(ref.workshopId), {
+      person: me.presenceId,
+    });
     signal.addEventListener("abort", off, { once: true });
   };
 
@@ -272,7 +275,7 @@ Table 4</textarea></div>
         : "";
     return `<li class="wl-row" data-id="${id}">
       <div class="wl-main">
-        <h3 class="wl-title"><a href="${esc(workshopHref(w.id))}" data-fk="open-${id}">${esc(titleOf(w.title))}</a>${w.status === "archived" ? `<span class="wl-flag">${IC.lock}Archived</span>` : ""}</h3>
+        <h3 class="wl-title"><a href="${esc(workshopHref(w.id))}" data-fk="open-${id}">${bdi(titleOf(w.title))}</a>${w.status === "archived" ? `<span class="wl-flag">${IC.lock}Archived</span>` : ""}</h3>
         <p class="wl-meta">${meta.map((m) => `<span>${esc(m)}</span>`).join("")}</p>
         ${purge ? `<p class="wl-purge-at">Data deleted after ${esc(purge)}</p>` : ""}
       </div>
@@ -389,9 +392,9 @@ Table 4</textarea></div>
     }
     if (what === "delete") {
       const ok = await confirmDialog({
-        title: `Delete ${titleOf(w.title)}?`,
+        title: `Delete ${isolated(titleOf(w.title))}?`,
         body: [
-          `This deletes the ${titleOf(w.title)} workshop for everyone: every table, note, and join code. It can't be undone.`,
+          `This deletes the ${isolated(titleOf(w.title))} workshop for everyone: every table, note, and join code. It can't be undone.`,
           "Download a backup from Harvest first if you may need it later.",
         ],
         confirm: "Delete workshop",
@@ -405,7 +408,7 @@ Table 4</textarea></div>
         forgetWorkshop(me, id);
         // This device's copy of it goes too.
         void deleteWorkshopData(me.presenceId, id);
-        toast(`${titleOf(w.title)} deleted`);
+        toast(`${isolated(titleOf(w.title))} deleted`);
       } catch (err) {
         toast(err instanceof Error ? err.message : "That didn't work. Try again.");
       } finally {
@@ -514,7 +517,7 @@ Table 4</textarea></div>
           if (signal.aborted) return;
           replace(w);
           renderList(`open-${w.id}`);
-          toast(`${titleOf(w.title)} imported as a new workshop`);
+          toast(`${isolated(titleOf(w.title))} imported as a new workshop`);
         } catch (e) {
           toast(e instanceof Error ? e.message : "The backup couldn't be imported. Try again.");
         } finally {

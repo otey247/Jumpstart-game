@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, transformWithOxc, type Plugin } from "vite";
+import { precacheList, type ManifestChunk } from "./sw-precache.ts";
 import { gtAssets } from "./vite-plugin-gt-assets.ts";
 import { gtBudget } from "./vite-plugin-gt-budget.ts";
 
@@ -44,17 +45,12 @@ const WEB_MANIFEST = {
   ],
 };
 
-interface ManifestChunk {
-  file: string;
-  css?: string[];
-  assets?: string[];
-}
-
 /**
- * Builds src/sw.ts into /sw.js with the files the service worker keeps: the app shell ("/"), every file in Vite's
- * build manifest (each page's chunk and the chunks they share, so any page opens offline after one visit), the
- * fonts and brand files, and the icons. Its version is a hash of those files and index.html, so any change makes a
- * new service worker. Also adds the web app manifest and links it from index.html.
+ * Builds src/sw.ts into /sw.js with the files the service worker keeps (sw-precache.ts): the app shell ("/"), every
+ * file in Vite's build manifest (each page's chunk and the chunks they share, so any page opens offline after one
+ * visit), the fonts and brand files, and the icons, and never a compressed copy of one. Its version is a hash of
+ * those files and index.html, so any change makes a new service worker. Also adds the web app manifest and links it
+ * from index.html.
  */
 function gtServiceWorker(): Plugin {
   let outDir = "";
@@ -79,22 +75,9 @@ function gtServiceWorker(): Plugin {
     async writeBundle(_options, bundle) {
       const manifestFile = path.join(outDir, ".vite", "manifest.json");
       const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8")) as Record<string, ManifestChunk>;
-      const files = new Set<string>();
-      for (const chunk of Object.values(manifest)) {
-        files.add(chunk.file);
-        for (const f of chunk.css ?? []) files.add(f);
-        for (const f of chunk.assets ?? []) files.add(f);
-      }
-      for (const name of Object.keys(bundle)) {
-        if (/^(?:fonts|brand)\/[A-Za-z0-9._-]+\.(?:woff2|png|svg)$/.test(name)) files.add(name);
-      }
       const icons = publicDir ? path.join(publicDir, "icons") : "";
-      if (icons && fs.existsSync(icons)) {
-        for (const name of fs.readdirSync(icons)) {
-          if (/^[A-Za-z0-9._-]+\.(?:png|svg)$/.test(name)) files.add(`icons/${name}`);
-        }
-      }
-      const precache = ["/", "/manifest.webmanifest", ...[...files].sort().map((f) => `/${f}`)];
+      const iconNames = icons && fs.existsSync(icons) ? fs.readdirSync(icons) : [];
+      const precache = precacheList(manifest, Object.keys(bundle), iconNames);
       const version = createHash("sha256")
         .update(precache.join("\n"))
         .update(fs.readFileSync(path.join(outDir, "index.html")))

@@ -25,9 +25,21 @@ import {
 import { signInAgainHref } from "../../app/auth.ts";
 import type { Page, PageContext } from "../../app/router.ts";
 import { clockDisplay, mountClock, roundLabel, type ClockDisplay } from "../../companion/clock.ts";
-import { IC, esc, fmtDate, keepFocus, lensTile, plural, setHtml, zoneTile } from "../../companion/dom.ts";
+import {
+  IC,
+  bdi,
+  esc,
+  fmtDate,
+  keepFocus,
+  lensTile,
+  plain,
+  plural,
+  sentenceHtml,
+  setHtml,
+  zoneTile,
+} from "../../companion/dom.ts";
 import { entryCode, shortText, typeName, zoneOf } from "../../companion/entries.ts";
-import { announce, bannerAnnouncement, rejectedMessage, toast } from "../../companion/feedback.ts";
+import { announce, bannerAnnouncement, bannerHtml, rejectedMessage, toast } from "../../companion/feedback.ts";
 import { buildCsv, buildMarkdown, fileBase } from "../../companion/harvest-export.ts";
 import { download } from "../../companion/harvest.ts";
 import {
@@ -40,7 +52,8 @@ import {
   sortPeople,
   wirePopover,
 } from "../../companion/people.ts";
-import type { CompanionStore, SyncStatus } from "../../store/types.ts";
+import { renderStatusLine } from "../../companion/status.ts";
+import type { CompanionStore } from "../../store/types.ts";
 import { mountRecoveryNotice } from "../shared/recovery.ts";
 import { logTableHref, participantHref, roomHref } from "./hrefs.ts";
 import { leaveWorkshopNow, liveRegionsHtml, setTitle, statePageHtml, withWorkshopStore } from "./page-kit.ts";
@@ -54,15 +67,6 @@ const VIEWS: ReadonlyArray<{ view: string; label: string; wide: boolean }> = [
   { view: "board", label: "Board", wide: false },
   { view: "harvest", label: "Harvest", wide: true },
 ];
-
-const STATUS: Readonly<Record<SyncStatus, { text: string; problem: boolean }>> = Object.freeze({
-  local: { text: "This device only", problem: false },
-  connecting: { text: "Connecting", problem: false },
-  live: { text: "Live", problem: false },
-  reconnecting: { text: "Reconnecting", problem: true },
-  offline: { text: "Offline: saved on this device. It syncs when you're back online.", problem: true },
-  "session-ended": { text: "Sign in again to sync", problem: true },
-});
 
 const MINUTE = 60_000;
 const minutes = (ms: number): number => Math.round(ms / MINUTE);
@@ -127,6 +131,8 @@ function mountRoom(root: HTMLElement, store: CompanionStore): () => void {
   const canWriteLive = (): boolean => !store.grant.archived && !ended();
   /** Whether the clock and the broadcast show the ended session's lock. */
   let lockedFor = ended();
+  /** Whether they show the archived workshop's lock. */
+  let archivedFor = store.grant.archived;
   /**
    * Why the clock or the broadcast can't change, in plain words. The clock's panel, first, has the way back in.
    * Focus that a lock takes off a control comes here.
@@ -191,7 +197,7 @@ ${liveRegionsHtml()}`;
   const renderHeader = (): void => {
     const w = store.workshop;
     const client = $("rm-client");
-    if (client) client.textContent = w.client || "Untitled workshop";
+    if (client) client.innerHTML = bdi(w.client || "Untitled workshop");
     const sub = $("rm-sub");
     if (sub)
       sub.textContent = [fmtDate(w.date), SESSION[w.session]?.name ?? "", "Control room"].filter(Boolean).join(" · ");
@@ -200,17 +206,9 @@ ${liveRegionsHtml()}`;
       tablesSub.textContent = `${SESSION[w.session]?.name ?? ""} · counts for this session · ${plural(w.tables.length, "table")}`;
   };
 
-  let shownStatus: SyncStatus = store.status;
   const renderStatus = (): void => {
     const el = $("save-status");
-    if (!el) return;
-    const s = store.status;
-    const info = STATUS[s];
-    el.className = info.problem ? "save-status is-off is-wrap" : "save-status";
-    el.innerHTML = `${s === "live" ? IC.check : ""}<span class="${info.problem ? "" : "save-label"}">${esc(info.text)}</span>`;
-    el.setAttribute("aria-label", info.text);
-    if (s !== shownStatus && (info.problem || (s === "live" && STATUS[shownStatus].problem))) announce(info.text);
-    shownStatus = s;
+    if (el) renderStatusLine(el, store);
   };
 
   const tableName = (id: string): string | null => store.workshop.tables.find((t) => t.id === id)?.name ?? null;
@@ -237,8 +235,8 @@ ${liveRegionsHtml()}`;
     const btn = $("acct-btn");
     if (!panel || !btn) return;
     const p = store.principal;
-    btn.setAttribute("aria-label", `You: ${p.name || "you"}, ${ROLE_WORD[p.role] ?? ""}`);
-    btn.title = `${p.name || "You"} · ${ROLE_WORD[p.role] ?? ""}`;
+    btn.setAttribute("aria-label", `You: ${plain(p.name) || "you"}, ${ROLE_WORD[p.role] ?? ""}`);
+    btn.title = `${plain(p.name) || "You"} · ${ROLE_WORD[p.role] ?? ""}`;
     panel.innerHTML = accountPanelHtml(p, null, "acct-h");
   };
 
@@ -255,7 +253,7 @@ ${liveRegionsHtml()}`;
     if (bannerKey !== null && b && !posting) announce(bannerAnnouncement(b.text));
     bannerKey = key;
     el.hidden = !b;
-    el.innerHTML = b ? `<span>${esc(b.text)}</span>${b.by ? `<span class="banner-by">${esc(b.by)}</span>` : ""}` : "";
+    el.innerHTML = b ? bannerHtml(b.text, b.by) : "";
   };
 
   // ---------------------------------------------------------------- the clock
@@ -493,7 +491,7 @@ ${liveRegionsHtml()}`;
         `<div class="rbc-head"><h2 id="bc-h">Broadcast</h2><p class="sub">A message at the top of every screen in the room.</p></div>
       <div class="rbc-now" id="bc-now">${
         b
-          ? `<p class="eyebrow">On every screen now</p><p class="rbc-text">${esc(b.text)}</p>${b.by ? `<p class="rbc-by">Posted by ${esc(b.by)}</p>` : ""}`
+          ? `<p class="eyebrow">On every screen now</p><p class="rbc-text">${bdi(b.text)}</p>${b.by ? `<p class="rbc-by">Posted by ${bdi(b.by)}</p>` : ""}`
           : `<p class="eyebrow">On every screen now</p><p class="rbc-none">Nothing. Screens show no message.</p>`
       }</div>
       ${
@@ -577,7 +575,7 @@ ${liveRegionsHtml()}`;
   const noteLine = (e: TableSummary["newest"][number]): string => {
     const code = entryCode(e) || typeName(e.type);
     const zone = zoneOf(e);
-    return `<li class="rnote">${zoneTile(zone, 20)}<span class="rnote-body"><span class="rnote-text">${code ? `<b class="rnote-code">${esc(code)}</b> ` : ""}${esc(shortText(e.text, 90)) || `<span class="muted">No text</span>`}</span>${e.confidential ? `<span class="rnote-conf">${IC.lock}Confidential</span>` : ""}</span></li>`;
+    return `<li class="rnote">${zoneTile(zone, 20)}<span class="rnote-body"><span class="rnote-text">${code ? `<b class="rnote-code">${esc(code)}</b> ` : ""}${e.text ? bdi(shortText(e.text, 90)) : `<span class="muted">No text</span>`}</span>${e.confidential ? `<span class="rnote-conf">${IC.lock}Confidential</span>` : ""}</span></li>`;
   };
 
   /** A table's tile. Its Spotlight line is filled in by tickSpotlights, so the markup holds nothing that ticks. */
@@ -591,8 +589,8 @@ ${liveRegionsHtml()}`;
     const newest = s.questions[0];
     return `<article class="rtile" aria-labelledby="rt-h-${tid}" data-table="${tid}">
       <header class="rtile-head">
-        <h3 id="rt-h-${tid}">${esc(t.name)}</h3>
-        <a class="btn btn-secondary rtile-open" href="${esc(logTableHref(wid, t.id))}" data-fk="rt-open-${tid}">Open in Log<span class="sr-only">: ${esc(t.name)}</span></a>
+        <h3 id="rt-h-${tid}">${bdi(t.name)}</h3>
+        <a class="btn btn-secondary rtile-open" href="${esc(logTableHref(wid, t.id))}" data-fk="rt-open-${tid}">Open in Log<span class="sr-only">: ${bdi(t.name)}</span></a>
       </header>
       <p class="rtile-people">${IC.people}${people}</p>
       <p class="rtile-sp" data-sp="${tid}">${IC.live}<span class="rtile-sp-label">Spotlight</span><span class="rtile-sp-text" id="rt-sp-${tid}"></span></p>
@@ -613,7 +611,7 @@ ${liveRegionsHtml()}`;
       <div class="rtile-sec"><h4 class="eyebrow">Newest notes</h4>${s.newest.length ? `<ol class="rnotes">${s.newest.map(noteLine).join("")}</ol>` : `<p class="muted">No notes yet this session.</p>`}</div>
       <div class="rtile-sec"><h4 class="eyebrow">New questions</h4>${
         newest
-          ? `<p class="rq"><b class="tnum">${s.questions.length}</b> new · newest ${newest.kind === "parked" ? "for the parking lot" : "to find out"}: “${esc(shortText(newest.text, 90))}”${newest.name ? ` <span class="muted">from ${esc(newest.name)}</span>` : ""}</p>`
+          ? `<p class="rq"><b class="tnum">${s.questions.length}</b> new · newest ${newest.kind === "parked" ? "for the parking lot" : "to find out"}: “${bdi(shortText(newest.text, 90))}”${newest.name ? ` <span class="muted">from ${bdi(newest.name)}</span>` : ""}</p>`
           : `<p class="muted">None waiting.</p>`
       }</div>
     </article>`;
@@ -654,8 +652,12 @@ ${liveRegionsHtml()}`;
       const f = followSpotlight(w, el.dataset.sp ?? "", store.serverNow());
       if (f.state === "running") running = true;
       const text = el.querySelector<HTMLElement>(".rtile-sp-text");
+      // The line is built as text; a player's name in it is shown in its own direction.
       const line = spotlightLine(f);
-      if (text && text.textContent !== line) text.textContent = line;
+      if (text && text.dataset.line !== line) {
+        text.dataset.line = line;
+        text.innerHTML = sentenceHtml(line);
+      }
     }
     if (!running && spTimer !== null) {
       clearInterval(spTimer);
@@ -787,7 +789,15 @@ ${liveRegionsHtml()}`;
   offs.push(
     store.on("change", () => {
       renderHeader();
+      renderStatus();
       renderTiles();
+      // The workshop was archived (or reactivated) while the room was open: the clock and the broadcast lock or
+      // open again, as the status now says.
+      if (archivedFor !== store.grant.archived) {
+        archivedFor = store.grant.archived;
+        renderClockPanel();
+        renderBroadcast();
+      }
     }),
     store.on("live", () => {
       renderBanner();
@@ -796,6 +806,7 @@ ${liveRegionsHtml()}`;
       if (key !== broadcastKey) renderBroadcast();
     }),
     store.on("suggestions", () => renderTiles()),
+    store.on("storage", () => renderStatus()),
     store.on("presence", () => {
       renderPeople();
       renderTiles();

@@ -30,7 +30,9 @@ import {
   esc,
   fieldValue,
   focusSpot,
+  plain,
   refocusDropped,
+  sentenceHtml,
   setFieldValue,
 } from "./dom.ts";
 import { deleteEntry, entryCode, linkCandidates, linkLabel, typeName } from "./entries.ts";
@@ -75,11 +77,11 @@ export function openEditor(id: string): void {
       <div class="field"><label class="label" for="ed-text">Text</label><textarea class="input" id="ed-text" rows="4" maxlength="4000">${esc(e.text)}</textarea></div>
       <div class="grid-2">
         <div class="field"><label class="label" for="ed-who">Who</label><input class="input" id="ed-who" value="${esc(e.who)}" list="players-dl" autocomplete="off" maxlength="120"></div>
-        <div class="field"><label class="label" for="ed-table">Table</label><select class="input" id="ed-table">${tables.map((t) => `<option value="${esc(t.id)}" ${e.table === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></div>
+        <div class="field"><label class="label" for="ed-table">Table</label><select class="input" id="ed-table">${tables.map((t) => `<option value="${esc(t.id)}" ${e.table === t.id ? "selected" : ""}>${esc(plain(t.name))}</option>`).join("")}</select></div>
         <div class="field"><label class="label" for="ed-tag">Number</label><select class="input" id="ed-tag"><option value="">None</option>${TAGS.map((t) => `<option value="${esc(t.id)}" ${e.tag === t.id ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</select></div>
         <div class="field"><label class="label" for="ed-session">Session</label><select class="input" id="ed-session">${SESSIONS.map((s) => `<option value="${s.id}" ${e.session === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></div>
       </div>
-      <div class="field"><label class="label" for="ed-link">Responds to</label><select class="input" id="ed-link"><option value="">Not linked</option>${cands.map((x) => `<option value="${esc(x.id)}" ${e.link === x.id ? "selected" : ""}>${esc(linkLabel(x))}</option>`).join("")}</select></div>
+      <div class="field"><label class="label" for="ed-link">Responds to</label><select class="input" id="ed-link"><option value="">Not linked</option>${cands.map((x) => `<option value="${esc(x.id)}" ${e.link === x.id ? "selected" : ""}>${esc(plain(linkLabel(x)))}</option>`).join("")}</select></div>
       <fieldset class="stack" style="gap:12px" id="ed-find" ${e.type === "find-out" ? "" : "hidden"}><legend class="label" style="margin-bottom:8px">${esc(ZONES.findOut.name)} details</legend>
         <div class="grid-2">
           <div class="field"><label class="label" for="ed-ask">Who would know</label><input class="input" id="ed-ask" value="${esc(e.askWho)}" autocomplete="off" maxlength="120"></div>
@@ -252,7 +254,7 @@ export function choiceDialog(o: {
   const m = byId<HTMLDialogElement>("modal");
   if (!m) return Promise.resolve(null);
   const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  m.innerHTML = `<div class="modal-inner"><h2 id="modal-title">${esc(o.title)}</h2><p>${esc(o.body)}</p><div class="modal-actions"><button type="button" class="btn btn-ghost" data-choice="">${esc(o.cancel ?? "Cancel")}</button>${o.choices.map((c) => `<button type="button" class="btn btn-${c.tone || "secondary"}" data-choice="${esc(c.id)}">${esc(c.label)}</button>`).join("")}</div></div>`;
+  m.innerHTML = `<div class="modal-inner"><h2 id="modal-title">${sentenceHtml(o.title)}</h2><p>${sentenceHtml(o.body)}</p><div class="modal-actions"><button type="button" class="btn btn-ghost" data-choice="">${esc(o.cancel ?? "Cancel")}</button>${o.choices.map((c) => `<button type="button" class="btn btn-${c.tone || "secondary"}" data-choice="${esc(c.id)}">${esc(c.label)}</button>`).join("")}</div></div>`;
   return new Promise((resolve) => {
     const done = (v: string | null): void => {
       m.removeEventListener("click", onClick);

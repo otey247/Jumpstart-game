@@ -6,9 +6,20 @@
 // file to a facilitator, a facilitator merges it, and staff whose session ended sign in again. Screen readers hear
 // it through a polite live region of its own (`sr-notice`), so a status that changes a moment later, such as the
 // connection coming back, doesn't replace it before it is read out.
+//
+// A browser never says whether it kept a file: a save dialog cancelled or a download blocked looks the same as one
+// that worked. So Download doesn't end the offer. The notice then says where to look and its button reads Download
+// again; a copy downloaded on this page comes back, quietly, when the page is opened again during the visit; and the
+// Workshops page keeps offering a downloaded copy of a workshop that can't be opened any more for a day.
+//
+// The same place shows the storage notice (store/types.ts STORAGE_NOTICE): this device failed to keep a change the
+// workshop doesn't have yet, so the change lives on the open page alone. It offers a backup of the workshop as the
+// page has it, and goes when the change has synced or the device keeps changes again.
 
 import { endedGuests, forgetEndedGuest } from "../../app/offline-me.ts";
+import { GAME_INFO, toOfflineBackup } from "@gt/model";
 import { IC, esc } from "../../companion/basics.ts";
+import { fileBase } from "../../companion/file-names.ts";
 import { announce as announceNotice } from "../../companion/notify.ts";
 import { isGuest } from "../../companion/people.ts";
 import {
@@ -16,39 +27,33 @@ import {
   keptCopyRefs,
   markCopyDownloaded,
   newestRecoveryCopy,
+  recoveryCopies,
   type KeptCopyRef,
 } from "../../store/remote/persistence.ts";
-import { RECOVERY_NOTICE, type CompanionStore, type RecoveryCopy } from "../../store/types.ts";
-import { downloadRecoveryCopy } from "./recovery-file.ts";
+import {
+  RECOVERY_NOTICE,
+  STORAGE_NEXT,
+  STORAGE_NOTICE,
+  type CompanionStore,
+  type RecoveryCopy,
+} from "../../store/types.ts";
+import { saveFile } from "./dialog.ts";
+import {
+  RECOVERY_NEXT,
+  downloadRecoveryCopy,
+  downloadedThisVisit,
+  recoveryFileName,
+  recoveryNextStep,
+  type RecoveryReader,
+} from "./recovery-file.ts";
 
-export { downloadRecoveryCopy, recoveryFileName } from "./recovery-file.ts";
-
-/** Who holds the copy, and how things stand: what they can do with it next. */
-export interface RecoveryReader {
-  role: "facilitator" | "scribe" | "participant";
-  /** Joined with a code: no sign-in to come back to. */
-  guest: boolean;
-  archived: boolean;
-  /** The session ended. */
-  ended: boolean;
-}
-
-export const RECOVERY_NEXT = Object.freeze({
-  guest: "Download them and give the file to the facilitator, who can add them back to the workshop.",
-  scribe: "Download them and give the file to a facilitator, who can add them back to the workshop.",
-  facilitator: "Download them, then add them back with Import a backup and Merge into this workshop.",
-  archived:
-    "Download them. To add them back, reactivate the workshop on the Workshops page, then use Import a backup and Merge into this workshop.",
-  signIn: "Sign in again to save them from this device, or download them to keep a copy.",
-});
-
-/** What to do next with the changes, in plain words. */
-export function recoveryNextStep(r: RecoveryReader): string {
-  if (r.guest) return RECOVERY_NEXT.guest;
-  if (r.ended) return RECOVERY_NEXT.signIn;
-  if (r.role !== "facilitator") return RECOVERY_NEXT.scribe;
-  return r.archived ? RECOVERY_NEXT.archived : RECOVERY_NEXT.facilitator;
-}
+export {
+  RECOVERY_NEXT,
+  downloadRecoveryCopy,
+  recoveryFileName,
+  recoveryNextStep,
+  type RecoveryReader,
+} from "./recovery-file.ts";
 
 export interface RecoveryNoticeOptions {
   /** Sit in a companion view's column (the companion's main has no padding of its own). */
@@ -56,6 +61,12 @@ export interface RecoveryNoticeOptions {
   /** Read the notice out politely. Defaults to the page's notice region. */
   announce?: (text: string) => void;
 }
+
+/** Where to look after a download: a browser doesn't say whether it kept the file. */
+export const checkDownloads = (name: string): string => `Check your downloads for ${name}.`;
+
+/** Whether a copy was downloaded already, so its notice offers it again instead of warning. */
+const downloadedAlready = (copy: RecoveryCopy): boolean => copy.downloadedAt !== null;
 
 interface Box {
   /** Show a copy (null hides the notice). `say` reads it out. */
@@ -91,7 +102,9 @@ function noticeBox(
     // Drawn again (the copy changed, or was just downloaded): the button with focus keeps it.
     const a = document.activeElement;
     const act = a instanceof HTMLElement && box.contains(a) ? a.dataset.act : undefined;
-    box.innerHTML = `<div class="recovery-text"><p class="recovery-title">${esc(RECOVERY_NOTICE)}</p><p class="recovery-next">${esc(next())}</p></div><div class="recovery-actions"><button type="button" class="btn btn-primary" data-act="recovery-download">${IC.download}Download</button><button type="button" class="icon-btn" data-act="recovery-close" aria-label="Close">${IC.close}</button></div>`;
+    const again = shown !== null && downloadedAlready(shown);
+    const title = again && shown ? checkDownloads(recoveryFileName(shown)) : RECOVERY_NOTICE;
+    box.innerHTML = `<div class="recovery-text"><p class="recovery-title">${esc(title)}</p><p class="recovery-next">${esc(next())}</p></div><div class="recovery-actions"><button type="button" class="btn ${again ? "btn-secondary" : "btn-primary"}" data-act="recovery-download">${IC.download}${again ? "Download again" : "Download"}</button><button type="button" class="icon-btn" data-act="recovery-close" aria-label="Close">${IC.close}</button></div>`;
     if (act) box.querySelector<HTMLElement>(`[data-act="${act}"]`)?.focus({ preventScroll: true });
   };
   /** Take the notice off the page. Focus in it goes to the page's heading, not to the page itself. */
@@ -105,8 +118,14 @@ function noticeBox(
     const b = ev.target instanceof Element ? ev.target.closest<HTMLElement>("[data-act]") : null;
     if (!b || !shown) return;
     if (b.dataset.act === "recovery-download") {
-      downloadRecoveryCopy(shown);
-      downloaded(shown);
+      const copy = shown;
+      downloadRecoveryCopy(copy);
+      downloaded(copy);
+      // The offer stays: the button now reads Download again, and the notice says where to look. (A store shows
+      // its copy again as downloaded; with no store, the copy on screen is marked here.)
+      if (shown === copy) shown = { ...copy, downloadedAt: new Date().toISOString() };
+      if (shown) render();
+      say(checkDownloads(recoveryFileName(copy)));
     } else if (b.dataset.act === "recovery-close") {
       shown = null;
       hide();
@@ -181,10 +200,64 @@ export function mountRecoveryNotice(
   ];
   const held = store.recoveryCopy();
   if (held && held.downloadedAt === null) box.show(held, true);
+  // Downloaded on this page: still within reach, and not read out again.
+  else if (held && downloadedThisVisit(held)) box.show(held, false);
+  const offStorage = mountStorageNotice(host, store, opts);
   return () => {
     for (const off of offs) off();
+    offStorage();
     box.remove();
   };
+}
+
+/**
+ * Say so while this device fails to keep a change the workshop doesn't have yet (the store's `storage` event), with
+ * a backup of the workshop as this page has it. Returns what removes it.
+ */
+function mountStorageNotice(host: HTMLElement, store: CompanionStore, opts: RecoveryNoticeOptions): () => void {
+  const box = document.createElement("section");
+  box.className = opts.inset ? "storage-notice storage-notice--view" : "storage-notice";
+  box.setAttribute("aria-label", "Changes not kept on this device");
+  box.hidden = true;
+  host.prepend(box);
+  const say = opts.announce ?? ((text: string) => announceNotice(text, "sr-notice"));
+  const show = (bad: boolean): void => {
+    if (bad === !box.hidden) return;
+    if (!bad) {
+      const had = box.contains(document.activeElement);
+      box.hidden = true;
+      box.innerHTML = "";
+      if (had) pageHeading(host)?.focus({ preventScroll: true });
+      return;
+    }
+    box.innerHTML = `<div class="recovery-text"><p class="recovery-title">${esc(STORAGE_NOTICE)}</p><p class="recovery-next">${esc(STORAGE_NEXT)}</p></div><div class="recovery-actions"><button type="button" class="btn btn-primary" data-act="storage-backup">${IC.download}Download a backup</button></div>`;
+    box.hidden = false;
+    say(`${STORAGE_NOTICE} ${STORAGE_NEXT}`);
+  };
+  box.addEventListener("click", (ev) => {
+    const b = ev.target instanceof Element ? ev.target.closest<HTMLElement>('[data-act="storage-backup"]') : null;
+    if (!b) return;
+    const name = `${fileBase(store.workshop)}-backup.json`;
+    const backup = toOfflineBackup(store.workshop, GAME_INFO, store.serverNow());
+    saveFile(name, JSON.stringify(backup, null, 2), "application/json");
+    say(checkDownloads(name));
+  });
+  const off = store.on("storage", show);
+  show(store.storageProblem());
+  return () => {
+    off();
+    box.remove();
+  };
+}
+
+/** How long the Workshops page keeps offering a downloaded copy of a workshop that can't be opened any more. */
+const AGAIN_MS = 24 * 60 * 60 * 1000;
+
+/** Whether a downloaded copy is still offered with no workshop open. */
+function stillOffered(copy: RecoveryCopy): boolean {
+  if (downloadedThisVisit(copy)) return true;
+  const at = copy.downloadedAt === null ? NaN : Date.parse(copy.downloadedAt);
+  return Number.isFinite(at) && Date.now() - at < AGAIN_MS;
 }
 
 /**
@@ -206,28 +279,42 @@ async function keepEndedGuests(): Promise<void> {
 }
 
 /**
- * Offer copies this device keeps that are not downloaded yet, with no store for them: a guest's after their session
- * ended (the start page signed out, and the join page), or a staff member's for a workshop they can no longer open
- * (the Workshops page). `which` picks them. Returns what removes them.
+ * Offer copies this device keeps, with no store for them: a guest's after their session ended (the start page signed
+ * out, and the join page), or a staff member's for a workshop they can no longer open (the Workshops page). `which`
+ * picks them. Copies not downloaded yet are offered, and downloaded ones for a while longer (stillOffered).
+ *
+ * With `person` (the signed-in person's presence id), the copies are found in that person's recovery database
+ * itself: the list of copies not downloaded yet is a cache that two tabs writing at once can leave a name out of.
+ * Signed out, the list is what says whose copy is a guest's, so it is all there is to go by.
+ * Returns what removes them.
  */
 export function mountKeptCopies(
   host: HTMLElement,
   which: (ref: KeptCopyRef) => boolean,
-  opts: RecoveryNoticeOptions = {},
+  opts: RecoveryNoticeOptions & { person?: string } = {},
 ): () => void {
   let removed = false;
   const boxes: Box[] = [];
   void (async () => {
     await keepEndedGuests();
     if (removed) return;
-    const refs = keptCopyRefs().filter(which);
-    for (const ref of refs.reverse()) {
+    const refs = keptCopyRefs();
+    if (opts.person) {
+      const person = opts.person;
+      const onDevice = await recoveryCopies(person).catch(() => new Map<string, RecoveryCopy[]>());
+      if (removed) return;
+      for (const workshopId of onDevice.keys()) {
+        if (!refs.some((r) => r.personId === person && r.workshopId === workshopId))
+          refs.push({ personId: person, workshopId, guest: false });
+      }
+    }
+    for (const ref of refs.filter(which).reverse()) {
       const copy = await newestRecoveryCopy(ref.personId, ref.workshopId).catch(() => null);
       if (removed) return;
       if (!copy || copy.downloadedAt !== null) {
         // Settled or downloaded meanwhile (in another tab): take it off the list.
         forgetKeptCopy(ref.personId, ref.workshopId);
-        continue;
+        if (!copy || !stillOffered(copy)) continue;
       }
       const box = noticeBox(
         host,
@@ -236,8 +323,8 @@ export function mountKeptCopies(
         (c) => void markCopyDownloaded(ref, c),
       );
       boxes.push(box);
-      // The first is read out; the rest are on screen with it.
-      box.show(copy, boxes.length === 1);
+      // The first not downloaded yet is read out; the rest are on screen with it.
+      box.show(copy, copy.downloadedAt === null && !boxes.some((b) => b !== box && b.copy()?.downloadedAt === null));
     }
   })();
   return () => {

@@ -1,9 +1,9 @@
 // Plain page states (an address with nothing to show, a workshop that can't be opened) and the page title.
 
-import { esc } from "../companion/basics.ts";
+import { plain, sentenceHtml } from "../companion/basics.ts";
 
 export function setTitle(text: string): void {
-  document.title = text ? `${text} · Ground Truth` : "Ground Truth";
+  document.title = text ? `${plain(text)} · Ground Truth` : "Ground Truth";
 }
 
 /** A plain page state, with a way home unless this is home. */
@@ -11,8 +11,8 @@ export function statePage(root: HTMLElement, title: string, body: string, { home
   setTitle(title);
   root.innerHTML = `<main class="page" id="main" tabindex="-1">
   <section class="panel" aria-labelledby="page-h">
-    <h1 id="page-h">${esc(title)}</h1>
-    <p>${esc(body)}</p>
+    <h1 id="page-h">${sentenceHtml(title)}</h1>
+    <p>${sentenceHtml(body)}</p>
     ${home ? `<div><a class="btn btn-primary" href="/">Go to the start page</a></div>` : ""}
   </section>
 </main>`;

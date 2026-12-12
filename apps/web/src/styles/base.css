@@ -94,6 +94,12 @@ main:focus-visible {
 .tnum {
   font-variant-numeric: tabular-nums;
 }
+/* A touch phone has no keyboard: the keys inside buttons go. (A touch laptop hovers, and keeps them.) */
+@media (hover: none) and (pointer: coarse) {
+  button kbd {
+    display: none;
+  }
+}
 kbd {
   display: inline-block;
   font: 500 12px/1.3 var(--font);

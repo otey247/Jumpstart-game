@@ -257,6 +257,91 @@ function translucentAlpha(value) {
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Focus ring kept on a selected control. The focus ring is drawn with an outline
+// and a box-shadow (`:focus-visible { box-shadow: 0 0 0 2px <ink> }`), because
+// Light Blue alone is under 3:1 on light surfaces. A rule that gives a selected,
+// pressed, or current control its own box-shadow outranks `:focus-visible`, so
+// the keyboard focus loses the dark ring exactly where focus and selection move
+// together (a radio group, a tab). Every such rule needs a `:focus-visible`
+// companion that sets both shadows.
+// ---------------------------------------------------------------------------
+const STYLESHEET = new Set([".css", ".scss"]);
+const STATE = /\[aria-(?:checked|pressed|selected|expanded)\s*=\s*["']?true["']?\s*\]|\[aria-current(?:\s*=[^\]]*)?\]|:checked\b/;
+const FOCUS = /:focus-visible\b/g;
+const FUNCTIONAL = /:(?:has|not|is|where)\(/;
+
+// Every style rule in a stylesheet as { selectors, body, offset }. Comments are
+// blanked so offsets hold; a rule nested in an at-rule is read like any other.
+function styleRules(text) {
+  const clean = text.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
+  const rules = [];
+  for (const match of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const prelude = match[1];
+    const start = match.index + (prelude.length - prelude.trimStart().length);
+    if (prelude.trimStart().startsWith("@")) continue;
+    rules.push({ selectors: splitSelectors(prelude), body: match[2], offset: start });
+  }
+  return rules;
+}
+
+function splitSelectors(prelude) {
+  const out = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i <= prelude.length; i++) {
+    const ch = prelude[i];
+    if (ch === "(" || ch === "[") depth++;
+    else if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
+    if (i === prelude.length || (ch === "," && depth === 0)) {
+      const selector = prelude.slice(from, i).replace(/\s+/g, " ").trim();
+      if (selector) out.push(selector);
+      from = i + 1;
+    }
+  }
+  return out;
+}
+
+// The box-shadow a rule sets, or null when it sets none (or `none`).
+function shadowOf(body) {
+  const decl = splitDeclarations(body).filter((d) => d.key === "box-shadow").pop();
+  return decl && !/^(?:none|unset|initial|inherit)$/i.test(decl.value) ? decl : null;
+}
+
+// The last compound of a selector: the element the rule styles.
+function subjectOf(selector) {
+  let depth = 0;
+  for (let i = selector.length - 1; i >= 0; i--) {
+    const ch = selector[i];
+    if (ch === ")" || ch === "]") depth++;
+    else if (ch === "(" || ch === "[") depth--;
+    else if (depth === 0 && (ch === " " || ch === ">" || ch === "+" || ch === "~")) return selector.slice(i + 1);
+  }
+  return selector;
+}
+
+// A selector without its functional pseudo-classes: `.a:has(input:checked)` -> `.a`.
+function withoutFunctional(selector) {
+  let out = "";
+  for (let i = 0; i < selector.length; i++) {
+    const rest = selector.slice(i);
+    const open = /^:(?:has|not|is|where)\(/.exec(rest);
+    if (!open) {
+      out += selector[i];
+      continue;
+    }
+    let depth = 1;
+    let end = i + open[0].length;
+    while (end < selector.length && depth) {
+      if (selector[end] === "(") depth++;
+      else if (selector[end] === ")") depth--;
+      end++;
+    }
+    i = end - 1;
+  }
+  return out;
+}
+
 function walk(dir) {
   let entries;
   try {
@@ -278,6 +363,35 @@ function walk(dir) {
 const files = SCAN.flatMap(walk);
 const findings = [];
 const warnings = [];
+
+// Selectors that set a box-shadow on a focused element, across every stylesheet
+// scanned: a state rule in one file can have its focus companion in another.
+const focusShadows = new Set();
+for (const file of files) {
+  if (!STYLESHEET.has(path.extname(file))) continue;
+  const text = fs.readFileSync(file, "utf8");
+  if (FILE_ALLOW.test(text)) continue;
+  for (const rule of styleRules(text)) {
+    if (!shadowOf(rule.body)) continue;
+    for (const selector of rule.selectors) if (selector.includes(":focus-visible")) focusShadows.add(selector);
+  }
+}
+const focusCompanion = (selector) => {
+  for (const focused of focusShadows) {
+    if (focused.replace(FOCUS, "") === selector) return true;
+    // A container that draws the ring for a control inside it (`:has(input:focus-visible)`).
+    if (FUNCTIONAL.test(selector) && focused.startsWith(selector) && /:has\([^)]*:focus-visible/.test(focused)) return true;
+  }
+  return false;
+};
+// Whether a container draws the focus ring for a control inside it at all.
+const ringOnContainer = (selector) => {
+  const base = withoutFunctional(selector);
+  for (const focused of focusShadows) {
+    if (/:has\([^)]*:focus-visible/.test(focused) && withoutFunctional(focused) === base) return true;
+  }
+  return false;
+};
 
 for (const file of files) {
   const text = fs.readFileSync(file, "utf8");
@@ -325,6 +439,22 @@ for (const file of files) {
     }
     return low + 1;
   };
+
+  if (STYLESHEET.has(path.extname(file))) {
+    for (const rule of styleRules(text)) {
+      if (!shadowOf(rule.body)) continue;
+      for (const selector of rule.selectors) {
+        if (selector.includes(":focus")) continue;
+        const subject = subjectOf(selector);
+        if (!STATE.test(subject)) continue;
+        // The state sits on the control itself, or on a container that draws the ring for the control inside it.
+        const onControl = STATE.test(withoutFunctional(subject));
+        if ((onControl || ringOnContainer(selector)) && !focusCompanion(selector)) {
+          report(findings, lineAt(rule.offset), "selected-state box-shadow with no :focus-visible rule (it replaces the focus ring)");
+        }
+      }
+    }
+  }
 
   for (const block of declarationBlocks(text)) {
     const list = splitDeclarations(block.body);
@@ -377,7 +507,9 @@ if (findings.length) {
   console.error(
     "\nReplace with Sogeti neutral surfaces (var(--surface-card) / var(--border-subtle) / var(--shadow-sm)),\n" +
     "solid brand-blue actions, the <Badge>/<Tag> components for status and labels, and meaning carried by\n" +
-    "layout, typography, and iconography. See references/anti-style.md for the catalog and replacements."
+    "layout, typography, and iconography. See references/anti-style.md for the catalog and replacements.\n" +
+    "A selected-state rule that sets box-shadow needs a twin with :focus-visible that sets its own shadow and\n" +
+    "the focus ring's together, e.g. `box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 2px var(--ink)`."
   );
   process.exit(1);
 }

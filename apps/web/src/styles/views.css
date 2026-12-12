@@ -101,6 +101,13 @@
   box-shadow: inset 0 0 0 2px var(--ink);
   border-color: var(--ink);
 }
+/* A selected control that has the focus keeps both: its own inner border, and the focus ring's Dark Blue ring,
+   which a rule for the selected state alone would replace (it outranks :focus-visible). */
+.deck[aria-checked="true"]:focus-visible {
+  box-shadow:
+    inset 0 0 0 2px var(--ink),
+    0 0 0 2px var(--ink);
+}
 .deck-name {
   display: flex;
   align-items: center;
@@ -178,9 +185,7 @@
 .cl-row .input {
   flex: 1 1 180px;
   width: auto;
-}
-.cl-row .t {
-  white-space: nowrap;
+  min-width: 0;
 }
 .chal-preview {
   display: flex;
@@ -261,6 +266,11 @@
   flex-direction: column;
   gap: 8px;
 }
+.log-table-name {
+  font-weight: 700;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
 .lens-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -287,6 +297,11 @@
   box-shadow: inset 0 0 0 2px var(--ink);
   border-color: var(--ink);
   font-weight: 700;
+}
+.lens-btn[aria-checked="true"]:focus-visible {
+  box-shadow:
+    inset 0 0 0 2px var(--ink),
+    0 0 0 2px var(--ink);
 }
 .lens-btn .code {
   margin-left: auto;
@@ -361,6 +376,11 @@
   box-shadow: inset 0 0 0 2px var(--ink);
   border-color: var(--ink);
   font-weight: 700;
+}
+.act-btn[aria-pressed="true"]:focus-visible {
+  box-shadow:
+    inset 0 0 0 2px var(--ink),
+    0 0 0 2px var(--ink);
 }
 .combo {
   position: relative;
@@ -674,6 +694,7 @@
 .sp-next {
   font-size: 17px;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .sp-next b {
   color: var(--ink);
@@ -685,6 +706,8 @@
   margin-top: 10px;
 }
 .sp-order li {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 6px 10px;
   border-radius: var(--r-sm);
   font-size: 14px;
@@ -1098,6 +1121,7 @@
   color: var(--muted);
   margin-top: 6px;
   padding-right: 6px;
+  overflow-wrap: anywhere;
 }
 .note-kids {
   display: flex;
@@ -1236,6 +1260,7 @@
   padding: 40px 48px 48px;
   font-size: 15px;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .doc > * {
   max-width: 860px;
@@ -1275,6 +1300,8 @@
 .doc .table-wrap {
   overflow-x: auto;
   margin: 10px 0;
+  /* A table scrolls sideways rather than break its words. */
+  overflow-wrap: normal;
 }
 .doc table {
   border-collapse: collapse;
@@ -1309,9 +1336,18 @@
   }
 }
 @media (max-width: 1179px) {
-  .ws-sub,
-  .save-label {
+  .ws-sub {
     display: none;
+  }
+  /* The status keeps its icon; its everyday words leave the screen and stay for screen readers. */
+  .save-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .tab {
     padding: 0 11px;
@@ -1416,6 +1452,10 @@
     position: static;
     align-items: center;
   }
+  /* The card preview is drawn at the frame's width: as wide as the page allows, up to 300 pixels. */
+  .chal-preview .preview-frame {
+    width: min(100%, 300px);
+  }
   .harvest-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1467,6 +1507,13 @@
   }
   .sp-top {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* A large button's words wrap on a narrow phone rather than run past the window. */
+  .btn-accent {
+    max-width: 100%;
+    padding: 0 20px;
+    white-space: normal;
+    text-align: center;
   }
   .trow {
     grid-template-columns: minmax(0, 1fr) 44px;

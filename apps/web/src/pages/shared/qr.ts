@@ -3,6 +3,7 @@
 // to any size without gaps, and crisp edges keep it readable from the back of the room.
 
 import { correction, generate } from "lean-qr/nano";
+import { plain } from "../../companion/basics.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 /** Modules of white space around the code. */
@@ -47,7 +48,7 @@ export function qrSvg(text: string, label: string): SVGSVGElement {
   svg.setAttribute("viewBox", `0 0 ${n} ${n}`);
   svg.setAttribute("class", "qr");
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", label);
+  svg.setAttribute("aria-label", plain(label));
   svg.setAttribute("shape-rendering", "crispEdges");
   const bg = document.createElementNS(SVG_NS, "rect");
   bg.setAttribute("width", String(n));

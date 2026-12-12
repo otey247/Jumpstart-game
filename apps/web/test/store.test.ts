@@ -9,6 +9,7 @@ import { LocalStore } from "../src/store/local-store.ts";
 import { LocalWorkspace } from "../src/store/local-workspace.ts";
 import { seedStates } from "../src/store/seed.ts";
 import { StoreError } from "../src/store/types.ts";
+import { LOCK_TEXT, REACTIVATED_TEXT } from "../src/companion/locks.ts";
 import { RENDER } from "../src/companion/state.ts";
 import { $, $$, T1, T2, T3, WID, click, fill, harness, settle, text, value, type Harness } from "./helpers.ts";
 
@@ -316,15 +317,133 @@ describe("the live document, suggestions, and workshops", () => {
     expect(text("#sr-status")).toBe("Sign in again to sync");
   });
 
+  it("gives every state that is not spelled out in bold an icon beside its words", () => {
+    h = harness();
+    const store = h.device("facilitator");
+    h.mount(store, "board");
+    const icons: Record<string, boolean> = {};
+    const see = (): void => {
+      const el = $("#save-status");
+      icons[el.dataset.status ?? ""] = el.querySelector("svg[aria-hidden='true']") !== null;
+      expect(el.hasAttribute("aria-label")).toBe(false);
+      expect(el.querySelector("span")?.textContent).toBe(el.textContent);
+    };
+    see();
+    for (const s of ["connecting", "live", "reconnecting", "offline", "session-ended"] as const) {
+      store.simulateStatus(s);
+      see();
+    }
+    store.simulateStatus("live");
+    store.simulateArchived(true);
+    see();
+    expect(icons).toEqual({
+      local: true,
+      connecting: true,
+      live: true,
+      archived: true,
+      reconnecting: false,
+      offline: false,
+      "session-ended": false,
+    });
+    // "This device only" and "Connecting" each have their own picture, not the check mark that says Live.
+    store.simulateArchived(false);
+    const pictures = new Set<string>();
+    for (const s of ["local", "connecting", "live"] as const) {
+      store.simulateStatus(s);
+      pictures.add($("#save-status svg").innerHTML);
+    }
+    expect(pictures.size).toBe(3);
+  });
+
+  it("says an archived workshop can only be read, in place of Live, and reads the change out once", () => {
+    h = harness();
+    const store = h.device("facilitator");
+    h.mount(store, "board");
+    store.simulateStatus("live");
+    expect(text("#save-status")).toBe("Live");
+    h.advance(50);
+    expect(text("#sr-status")).toBe("");
+
+    // Archived while it is open: the server reconnects every device on the way.
+    store.simulateStatus("reconnecting");
+    store.simulateArchived(true);
+    expect(text("#save-status")).toBe("Reconnecting");
+    store.simulateStatus("live");
+    expect(text("#save-status")).toBe("Archived: read only");
+    expect($("#save-status").dataset.status).toBe("archived");
+    h.advance(50);
+    expect(text("#sr-status")).toBe(LOCK_TEXT.archived);
+
+    // Nothing new is read out while it stays archived, on any view.
+    $("#sr-status").textContent = "";
+    click('[data-view="log"]');
+    click('[data-view="harvest"]');
+    expect(text("#save-status")).toBe("Archived: read only");
+    h.advance(50);
+    expect(text("#sr-status")).toBe("");
+
+    // A connection problem or an ended session comes first, and its end is read out as the status.
+    store.simulateStatus("offline");
+    expect(text("#save-status")).toBe("Offline: saved on this device. It syncs when you're back online.");
+    store.simulateStatus("live");
+    h.advance(50);
+    expect(text("#sr-status")).toBe("Archived: read only");
+    store.simulateStatus("session-ended");
+    expect(text("#save-status")).toBe("Sign in again to sync");
+    store.simulateStatus("live");
+    expect(text("#save-status")).toBe("Archived: read only");
+
+    // Reactivated: Live again, and screen readers hear that it can be changed.
+    store.simulateStatus("reconnecting");
+    store.simulateArchived(false);
+    store.simulateStatus("live");
+    expect(text("#save-status")).toBe("Live");
+    expect($("#save-status").dataset.status).toBe("live");
+    h.advance(50);
+    expect(text("#sr-status")).toBe(REACTIVATED_TEXT);
+  });
+
+  it("does not read out that a workshop is archived when it was archived as it opened", () => {
+    h = harness();
+    const store = h.workspace.open(
+      WID,
+      { role: "facilitator", tableIds: [], archived: true },
+      { id: "p_late", name: "Late", role: "facilitator", tableIds: [], tableId: null },
+    );
+    h.mount(store, "board");
+    expect(text("#save-status")).toBe("Archived: read only");
+    store.simulateStatus("connecting");
+    store.simulateStatus("live");
+    expect(text("#save-status")).toBe("Archived: read only");
+    h.advance(50);
+    expect(text("#sr-status")).toBe("");
+  });
+
+  it("does not read out that a workshop is archived when the page opened before its connection did", () => {
+    h = harness();
+    const store = h.workspace.open(
+      WID,
+      { role: "facilitator", tableIds: [], archived: true },
+      { id: "p_early", name: "Early", role: "facilitator", tableIds: [], tableId: null },
+    );
+    // Still connecting as the page draws: archived is the first state the line settles on, not a change.
+    store.simulateStatus("connecting");
+    h.mount(store, "board");
+    expect($("#save-status").dataset.status).toBe("connecting");
+    store.simulateStatus("live");
+    expect(text("#save-status")).toBe("Archived: read only");
+    h.advance(50);
+    expect(text("#sr-status")).toBe("");
+  });
+
   it("tells a guest scribe whose session ended how to get back in: guests have no sign-in", () => {
     h = harness();
     const guest = h.device("scribe", { tableId: T1 });
     h.mount(guest, "log");
     guest.simulateStatus("session-ended");
     expect(text("#save-status")).toBe("Your session has ended. Ask the facilitator for a new code.");
-    expect($("#save-status").getAttribute("aria-label")).toBe(
-      "Your session has ended. Ask the facilitator for a new code.",
-    );
+    // The words are the status's own text: an aria-label on a plain span names nothing.
+    expect($("#save-status").hasAttribute("aria-label")).toBe(false);
     h.advance(50);
     expect(text("#sr-status")).toBe("Your session has ended. Ask the facilitator for a new code.");
     // A staff scribe signs in again.

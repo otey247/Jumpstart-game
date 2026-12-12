@@ -20,7 +20,7 @@ import { LiveServer, OriginWebSocket, inDays } from "../../../server/test/integr
 import type { AppOverrides } from "../../../server/src/app.ts";
 import type { StoreLease } from "../../src/app/store-factory.ts";
 import type { RemoteStore } from "../../src/store/remote-store.ts";
-import { request, type Http, type Method } from "../../src/store/remote/http.ts";
+import { request, serverAway, type Http, type Method } from "../../src/store/remote/http.ts";
 import { RemoteHub, type NetworkWatch } from "../../src/store/remote/hub.ts";
 import { parseMe, type Me } from "../../src/store/remote/me.ts";
 import { RemoteStores, type Signed } from "../../src/store/remote/provider.ts";
@@ -65,6 +65,8 @@ export class Net implements NetworkWatch {
   readonly sockets = new Set<OriginWebSocket>();
   /** WebSockets created so far, connected or not. */
   created = 0;
+  /** While the server is away: the status its requests get, and which (every request, unless `only` says). */
+  private away$: { status: number; only: RegExp | null } | null = null;
 
   online(): boolean {
     return this.isUp;
@@ -87,13 +89,41 @@ export class Net implements NetworkWatch {
     for (const fn of [...this.fns]) fn();
   }
 
+  /**
+   * The server goes away while the network stays, as in a restart or a database outage: requests are answered with
+   * `status` (the platform's 502, 503, or 504), open sockets drop, and new connections fail. The browser still says
+   * it is online. With `only`, just the requests whose path matches are answered that way, and sockets stay.
+   */
+  serverAway(status: number, only: RegExp | null = null): void {
+    this.away$ = { status, only };
+    if (!only) for (const s of [...this.sockets]) s.terminate();
+  }
+
+  serverBack(): void {
+    this.away$ = null;
+  }
+
+  /** What a request for this path gets while the server is away, or null when the server answers it. */
+  awayAnswer(path: string): Response | null {
+    const away = this.away$;
+    if (!away || (away.only && !away.only.test(path))) return null;
+    return new Response(
+      JSON.stringify({ error: { code: "unavailable", message: "The server is not ready. Try again in a moment." } }),
+      { status: away.status, headers: { "content-type": "application/json" } },
+    );
+  }
+
+  private get socketsRefused(): boolean {
+    return !this.isUp || (this.away$ !== null && this.away$.only === null);
+  }
+
   /** A WebSocket class that connects only while the network is up. */
   socketClass(): typeof OriginWebSocket {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const net = this;
     return class NetWebSocket extends OriginWebSocket {
       constructor(url: string | URL, protocols?: string | string[]) {
-        super(net.isUp ? url : UNREACHABLE, protocols);
+        super(net.socketsRefused ? UNREACHABLE : url, protocols);
         net.created += 1;
         net.sockets.add(this);
         this.once("close", () => net.sockets.delete(this));
@@ -158,6 +188,8 @@ export class WebDevice {
   /** fetch as the page's: the app's Origin, this tab's cookies, and nothing while the network is down. */
   private async fetch(input: string, init: RequestInit = {}): Promise<Response> {
     if (!this.net.online()) throw new TypeError("fetch failed");
+    const away = this.net.awayAnswer(new URL(input).pathname);
+    if (away) return away;
     const headers = new Headers(init.headers);
     headers.set("origin", this.live.config.appOrigin);
     const cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join("; ");
@@ -183,8 +215,10 @@ export class WebDevice {
     try {
       this.me = parseMe(await this.api<unknown>("GET", "/api/me")).me;
       return { me: this.me, offline: false };
-    } catch {
-      return { me: this.me, offline: true };
+    } catch (err) {
+      // As the page's own whoAmI: with no network, or while the server is away, the last person known here.
+      if (serverAway(err)) return { me: this.me, offline: true };
+      throw err;
     }
   }
 

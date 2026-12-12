@@ -13,7 +13,8 @@ import {
 import { GAME } from "@gt/content";
 import { LocalStore } from "../src/store/local-store.ts";
 import { seedDocs } from "../src/store/seed.ts";
-import { handleImportText } from "../src/companion/importer.ts";
+import { isolated, plain, sentenceHtml } from "../src/companion/basics.ts";
+import { handleImportText, mergeMessage } from "../src/companion/importer.ts";
 import { $, WID, click, harness, settle, text, type Harness } from "./helpers.ts";
 
 let h: Harness;
@@ -121,6 +122,79 @@ describe("backups", () => {
       "Logged on the other laptop.",
     );
     expect(text("#toasts")).toContain("Merged 1 note into Northwind Health");
+  });
+
+  it("says which notes in the file the workshop already had, and that they weren't changed", async () => {
+    h = harness();
+    const store = h.device("facilitator");
+    h.mount(store, "harvest");
+    // A file of changes a scribe's device couldn't save: an edit to a note the workshop has, and a new player.
+    const file = toOfflineBackup(store.workshop, GAME_ID, h.clock.t);
+    const edited = { ...file.workshop.entries[0]!, text: "Edited on the scribe's laptop while it was offline." };
+    file.workshop.entries = [edited];
+    file.workshop.tables = file.workshop.tables.map((t, i) =>
+      i === 0 ? { ...t, players: [...t.players, "Noor"] } : t,
+    );
+    const before = store.workshop.entries.find((e) => e.id === edited.id)!.text;
+    const done = handleImportText(JSON.stringify(file));
+    await settle();
+    click('#modal [data-choice="merge"]');
+    await done;
+    h.flush();
+    expect(store.workshop.entries.find((e) => e.id === edited.id)?.text, "a merge only adds").toBe(before);
+    const said = text("#toasts");
+    expect(said).not.toContain("Merged 0 notes");
+    expect(said).toBe(
+      "No notes were added to Northwind Health. 1 note in the file is already in this workshop and wasn't changed. " +
+        "It differs from the file: make that change again by hand. Players in the file weren't applied.",
+    );
+    // Four sentences take longer to read than the three seconds a short toast stays: this one is still there
+    // after ten, and gone within half a minute.
+    h.advance(10_000);
+    expect(text("#toasts")).toBe(said);
+    h.advance(20_000);
+    expect(text("#toasts")).toBe("");
+  });
+
+  it("words the result of a merge for what was added, left alone, and not applied", () => {
+    h = harness();
+    const here = h.device("facilitator").workshop;
+    const same = toOfflineBackup(here, GAME_ID, h.clock.t).workshop;
+    // The words, as a person reads them. The sentence itself marks the workshop's name as a typed value, so the
+    // toast shows it in its own direction.
+    const say = (r: { added: number; skipped: number }, file: OfflineWorkshop = same): string =>
+      plain(mergeMessage({ ...r, tables: 0 }, file, here));
+    expect(mergeMessage({ added: 2, skipped: 0, tables: 0 }, same, here)).toBe(
+      `Merged 2 notes into ${isolated("Northwind Health")}.`,
+    );
+    expect(sentenceHtml(mergeMessage({ added: 2, skipped: 0, tables: 0 }, same, here))).toBe(
+      "Merged 2 notes into <bdi>Northwind Health</bdi>.",
+    );
+    expect(say({ added: 2, skipped: 0 })).toBe("Merged 2 notes into Northwind Health.");
+    expect(say({ added: 1, skipped: 2 })).toBe(
+      "Merged 1 note into Northwind Health. 2 notes in the file are already in this workshop and weren't changed.",
+    );
+    // The same file merged twice: nothing differs, so nothing is left to do by hand.
+    expect(say({ added: 0, skipped: 11 })).toBe(
+      "No notes were added to Northwind Health. 11 notes in the file are already in this workshop and weren't changed.",
+    );
+    const two = same.entries.slice(0, 2).map((e) => ({ ...e, text: `${e.text} (edited)` }));
+    expect(say({ added: 0, skipped: 2 }, { ...same, entries: two })).toBe(
+      "No notes were added to Northwind Health. 2 notes in the file are already in this workshop and weren't changed. " +
+        "They differ from the file: make those changes again by hand.",
+    );
+    const table = { ...same.tables[0]!, useCase: [["Intake"], ["A different use case"]] };
+    expect(say({ added: 1, skipped: 0 }, { ...same, client: "Renamed", tables: [table] })).toBe(
+      "Merged 1 note into Northwind Health. Use cases and workshop details in the file weren't applied.",
+    );
+    // A table the merge added brings its players and use case: nothing of it is left out.
+    const added = { id: "t_new", name: "Loading dock", players: ["Ari"], useCase: [["Receiving"]] };
+    expect(say({ added: 1, skipped: 0 }, { ...same, tables: [...same.tables, added] })).toBe(
+      "Merged 1 note into Northwind Health.",
+    );
+    expect(mergeMessage({ added: 1, skipped: 0, tables: 0 }, { ...same, client: "" }, { ...here, client: "" })).toBe(
+      "Merged 1 note into this workshop.",
+    );
   });
 
   it("refuses a file that isn't a backup, without importing anything", async () => {

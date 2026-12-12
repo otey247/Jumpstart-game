@@ -2,7 +2,7 @@
 
 import { ACTION, FIND_GROUPS, GAME, LABELS, SESSIONS, ZONES, typeset } from "@gt/content";
 import { LIMITS, toOfflineBackup, type Entry, type Role } from "@gt/model";
-import { IC, byId, esc, plural, setHtml } from "./basics.ts";
+import { IC, bdi, byId, esc, plain, plural, setHtml } from "./basics.ts";
 import { toast } from "./notify.ts";
 import { buildCsv, buildMarkdown, fileBase, harvestOptions, harvestScope, mdToHtml } from "./harvest-export.ts";
 import type { HarvestOpts } from "./prefs.ts";
@@ -95,7 +95,9 @@ export function printHarvest(): void {
 
 export function renderHarvestDoc(): void {
   const doc = byId("harvest-doc");
-  if (doc) doc.innerHTML = mdToHtml(markdown());
+  // The preview is the exported document set as a page: the same words, without the characters that force a
+  // direction. The file itself keeps every note as it was typed.
+  if (doc) doc.innerHTML = mdToHtml(plain(markdown()));
 }
 
 let docTimer: ReturnType<typeof setTimeout> | null = null;
@@ -128,7 +130,7 @@ function registerItem(e: Entry): string {
   const off = canWriteEntry(e) ? "" : " disabled";
   return `
             <div class="reg-item">
-              <div class="reg-q">${e.card ? `<b>${esc(e.card)}</b>` : e.action ? `<b>${esc(ACTION[e.action]?.name ?? "")}</b>` : ""}<span class="q">${esc(e.text)}</span>${e.askWho ? `<span class="w">Who would know: ${esc(e.askWho)}</span>` : ""}${e.confidential ? `<span class="w">Confidential</span>` : ""}</div>
+              <div class="reg-q">${e.card ? `<b>${esc(e.card)}</b>` : e.action ? `<b>${esc(ACTION[e.action]?.name ?? "")}</b>` : ""}<span class="q">${bdi(e.text)}</span>${e.askWho ? `<span class="w">Who would know: ${bdi(e.askWho)}</span>` : ""}${e.confidential ? `<span class="w">Confidential</span>` : ""}</div>
               <div class="reg-fields">
                 <div class="field"><label class="label" for="ro-${id}">Owner in the room</label><input class="input" id="ro-${id}" data-bind="reg-owner" data-id="${id}" value="${esc(e.owner)}" autocomplete="off" maxlength="${LIMITS.name}"${off}></div>
                 <div class="field"><label class="label" for="rg-${id}">Group</label><select class="input" id="rg-${id}" data-bind="reg-group" data-id="${id}"${off}><option value="">Not sorted</option>${FIND_GROUPS.map((g) => `<option value="${g.id}" ${e.group === g.id ? "selected" : ""}>${esc(g.label)}</option>`).join("")}</select></div>
@@ -166,7 +168,7 @@ export function renderHarvest(): void {
       <aside class="panel export" aria-labelledby="exp-h">
         <h2 id="exp-h">${esc(LABELS.export || "Export answers")}</h2>
         <div class="field"><label class="label" for="hv-session">Sessions</label><select class="input" id="hv-session" data-bind="hv-session" data-fk="hv-session"><option value="all">All sessions</option>${SESSIONS.map((s) => `<option value="${esc(s.id)}" ${o.session === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></div>
-        ${w.tables.length > 1 ? `<div class="field"><label class="label" for="hv-table">Tables</label><select class="input" id="hv-table" data-bind="hv-table" data-fk="hv-table"><option value="all">All tables</option>${w.tables.map((t) => `<option value="${esc(t.id)}" ${o.table === t.id ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></div>` : ""}
+        ${w.tables.length > 1 ? `<div class="field"><label class="label" for="hv-table">Tables</label><select class="input" id="hv-table" data-bind="hv-table" data-fk="hv-table"><option value="all">All tables</option>${w.tables.map((t) => `<option value="${esc(t.id)}" ${o.table === t.id ? "selected" : ""}>${esc(plain(t.name))}</option>`).join("")}</select></div>` : ""}
         ${
           role === "participant"
             ? `<p class="reason">${IC.lock}<span>Facilitators and scribes export the harvest and download backups.</span></p>`

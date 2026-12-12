@@ -10,7 +10,7 @@ import type { Grant } from "@gt/model";
 import type { StoreLease, StoreProvider } from "../../app/store-factory.ts";
 import { RemoteStore } from "../remote-store.ts";
 import { StoreError } from "../types.ts";
-import { ApiError, storeErrorOf } from "./http.ts";
+import { ApiError, serverAway, storeErrorOf } from "./http.ts";
 import type { RemoteHub } from "./hub.ts";
 import { awarenessTableOf, principalFor, type Me } from "./me.ts";
 import type { TokenInfo } from "./token.ts";
@@ -163,6 +163,22 @@ export class RemoteStores implements StoreProvider {
     }
   }
 
+  /**
+   * The workshop was deleted, or this person can no longer open it, while no page had it open. What their device
+   * still keeps for it that the server never confirmed goes into a recovery copy, which the Workshops page offers
+   * (a guest's, the start and join pages); then the device's copy of the workshop goes, as it does when this happens
+   * to an open workshop. When the copy can't be kept, everything stays where it is.
+   */
+  private async keepLost(me: Me, wid: string, persist: boolean): Promise<void> {
+    if (!persist) return;
+    try {
+      const { rescueEnded } = await import("./rescue.ts");
+      await rescueEnded(me.presenceId, wid, me.kind === "guest");
+    } catch {
+      // Tried again the next time the workshop is opened, and leaving asks first.
+    }
+  }
+
   private async create(wid: string): Promise<RemoteStore | null> {
     const signed = await this.opts.me();
     const me = signed.me;
@@ -184,8 +200,13 @@ export class RemoteStores implements StoreProvider {
           this.opts.signedOut?.(wid);
           return null;
         }
-        if (err.status === 403 || err.status === 404) return null;
-        if (err.status !== 0) throw storeErrorOf(err);
+        if (err.status === 403 || err.status === 404) {
+          await this.keepLost(me, wid, hub.persist);
+          return null;
+        }
+        // No network, or the server is away (restarting, or without its database): open from what this device
+        // keeps, as offline. The socket keeps trying, and the grant is fetched again once it connects.
+        if (!serverAway(err)) throw storeErrorOf(err);
       }
     }
     const known = info?.grant ?? this.opts.cachedGrant(me, wid);

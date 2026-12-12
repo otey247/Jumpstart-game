@@ -9,6 +9,7 @@ import { registerRoutes } from "../src/app/pages.ts";
 import { Router } from "../src/app/router.ts";
 import { registerStoreProvider } from "../src/app/store-factory.ts";
 import { currentCompanion } from "../src/companion/index.ts";
+import { LOCK_TEXT } from "../src/companion/locks.ts";
 import type { LocalStore } from "../src/store/local-store.ts";
 import {
   $,
@@ -29,6 +30,7 @@ import {
   value,
 } from "./helpers.ts";
 import type { Harness } from "./helpers.ts";
+import { SHOWN, X, directionFindings, injected } from "./hostile.ts";
 
 // Signing out ends a hosted session; here it only records the call. (The real module is not loaded: it and the
 // companion import each other.)
@@ -37,8 +39,6 @@ vi.mock("../src/app/session.ts", () => ({
   signOut: vi.fn(() => Promise.resolve()),
   hostedHub: vi.fn(),
   hostedStores: vi.fn(),
-  unsyncedStores: vi.fn(() => []),
-  downloadUnsynced: vi.fn(),
   confirmLeavingUnsynced: vi.fn(() => Promise.resolve(true)),
   clearDevice: vi.fn(() => Promise.resolve()),
 }));
@@ -377,5 +377,91 @@ describe("the tables", () => {
     expect(csv.charCodeAt(0)).toBe(0xfeff);
     expect(csv).toContain("Two schedulers are covering a vacant role");
     expect(text("#toasts")).toContain("Downloaded ground-truth-northwind-health");
+  });
+});
+
+describe("an archived workshop", () => {
+  it("says so in the status, and locks the clock and the broadcast, as soon as it is archived", async () => {
+    h = harness();
+    const sam = person("facilitator", "Sam Okafor");
+    await open(sam);
+    sam.simulateStatus("live");
+    expect(text("#save-status")).toBe("Live");
+    expect($maybe("#rc-why")).toBeNull();
+
+    sam.simulateStatus("reconnecting");
+    sam.simulateArchived(true);
+    sam.simulateStatus("live");
+    await settle();
+    expect(text("#save-status")).toBe("Archived: read only");
+    expect($("#save-status").dataset.status).toBe("archived");
+    expect($("#save-status").hasAttribute("aria-label")).toBe(false);
+    expect(text("#rc-why")).toBe("This workshop is archived. The clock can't change.");
+    expect(text("#bc-why")).toBe("This workshop is archived. The broadcast can't change.");
+    expect(actions()).toEqual([]);
+    h.advance(50);
+    expect(text("#sr-status")).toBe(LOCK_TEXT.archived);
+
+    sam.simulateStatus("reconnecting");
+    sam.simulateArchived(false);
+    sam.simulateStatus("live");
+    await settle();
+    expect(text("#save-status")).toBe("Live");
+    expect($maybe("#rc-why")).toBeNull();
+    expect($maybe("#bc-why")).toBeNull();
+    expect(actions()).not.toEqual([]);
+  });
+});
+
+describe("text people typed, in the control room", () => {
+  it("is shown as text, and never turns the room's own words around", async () => {
+    h = harness();
+    const sam = person("facilitator", `Sam ${X}`);
+    const hana = person("participant", `Hana ${X}`, { tableId: T1 });
+    const w = sam.workshop;
+    w.client = `Client ${X}`;
+    w.tables.find((t) => t.id === T1)!.players = [`Ana ${X}`, "Ben"];
+    for (const e of w.entries.filter((x) => x.table === T1)) {
+      e.text = `Note ${X}`;
+      e.who = `Who ${X}`;
+    }
+    sam.touch();
+    await sam.renameTable(T1, `Table ${X}`);
+    await hana.submitSuggestion(T1, "find-out", `Question ${X}`);
+    sam.setBanner(`Banner ${X}`);
+    await open(sam);
+    h.flush();
+
+    // Everything is there, as text.
+    expect(text("#rm-client")).toBe(`Client ${SHOWN}`);
+    expect(text("#banner")).toContain(`Banner ${SHOWN}`);
+    const front = tile(T1);
+    expect(inner(front, "h3")).toBe(`Table ${SHOWN}`);
+    expect(inner(front, ".rtile-sp-text")).toBe(`Ready · Ana ${SHOWN} draws next`);
+    expect(inner(front, ".rnote-text")).toContain(`Note ${SHOWN}`.slice(0, 40));
+    expect(inner(front, ".rq")).toContain(`from Hana ${SHOWN}`);
+    expect(text("#rc-banner .rbc-text, .rbc-text")).toBe(`Banner ${SHOWN}`);
+    expect(text(".rbc-by")).toBe(`Posted by Sam ${SHOWN}`);
+    expect(injected()).toEqual([]);
+    expect(directionFindings()).toEqual([]);
+
+    // The people here, and the person's own panel.
+    click("#people-btn");
+    expect(text("#people-panel")).toContain(`Hana ${SHOWN}`);
+    click("#acct-btn");
+    expect(text("#acct-panel")).toContain(`Sam ${SHOWN}`);
+    expect(injected()).toEqual([]);
+    expect(directionFindings()).toEqual([]);
+
+    // A card on the stage at the table, and what the room is told.
+    const drawn = spotlightDraw(sam.workshop.spotlights[T1]!, { players: 2, now: h.clock.t });
+    if (!drawn.ok) throw new Error(drawn.reason);
+    sam.workshop.spotlights[T1] = drawn.spotlight;
+    sam.touch();
+    h.flush();
+    expect(inner(tile(T1), ".rtile-sp-text")).toContain(`Ana ${SHOWN}`);
+    expect(injected()).toEqual([]);
+    expect(directionFindings()).toEqual([]);
+    expect(document.title).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/);
   });
 });

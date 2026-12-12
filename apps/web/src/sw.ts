@@ -1,9 +1,12 @@
 // The service worker, built to /sw.js by the gt-service-worker plugin in vite.config.ts, which fills in the list of
 // files to keep (the app shell from the build manifest, the fonts, and the brand files) and a version made from them.
 //
-//   - Navigations: the network first; the kept shell when the network can't answer, so the app opens offline.
+//   - Navigations: the network first; the kept shell when the network can't answer, or answers 502, 503, or 504
+//     (the server is restarting, or can't reach its database), so the app opens from what the device keeps.
 //   - Hashed assets, fonts, and brand files: the kept copy first.
-//   - /api and /collab: never touched.
+//   - /api, /collab, /healthz, /readyz, and /servingz: never touched.
+//   - Installing downloads nothing twice: a file named for its content comes from the browser's own cache when the
+//     page has just loaded it, and the server is asked whether the browser's copy of a font or an icon still holds.
 //   - Each version keeps its own cache. A new version waits until no page uses the old one, then deletes the old
 //     caches, so an open page never loses a file it still needs.
 
@@ -18,14 +21,31 @@ declare const __GT_VERSION__: string;
 const PREFIX = "gt-shell-";
 const CACHE = `${PREFIX}${__GT_VERSION__}`;
 const SHELL = "/";
+const MANIFEST = "/manifest.webmanifest";
 const KEPT = new Set(__GT_PRECACHE__);
+/** What the platform answers while the server restarts, and what the server answers without its database. */
+const AWAY = new Set([502, 503, 504]);
+
+/**
+ * How installing asks for a kept file.
+ *   - Vite names everything under /assets/ for its content, and the server calls those immutable: the copy the page
+ *     has just loaded is the file, so the browser's cache answers and nothing is downloaded a second time.
+ *   - The shell and the manifest keep their names from build to build and say which files a build has: always from
+ *     the server, whatever the browser holds.
+ *   - Fonts, brand files, and icons keep their names too: the server is asked whether the browser's copy still
+ *     holds, and sends the file only when it doesn't.
+ */
+function installMode(url: string): RequestCache {
+  if (url.startsWith("/assets/")) return "default";
+  return url === SHELL || url === MANIFEST ? "reload" : "no-cache";
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
       .then((cache) =>
-        cache.addAll([...KEPT].map((url) => new Request(url, { cache: "reload", credentials: "same-origin" }))),
+        cache.addAll([...KEPT].map((url) => new Request(url, { cache: installMode(url), credentials: "same-origin" }))),
       ),
   );
 });
@@ -41,20 +61,29 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-/** Requests this worker never answers: the API and the realtime socket. */
+/** Requests this worker never answers: the API, the realtime socket, and the server's health checks. */
 function untouched(url: URL): boolean {
-  return url.origin !== self.location.origin || /^\/(?:api|collab)(?:\/|$)/.test(url.pathname);
+  return url.origin !== self.location.origin || /^\/(?:api|collab|healthz|readyz|servingz)(?:\/|$)/.test(url.pathname);
+}
+
+async function keptShell(): Promise<Response | undefined> {
+  const cache = await caches.open(CACHE);
+  return cache.match(SHELL);
 }
 
 async function networkFirst(request: Request): Promise<Response> {
+  let response: Response;
   try {
-    return await fetch(request);
+    response = await fetch(request);
   } catch (err) {
-    const cache = await caches.open(CACHE);
-    const shell = await cache.match(SHELL);
+    const shell = await keptShell();
     if (shell) return shell;
     throw err;
   }
+  // The server is away, not the network: the page opens from what the device keeps, as it does with no network,
+  // and syncs once the server answers again. Any other answer, an error included, is the server's own.
+  if (AWAY.has(response.status)) return (await keptShell()) ?? response;
+  return response;
 }
 
 async function cacheFirst(request: Request): Promise<Response> {

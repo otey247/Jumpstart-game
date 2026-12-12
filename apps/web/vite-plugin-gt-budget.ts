@@ -25,7 +25,7 @@ export const ROUTE_BUDGETS: readonly RouteBudget[] = [
   { route: "/w/:id/p", modules: ["src/pages/participant/index.ts", STORE], rawKb: 550, gzipKb: 134 },
   { route: "/w/:id/:view", modules: ["src/app/companion-page.ts", STORE], rawKb: 660, gzipKb: 168 },
   { route: "/w/:id/room", modules: ["src/pages/room/index.ts", STORE], rawKb: 575, gzipKb: 143 },
-  { route: "/w/:id/people", modules: ["src/pages/people/index.ts", STORE], rawKb: 370, gzipKb: 124 },
+  { route: "/w/:id/people", modules: ["src/pages/people/index.ts", STORE], rawKb: 380, gzipKb: 124 },
 ];
 
 /** What the check needs of a built chunk. */

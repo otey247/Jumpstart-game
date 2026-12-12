@@ -4,20 +4,20 @@
 import { signOut } from "../../app/session.ts";
 import { notOpenedCopy } from "../../app/state-page.ts";
 import { acquireStore } from "../../app/store-factory.ts";
-import { esc } from "../../companion/basics.ts";
+import { esc, plain, sentenceHtml } from "../../companion/basics.ts";
 import { toast } from "../../companion/notify.ts";
 import type { CompanionStore } from "../../store/types.ts";
 
 export function setTitle(text: string): void {
-  document.title = text ? `${text} · Ground Truth` : "Ground Truth";
+  document.title = text ? `${plain(text)} · Ground Truth` : "Ground Truth";
 }
 
 /** A plain page state with one way on. */
 export function statePageHtml(title: string, body: string, link: { href: string; label: string } | null): string {
   return `<main class="page" id="main" tabindex="-1">
   <section class="panel" aria-labelledby="page-h">
-    <h1 id="page-h">${esc(title)}</h1>
-    <p>${esc(body)}</p>
+    <h1 id="page-h">${sentenceHtml(title)}</h1>
+    <p>${sentenceHtml(body)}</p>
     ${link ? `<div><a class="btn btn-primary" href="${esc(link.href)}">${esc(link.label)}</a></div>` : ""}
   </section>
 </main>`;

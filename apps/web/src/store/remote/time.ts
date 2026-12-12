@@ -31,7 +31,10 @@ export function median(values: readonly number[]): number {
 export class TimeSync {
   private offset = 0;
   private measured = false;
+  /** When the last measurement that got an answer finished, on the device clock. */
   private lastAt = -Infinity;
+  /** A reconnect asked for a measurement while one was running. */
+  private wanted = false;
   private running: Promise<void> | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly samples: number;
@@ -62,16 +65,25 @@ export class TimeSync {
   /** Measure now. Never rejects: without an answer the last offset stays. */
   sync(): Promise<void> {
     if (this.running) return this.running;
-    this.lastAt = this.deviceNow();
-    this.running = this.measure().finally(() => {
+    this.running = this.measure().then((answered) => {
       this.running = null;
+      const again = this.wanted && !answered;
+      this.wanted = false;
+      // The socket connected while this attempt was on its way to failing: the server is there now.
+      if (again) return this.sync();
+      return undefined;
     });
     return this.running;
   }
 
-  /** Measure again after a reconnect, unless a measurement ran a moment ago. */
+  /**
+   * Measure again after a reconnect, unless a measurement got its answer a moment ago. An attempt that got none
+   * doesn't count: a page that opened before the network was up measures as soon as it connects.
+   */
   resync(): void {
-    if (this.deviceNow() - this.lastAt >= this.minGapMs) void this.sync();
+    if (this.deviceNow() - this.lastAt < this.minGapMs) return;
+    if (this.running) this.wanted = true;
+    else void this.sync();
   }
 
   /** Measure now and every refresh interval until stop(). */
@@ -85,7 +97,8 @@ export class TimeSync {
     this.timer = null;
   }
 
-  private async measure(): Promise<void> {
+  /** Whether the server answered. */
+  private async measure(): Promise<boolean> {
     const offsets: number[] = [];
     for (let i = 0; i < this.samples; i += 1) {
       const sentAt = this.deviceNow();
@@ -97,8 +110,10 @@ export class TimeSync {
         break;
       }
     }
-    if (!offsets.length) return;
+    if (!offsets.length) return false;
     this.offset = median(offsets);
     this.measured = true;
+    this.lastAt = this.deviceNow();
+    return true;
   }
 }

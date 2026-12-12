@@ -14,6 +14,7 @@ import {
   type Table,
   type Workshop,
 } from "@gt/model";
+import { isolated } from "../../companion/basics.ts";
 import { fmtClock } from "../../companion/clock.ts";
 import { answersIn, zoneOf } from "../../companion/entries.ts";
 import type { PresenceEntry } from "../../store/types.ts";
@@ -153,6 +154,7 @@ export function followSpotlight(w: Workshop, tableId: string, now: number): Spot
 /** One line for a tile: "Answer · Ana · 0:42", "Ready · Ben draws next", "Not started". */
 export function spotlightLine(f: SpotlightFollow): string {
   if (f.state === "none") return "Not started";
-  if (f.state === "idle") return f.player ? `Ready · ${f.player} draws next` : "Ready";
-  return [f.phase, f.player, f.time].filter(Boolean).join(" · ");
+  const player = isolated(f.player);
+  if (f.state === "idle") return player ? `Ready · ${player} draws next` : "Ready";
+  return [f.phase, player, f.time].filter(Boolean).join(" · ");
 }

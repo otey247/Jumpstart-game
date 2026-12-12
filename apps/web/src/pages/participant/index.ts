@@ -10,9 +10,24 @@ import { LIMITS, type Entry } from "@gt/model";
 import type { Page, PageContext, Router } from "../../app/router.ts";
 import { fitChallengeCard } from "../../companion/challenge-card.ts";
 import { mountClock } from "../../companion/clock.ts";
-import { IC, cardHtml, esc, keepFocus, setHtml, zoneName, zoneTile } from "../../companion/dom.ts";
+import {
+  IC,
+  bdi,
+  cardHtml,
+  cardSaid,
+  cardWords,
+  esc,
+  isolated,
+  keepFocus,
+  plain,
+  sentenceHtml,
+  setHtml,
+  zoneName,
+  zoneTile,
+} from "../../companion/dom.ts";
 import { entryCode, typeLabel, zoneOf } from "../../companion/entries.ts";
-import { announce, bannerAnnouncement, toast } from "../../companion/notify.ts";
+import { LOCK_TEXT, REACTIVATED_TEXT } from "../../companion/locks.ts";
+import { announce, bannerAnnouncement, bannerHtml, toast } from "../../companion/notify.ts";
 import { ROLE_WORD, accountPanelHtml, wirePopover } from "../../companion/people.ts";
 import { StoreError, type CompanionStore, type SuggestionKind } from "../../store/types.ts";
 import { participantHref } from "../room/hrefs.ts";
@@ -147,6 +162,7 @@ function mountParticipant(
     </div>
   </div>
   <div class="pv-where" id="pv-where"></div>
+  <p class="pv-archived" id="pv-archived" hidden>${IC.lock}<span>${esc(LOCK_TEXT.archived)}</span></p>
 </header>
 <div class="banner" id="banner" hidden></div>
 <div class="pv-clock" id="pv-clock" role="timer" aria-label="Room clock" data-state="idle"><span class="pv-clock-time tnum" id="pv-clock-time"></span><span class="pv-clock-text"><span class="pv-clock-phase" id="pv-clock-phase"></span><span class="pv-clock-detail" id="pv-clock-detail"></span></span></div>
@@ -172,6 +188,13 @@ ${liveRegionsHtml()}`;
   const needsTable = (): boolean => store.principal.tableId === null || tableGone();
   const GONE = "Your table is no longer in the workshop. Pick the table you're at now.";
   st.picking = needsTable();
+  /**
+   * The workshop is archived: nothing here can be sent, and a change of table would change nothing. (Someone with
+   * no table still picks where they sit, so the Board and Live have a table to show; that writes nothing to the
+   * workshop.)
+   */
+  const archived = (): boolean => store.grant.archived;
+  let archivedFor = archived();
 
   // ---------------------------------------------------------------- top
 
@@ -179,12 +202,14 @@ ${liveRegionsHtml()}`;
     const host = $("pv-where");
     if (!host) return;
     const t = myTable();
+    const lock = $("pv-archived");
+    if (lock) lock.hidden = !archived();
     keepFocus(() =>
       setHtml(
         host,
-        `<p class="pv-client">${esc(w().client || "Untitled workshop")}<span class="pv-session">${esc(SESSION[w().session]?.name ?? "")}</span></p>
-      <div class="pv-table-row"><p class="pv-table">${t ? `<span class="pv-table-label">Your table</span><b>${esc(t.name)}</b>` : `<span class="pv-table-label">No table yet</span>`}</p>${
-        t && !st.picking
+        `<p class="pv-client">${bdi(w().client || "Untitled workshop")}<span class="pv-session">${esc(SESSION[w().session]?.name ?? "")}</span></p>
+      <div class="pv-table-row"><p class="pv-table">${t ? `<span class="pv-table-label">Your table</span><b>${bdi(t.name)}</b>` : `<span class="pv-table-label">No table yet</span>`}</p>${
+        t && !st.picking && !archived()
           ? `<button type="button" class="btn btn-secondary pv-change" id="pv-change" data-fk="pv-change">Change table</button>`
           : ""
       }</div>`,
@@ -204,7 +229,7 @@ ${liveRegionsHtml()}`;
     if (bannerKey !== null && b) announce(bannerAnnouncement(b.text));
     bannerKey = key;
     el.hidden = !b;
-    el.innerHTML = b ? `<span>${esc(b.text)}</span>${b.by ? `<span class="banner-by">${esc(b.by)}</span>` : ""}` : "";
+    el.innerHTML = b ? bannerHtml(b.text, b.by) : "";
   };
 
   // The account menu changes only with the person's name, role, or table: redrawing it for every change in the room
@@ -219,7 +244,7 @@ ${liveRegionsHtml()}`;
     const key = JSON.stringify([p.name, p.role, where]);
     if (key === accountKey) return;
     accountKey = key;
-    btn.setAttribute("aria-label", `You: ${p.name || "you"}, ${ROLE_WORD[p.role] ?? ""}`);
+    btn.setAttribute("aria-label", `You: ${plain(p.name) || "you"}, ${ROLE_WORD[p.role] ?? ""}`);
     keepFocus(() => {
       panel.innerHTML = accountPanelHtml(p, where, "acct-h");
     });
@@ -259,11 +284,11 @@ ${liveRegionsHtml()}`;
       <div class="pv-choices" role="group" aria-labelledby="pick-h">${tables
         .map(
           (t) =>
-            `<button type="button" class="pv-choice" data-pick="${esc(t.id)}" data-fk="pick-${esc(t.id)}" aria-pressed="${t.id === current}"${st.pickPending ? " disabled" : ""}><span class="pv-choice-t">${esc(t.name)}</span>${t.id === current ? `<span class="pv-choice-s">${IC.check}Your table now</span>` : ""}${st.pickPending === t.id ? `<span class="pv-choice-s">Moving you here…</span>` : ""}</button>`,
+            `<button type="button" class="pv-choice" data-pick="${esc(t.id)}" data-fk="pick-${esc(t.id)}" aria-pressed="${t.id === current}"${st.pickPending ? " disabled" : ""}><span class="pv-choice-t">${bdi(t.name)}</span>${t.id === current ? `<span class="pv-choice-s">${IC.check}Your table now</span>` : ""}${st.pickPending === t.id ? `<span class="pv-choice-s">Moving you here…</span>` : ""}</button>`,
         )
         .join("")}</div>
       <p class="error" id="pick-error" role="alert">${esc(st.pickError)}</p>
-      ${current ? `<div><button type="button" class="btn btn-secondary" id="pick-cancel" data-fk="pick-cancel">Keep ${esc(tableName(current))}</button></div>` : ""}`,
+      ${current ? `<div><button type="button" class="btn btn-secondary" id="pick-cancel" data-fk="pick-cancel"><span>Keep ${bdi(tableName(current))}</span></button></div>` : ""}`,
       ),
     );
   };
@@ -331,13 +356,13 @@ ${liveRegionsHtml()}`;
       .map((line, i) => {
         const parts = line.text.split("___");
         return parts
-          .map((p, k) => `${typeset(p)}${k < parts.length - 1 ? values[i]?.[k] || "blank" : ""}`)
+          .map((p, k) => `${typeset(p)}${k < parts.length - 1 ? isolated(values[i]?.[k]) || "blank" : ""}`)
           .join("")
           .trim();
       })
       .join(". ");
     const sr = $("pv-card-text");
-    if (sr) sr.textContent = said;
+    if (sr) sr.innerHTML = sentenceHtml(said);
     card.querySelector(".cardzoom")?.setAttribute("aria-hidden", "true");
   };
 
@@ -363,16 +388,55 @@ ${liveRegionsHtml()}`;
     return `<ol class="pv-steps" aria-label="Turn">${STEPS.map((s, i) => `<li class="${at >= 0 && i < at ? "is-done" : ""}${i === at ? " is-now" : ""}"${i === at ? ' aria-current="step"' : ""}>${i < at ? IC.check : ""}<span>${s.label}</span></li>`).join("")}</ol>`;
   };
 
+  // The card a turn is about is read out once, as the turn starts; the phases after it say only their name.
+  let spSaidCard = "";
+  // A card drawn while someone follows: brought into view once it is on the stage.
+  let spReveal = false;
   const liveSay = (f: SpotlightFollow): void => {
     const key = `${f.card ?? ""}|${f.state}|${f.phase}`;
     if (key === spSeen) return;
     const first = spSeen === "";
     spSeen = key;
+    const card = f.card && f.card !== spSaidCard ? cardSaid(f.card) : "";
+    spSaidCard = f.card ?? "";
     if (first || st.tab !== "live" || document.visibilityState === "hidden") return;
-    if (f.state === "running" && f.phase.startsWith("Read"))
-      announce(`${f.player ? `${f.player} reads the card.` : "Read the card."}`, "sr-timer");
-    else if (f.state === "running" && f.phase.startsWith("Answer")) announce("Answer.", "sr-timer");
-    else if (f.state === "time") announce("Time.", "sr-timer");
+    if (card) spReveal = true;
+    const reads = f.player ? `${f.player} reads` : "Read";
+    const said =
+      f.state === "running" && f.phase.startsWith("Read")
+        ? card
+          ? `${reads} ${card}`
+          : `${reads} the card.`
+        : f.state === "running" && f.phase.startsWith("Answer")
+          ? "Answer."
+          : f.state === "time"
+            ? "Time."
+            : f.state === "action" && card
+              ? `${f.player ? `${f.player} plays ` : ""}${card}`
+              : "";
+    // A card that first shows in another phase (the timer was paused as it was drawn, or this phone caught up late)
+    // is still read out, before the phase.
+    const all = card && !said.includes(card) ? `${card}${said ? ` ${said}` : ""}` : said;
+    if (all) announce(all, "sr-timer");
+  };
+
+  /**
+   * On a phone the header, the banner and the clocks can push a new card under the tab bar, and the read time is
+   * short: scroll just far enough to show the whole card above the bar, never past its top. Instantly for someone
+   * who asks for less motion.
+   */
+  const revealCard = (): void => {
+    const stage = document.querySelector<HTMLElement>("#pv-live .pv-stage");
+    if (!stage) return;
+    const bar = $("pv-tabs");
+    const barTop =
+      bar && getComputedStyle(bar).display !== "none" ? bar.getBoundingClientRect().top : window.innerHeight;
+    const r = stage.getBoundingClientRect();
+    const gap = 8;
+    const by = Math.min(r.bottom - (barTop - gap), r.top - gap);
+    if (r.bottom <= barTop && r.top >= 0) return;
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    window.scrollBy({ top: by, behavior: still ? "instant" : "smooth" });
   };
 
   // Drawn again only when what it shows changes, so a change at another table leaves the person's place alone.
@@ -398,11 +462,12 @@ ${liveRegionsHtml()}`;
     liveSay(f);
     // The card stays small enough that the turn's timer, above it, and most of the card fit on a phone.
     const zoom = Math.max(0.9, Math.min(1.3, (Math.min(host.clientWidth || 358, 420) - 8) / 300));
+    // The card face is a picture of its words: the same words, plain, for screen readers.
     const stage = f.card
-      ? `<div class="pv-stage" aria-hidden="true">${cardHtml(f.card, Number(zoom.toFixed(3)))}</div>`
-      : `<div class="pv-stage pv-stage--idle"><p class="pv-calm-t">${f.state === "none" ? "Spotlight hasn't started at your table yet." : "No card on the stage right now."}</p><p class="pv-calm-s">${f.player ? `${esc(f.player)} draws next.` : "The next card shows here as soon as it's drawn."}</p></div>`;
+      ? `<div class="pv-stage" aria-hidden="true">${cardHtml(f.card, Number(zoom.toFixed(3)))}</div><p class="sr-only" id="pv-live-card">${esc(cardWords(f.card))}</p>`
+      : `<div class="pv-stage pv-stage--idle"><p class="pv-calm-t">${f.state === "none" ? "Spotlight hasn't started at your table yet." : "No card on the stage right now."}</p><p class="pv-calm-s">${f.player ? `${bdi(f.player)} draws next.` : "The next card shows here as soon as it's drawn."}</p></div>`;
     // Between turns the stage says it all; the turn's phase and timer show while a card is out.
-    const who = f.card ? (f.player ? `${esc(f.player)}'s turn` : "Card on the stage") : "";
+    const who = f.card ? (f.player ? `${bdi(f.player)}'s turn` : "Card on the stage") : "";
     const timed = f.time !== "";
     const turn = f.card
       ? `<div class="pv-turn">
@@ -413,11 +478,15 @@ ${liveRegionsHtml()}`;
       : "";
     drawLive(
       host,
-      `<div class="pv-head"><h1 id="pv-live-h" tabindex="-1">Spotlight at ${esc(t.name)}</h1>${who ? `<p class="pv-who" id="pv-who">${who}</p>` : ""}</div>
+      `<div class="pv-head"><h1 id="pv-live-h" tabindex="-1">Spotlight at ${bdi(t.name)}</h1>${who ? `<p class="pv-who" id="pv-who">${who}</p>` : ""}</div>
       ${turn}
       ${stage}
       ${f.stored ? `<p class="pv-left">${f.left === 1 ? "1 card left in the deck" : `${f.left} cards left in the deck`}</p>` : ""}`,
     );
+    if (spReveal) {
+      spReveal = false;
+      revealCard();
+    }
     stopSpTimer();
     if (f.state === "running" && document.visibilityState !== "hidden") spTimer = setInterval(tickLive, 250);
   };
@@ -443,7 +512,7 @@ ${liveRegionsHtml()}`;
   const noteHtml = (e: Entry, showTable: boolean): string => {
     const code = entryCode(e) || typeLabel(e);
     const bits = [e.who, showTable ? tableName(e.table) : ""].filter(Boolean);
-    return `<li class="pv-note"><p class="pv-note-text">${code ? `<b class="pv-note-code">${esc(code)}</b> ` : ""}${e.text ? esc(e.text) : `<span class="muted">No text</span>`}</p>${bits.length ? `<p class="pv-note-meta">${bits.map((b) => esc(b)).join(" · ")}</p>` : ""}</li>`;
+    return `<li class="pv-note"><p class="pv-note-text">${code ? `<b class="pv-note-code">${esc(code)}</b> ` : ""}${e.text ? bdi(e.text) : `<span class="muted">No text</span>`}</p>${bits.length ? `<p class="pv-note-meta">${bits.map((b) => bdi(b)).join(" · ")}</p>` : ""}</li>`;
   };
 
   let boardHtml = "";
@@ -484,7 +553,7 @@ ${liveRegionsHtml()}`;
       })
       .join("");
     const html = `<div class="pv-head"><h1 id="pv-board-h" tabindex="-1">The board</h1>
-        <div class="field pv-filter"><label class="label" for="pv-board-table">Table</label><select class="input" id="pv-board-table" data-fk="pv-board-table">${options.map((o) => `<option value="${esc(o.v)}"${o.v === st.boardTable || (st.boardTable === "mine" && o.v === "mine") ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select></div></div>
+        <div class="field pv-filter"><label class="label" for="pv-board-table">Table</label><select class="input" id="pv-board-table" data-fk="pv-board-table">${options.map((o) => `<option value="${esc(o.v)}"${o.v === st.boardTable || (st.boardTable === "mine" && o.v === "mine") ? " selected" : ""}>${esc(plain(o.label))}</option>`).join("")}</select></div></div>
       <p class="pv-lead">${esc(SESSION[ws.session]?.name ?? "")} · ${notes.length === 1 ? "1 note" : `${notes.length} notes`}</p>
       <div class="pv-zones">${zoneHtml}</div>`;
     // A change at a table this board doesn't show leaves it as it is, and the person's place in it.
@@ -500,20 +569,33 @@ ${liveRegionsHtml()}`;
     if (!host || st.tab !== "ask") return;
     const t = myTable();
     const draft = $<HTMLTextAreaElement>("ask-text")?.value ?? "";
+    const label = st.askKind === "parked" ? "Your idea" : "Your question";
+    if (archived()) {
+      // Nothing to send with. What was typed stays, to read and copy.
+      keepFocus(() =>
+        setHtml(
+          host,
+          `<div class="pv-head"><h1 id="pv-ask-h" tabindex="-1">Ask your table</h1></div>
+      <p class="reason" id="ask-why">${IC.lock}<span>Questions and ideas can no longer be sent.</span></p>
+      ${draft ? `<div class="field"><label class="label" for="ask-text">${label}</label><textarea class="input" id="ask-text" rows="4" readonly aria-describedby="ask-kept">${esc(draft)}</textarea><p class="hint" id="ask-kept">It wasn't sent. Copy it to keep it.</p></div>` : ""}`,
+        ),
+      );
+      return;
+    }
     keepFocus(() =>
       setHtml(
         host,
         `<div class="pv-head"><h1 id="pv-ask-h" tabindex="-1">Ask your table</h1></div>
-      <p class="pv-lead">${t ? `Send ${esc(t.name)}'s scribe a question to find out, or an idea for the parking lot. The scribe decides what goes on the board.` : "Pick your table first, then send its scribe a question."}</p>
+      <p class="pv-lead">${t ? `Send ${bdi(t.name)}'s scribe a question to find out, or an idea for the parking lot. The scribe decides what goes on the board.` : "Pick your table first, then send its scribe a question."}</p>
       <form class="pv-ask" id="ask-form" novalidate>
         <fieldset class="pv-kinds"><legend class="label">What is it?</legend>
           <label class="pv-kind"><input type="radio" name="ask-kind" value="find-out" data-fk="ask-find"${st.askKind === "find-out" ? " checked" : ""}><span><span class="pv-kind-t">Something to find out</span><span class="pv-kind-s">A question nobody at the table could answer yet.</span></span></label>
           <label class="pv-kind"><input type="radio" name="ask-kind" value="parked" data-fk="ask-park"${st.askKind === "parked" ? " checked" : ""}><span><span class="pv-kind-t">For the parking lot</span><span class="pv-kind-s">An idea worth keeping that doesn't fit the round.</span></span></label>
         </fieldset>
-        <div class="field"><label class="label" for="ask-text">${st.askKind === "parked" ? "Your idea" : "Your question"}</label><textarea class="input" id="ask-text" rows="4" maxlength="${LIMITS.text}" aria-describedby="ask-error">${esc(draft)}</textarea></div>
+        <div class="field"><label class="label" for="ask-text">${label}</label><textarea class="input" id="ask-text" rows="4" maxlength="${LIMITS.text}" aria-describedby="ask-error">${esc(draft)}</textarea></div>
         <p class="error" id="ask-error" role="alert">${esc(st.askError)}</p>
-        <p class="pv-sent" id="ask-sent" role="status">${st.askSent ? `${IC.check}<span>${esc(st.askSent)}</span>` : ""}</p>
-        <button type="submit" class="btn btn-primary btn-wide" id="ask-send"${!t || st.sending ? " disabled" : ""}>${IC.send}${st.sending ? "Sending…" : t ? `Send to ${esc(t.name)}` : "Send"}</button>
+        <p class="pv-sent" id="ask-sent" role="status">${st.askSent ? `${IC.check}<span>${sentenceHtml(st.askSent)}</span>` : ""}</p>
+        <button type="submit" class="btn btn-primary btn-wide" id="ask-send"${!t || st.sending ? " disabled" : ""}>${IC.send}${st.sending ? "Sending…" : t ? `<span>Send to ${bdi(t.name)}</span>` : "Send"}</button>
       </form>`,
       ),
     );
@@ -523,7 +605,7 @@ ${liveRegionsHtml()}`;
     const t = myTable();
     const ta = $<HTMLTextAreaElement>("ask-text");
     const text = (ta?.value ?? "").trim();
-    if (!t || st.sending) return;
+    if (!t || st.sending || archived()) return;
     if (!text) {
       st.askError = st.askKind === "parked" ? "Type your idea first." : "Type your question first.";
       st.askSent = "";
@@ -538,7 +620,7 @@ ${liveRegionsHtml()}`;
     try {
       await store.submitSuggestion(t.id, st.askKind, text);
       st.sending = false;
-      st.askSent = `Sent to ${t.name}. Its scribe sees it now.`;
+      st.askSent = `Sent to ${isolated(t.name)}. Its scribe sees it now.`;
       const field = $<HTMLTextAreaElement>("ask-text");
       if (field) field.value = "";
       renderAsk();
@@ -717,7 +799,17 @@ ${liveRegionsHtml()}`;
         st.picking = true;
         stopSpTimer();
       }
+      // Archived (or reactivated) while the page is open: said once, and a change of table in progress is put away.
+      const locked = archived();
+      const flipped = locked !== archivedFor;
+      archivedFor = locked;
+      if (locked && st.picking && !needsTable()) st.picking = false;
+      if (flipped) {
+        st.askError = "";
+        st.askSent = "";
+      }
       renderAll();
+      if (flipped) announce(locked ? LOCK_TEXT.archived : REACTIVATED_TEXT);
       if (gone && tableGone()) announce(GONE);
       const lost = document.activeElement === null || document.activeElement === document.body;
       if (lost && (hadFocus || gone)) $(st.picking ? "pick-h" : `pv-${st.tab}-h`)?.focus();

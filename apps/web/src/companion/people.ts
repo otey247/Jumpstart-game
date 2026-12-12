@@ -4,7 +4,7 @@
 
 import type { Role } from "@gt/model";
 import type { PresenceEntry, Principal } from "../store/types.ts";
-import { esc } from "./basics.ts";
+import { bdi, esc, plain } from "./basics.ts";
 
 export const ROLE_WORD: Readonly<Record<Role, string>> = Object.freeze({
   facilitator: "Facilitator",
@@ -16,7 +16,7 @@ const ROLE_ORDER: Readonly<Record<Role, number>> = Object.freeze({ facilitator: 
 
 /** One or two capital letters for a name: the first letters of its first and last words. */
 export function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
+  const words = plain(name).trim().split(/\s+/).filter(Boolean);
   const first = words[0] ? Array.from(words[0])[0] : "";
   const last = words.length > 1 ? Array.from(words[words.length - 1]!)[0] : "";
   const out = `${first ?? ""}${last ?? ""}`.toLocaleUpperCase();
@@ -83,8 +83,8 @@ export function peopleListHtml(
     list
       .map((p) => {
         const table = p.tableId ? tableName(p.tableId) : null;
-        const where = [ROLE_WORD[p.role] ?? "", table ?? ""].filter(Boolean).join(" · ");
-        return `<li><span class="av" aria-hidden="true">${esc(initials(p.name))}</span><span class="people-text"><span class="people-name">${esc(p.name || "Someone")}${p.id === selfId ? ` <span class="people-you">(you)</span>` : ""}</span> <span class="people-where">${esc(where)}</span></span></li>`;
+        const where = [esc(ROLE_WORD[p.role] ?? ""), table ? bdi(table) : ""].filter(Boolean).join(" · ");
+        return `<li><span class="av" aria-hidden="true">${esc(initials(p.name))}</span><span class="people-text"><span class="people-name">${p.name ? bdi(p.name) : "Someone"}${p.id === selfId ? ` <span class="people-you">(you)</span>` : ""}</span> <span class="people-where">${where}</span></span></li>`;
       })
       .join("") +
     `</ul>`
@@ -93,9 +93,9 @@ export function peopleListHtml(
 
 /** The account panel: who you are here, and the control that ends your session on this device. */
 export function accountPanelHtml(p: Principal, tableName: string | null, headingId: string): string {
-  const where = [ROLE_WORD[p.role] ?? "", tableName ?? ""].filter(Boolean).join(" · ");
-  return `<h2 class="acct-name" id="${headingId}">${esc(p.name || "You")}</h2>
-<p class="acct-role">${esc(where)}</p>
+  const where = [esc(ROLE_WORD[p.role] ?? ""), tableName ? bdi(tableName) : ""].filter(Boolean).join(" · ");
+  return `<h2 class="acct-name" id="${headingId}">${p.name ? bdi(p.name) : "You"}</h2>
+<p class="acct-role">${where}</p>
 <button type="button" class="btn btn-secondary acct-leave" data-act="sign-out" data-fk="acct-leave">${esc(leaveLabel(p))}</button>`;
 }
 

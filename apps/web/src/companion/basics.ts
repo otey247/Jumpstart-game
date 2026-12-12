@@ -1,6 +1,7 @@
 // DOM helpers, escaping, formatting, and icons: what every page uses, without the game's content. The companion's
 // dom.ts adds the game's tiles and card faces. Every value that reaches markup goes through esc(); attributes are
-// always quoted.
+// always quoted. A value people typed (a name, a note, a label) that is shown as text goes through bdi(), or
+// isolated() where the text can't hold an element, so its direction never turns the words around it.
 
 export const $ = <E extends Element = HTMLElement>(s: string, r: ParentNode = document): E | null =>
   r.querySelector<E>(s);
@@ -10,6 +11,47 @@ export const $$ = <E extends Element = HTMLElement>(s: string, r: ParentNode = d
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 /** Escape text for HTML content and quoted attributes. */
 export const esc = (s: unknown): string => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c] ?? c);
+
+/**
+ * The characters that set the direction of text by force: embeddings and overrides (U+202A to U+202E) and isolates
+ * (U+2066 to U+2069). Any scribe can type one into a name or a note; left in, an override would turn the app's own
+ * words on the same line backwards on every screen ("Measured" read as "derusaeM"). The marks that only say which
+ * way a neighbor leans (U+200E, U+200F, U+061C) stay: right-to-left writing uses them.
+ */
+const DIRECTION_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/g;
+
+/**
+ * A value people typed, as plain text with nothing in it that forces a direction: for a label a screen reader
+ * reads, a page title, or an option in a list, where the value stands alone.
+ */
+export const plain = (s: unknown): string => String(s ?? "").replace(DIRECTION_CONTROLS, "");
+
+/**
+ * A value people typed, for markup: escaped, without direction controls, and in a <bdi>, so it reads in its own
+ * direction (a right-to-left name reads right to left) and leaves the app's words around it as they are. Use it
+ * wherever such a value is shown as text; esc() is for attributes and for the app's own words.
+ */
+export const bdi = (s: unknown): string => `<bdi>${esc(plain(s))}</bdi>`;
+
+/**
+ * The same for a sentence built as plain text (a toast, a dialog's title, what a screen reader hears): the value
+ * between the two characters that isolate it (U+2068, U+2069). sentenceHtml() turns the sentence into markup; plain() gives
+ * it as text for a label or a live region.
+ */
+export function isolated(s: unknown): string {
+  const text = plain(s);
+  return text ? `\u2068${text}\u2069` : "";
+}
+
+/**
+ * A sentence built as plain text, for markup: escaped, each value marked with isolated() in a <bdi>, and nothing
+ * else left that forces a direction, so a sentence that reached here with a typed value unmarked still can't be
+ * turned around.
+ */
+export const sentenceHtml = (s: unknown): string =>
+  esc(s)
+    .replace(/\u2068([^\u2068\u2069]*)\u2069/g, "<bdi>$1</bdi>")
+    .replace(DIRECTION_CONTROLS, "");
 
 /** An element by id, typed. */
 export function byId<E extends HTMLElement = HTMLElement>(id: string): E | null {
@@ -62,6 +104,12 @@ export const fmtTime = (iso: string): string => {
 
 // ---------------------------------------------------------------- icons (UI only)
 
+/**
+ * A shortcut's key, shown inside the control it works. It is not part of the control's name: the control
+ * carries the key in aria-keyshortcuts, and a touch phone, which has no keyboard, does not show it.
+ */
+export const keyHint = (key: string): string => `<kbd aria-hidden="true">${esc(key)}</kbd>`;
+
 const svg = (d: string): string =>
   `<svg class="ic" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const STAR = "M12 3.6l2.55 5.25 5.75.8-4.2 4.03 1.02 5.72L12 16.68l-5.12 2.72 1.02-5.72-4.2-4.03 5.75-.8z";
@@ -87,6 +135,10 @@ export const IC = Object.freeze({
   close: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
   check: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
   lock: svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
+  device: svg('<rect x="4.5" y="5" width="15" height="10.5" rx="1.5"/><path d="M2.5 19h19"/>'),
+  sync: svg(
+    '<path d="M19.5 11a7.5 7.5 0 0 0-13.4-3.6L4.5 9"/><path d="M4.5 4.5V9H9"/><path d="M4.5 13a7.5 7.5 0 0 0 13.4 3.6l1.6-1.6"/><path d="M19.5 19.5V15H15"/>',
+  ),
   pause: svg('<path d="M9 5v14M15 5v14"/>'),
   play: svg('<path d="M7 5l12 7-12 7z"/>'),
   skip: svg('<path d="M5 5l10 7-10 7z"/><path d="M19 5v14"/>'),

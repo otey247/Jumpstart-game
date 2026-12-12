@@ -1,16 +1,17 @@
 // @vitest-environment happy-dom
 // Hostile text from a backup, a participant, or another device is shown as text in every view: it never
-// becomes markup, an element, or an event handler attribute.
+// becomes markup, an element, or an event handler attribute, and it never turns the words beside it around. The
+// control room, the participant view, People and the join page have the same test in their own files.
 
 import { afterEach, describe, expect, it } from "vitest";
 import { fromOfflineBackup } from "@gt/model";
 import type { LocalStore } from "../src/store/local-store.ts";
-import { $, $$, click, harness, press, text, type Harness } from "./helpers.ts";
+import { $, click, harness, press, text, type Harness } from "./helpers.ts";
+import { SHOWN, X, directionFindings, injected } from "./hostile.ts";
 
 let h: Harness;
 afterEach(() => h.destroy());
 
-const X = `<img src=x onerror="window.__pwn=1">"'&<script>window.__pwn=2</script>`;
 const BAD_ID = `x" onmouseover="window.__pwn=3" autofocus onfocus="window.__pwn=4`;
 const at = (i: number): string => new Date(Date.UTC(2026, 3, 15, 13, i)).toISOString();
 
@@ -131,21 +132,6 @@ function hostileWorkshop(): { store: LocalStore; participant: LocalStore } {
   return { store, participant };
 }
 
-/** Elements or attributes that only injected markup would create. */
-function injected(): string[] {
-  const found: string[] = [];
-  for (const el of $$("img, script, iframe, object, embed, link, style, meta, base, form[action]"))
-    found.push(`<${el.tagName.toLowerCase()}>`);
-  for (const el of $$("*")) {
-    for (const attr of [...el.attributes]) {
-      if (/^on/i.test(attr.name) || attr.name === "autofocus") found.push(`${el.tagName.toLowerCase()}[${attr.name}]`);
-      if (/^\s*javascript:/i.test(attr.value)) found.push(`${el.tagName.toLowerCase()}[${attr.name}=javascript:]`);
-    }
-  }
-  if ((window as unknown as { __pwn?: unknown }).__pwn !== undefined) found.push("a handler ran");
-  return found;
-}
-
 describe("hostile text is escaped", () => {
   it("replaces ids that aren't plain ids before anything renders them", () => {
     h = harness();
@@ -164,8 +150,8 @@ describe("hostile text is escaped", () => {
     store.setBanner(`Banner ${X}`);
     const handle = h.mount(store, "setup");
     h.flush();
-    expect(text("#ws-name")).toBe(`Client ${X}`);
-    expect(text("#banner")).toContain(`Banner ${X}`);
+    expect(text("#ws-name")).toBe(`Client ${SHOWN}`);
+    expect(text("#banner")).toContain(`Banner ${SHOWN}`);
     expect(injected()).toEqual([]);
 
     for (const view of ["log", "spotlight", "board", "harvest"] as const) {
@@ -173,13 +159,13 @@ describe("hostile text is escaped", () => {
       expect(injected(), view).toEqual([]);
     }
     handle.setView("log");
-    expect(text("#log-inbox")).toContain(`Suggestion ${X}`);
-    expect(text("#recent-list")).toContain(`Answer ${X}`);
+    expect(text("#log-inbox")).toContain(`Suggestion ${SHOWN}`);
+    expect(text("#recent-list")).toContain(`Answer ${SHOWN}`);
 
     handle.setView("spotlight");
     handle.api.stackSpotlight(["D1"]);
     click("#sp-draw");
-    expect(text(".sp-player")).toBe(`Ana ${X}`);
+    expect(text(".sp-player")).toBe(`Ana ${SHOWN}`);
     expect(injected()).toEqual([]);
     expect(($("#sp-read") as HTMLInputElement).value).toBe("15");
 
@@ -190,16 +176,74 @@ describe("hostile text is escaped", () => {
     click('#drawer [data-act="close-drawer"]');
 
     click("#ws-btn");
-    expect(text("#ws-menu")).toContain(`Client ${X}`);
+    expect(text("#ws-menu")).toContain(`Client ${SHOWN}`);
     expect(injected()).toEqual([]);
     press("Escape");
 
     handle.setView("harvest");
-    expect(text("#harvest-doc")).toContain("Answer <img src=x");
-    expect(handle.api.exportMarkdown()).toContain("Answer \\<img src=x");
+    // The preview shows the notes without the direction controls; the file keeps what was typed.
+    expect(text("#harvest-doc")).toContain(`Answer ${SHOWN.slice(0, 12)}`);
+    expect(handle.api.exportMarkdown()).toContain(`Answer ${X.slice(0, 5)}\\<img src=x`);
     press("?");
     expect(($("#help") as HTMLDialogElement).open).toBe(true);
     expect(injected()).toEqual([]);
+  });
+
+  it("keeps a name that forces a direction from turning the words beside it around", () => {
+    h = harness();
+    const store = h.device("facilitator");
+    const first = store.workshop.entries.find((e) => e.table === store.workshop.tables[0]!.id)!;
+    first.who = "Ana\u202e";
+    first.tag = "measured";
+    store.touch();
+    h.mount(store, "log");
+    h.flush();
+    const meta = $(`#recent-list .ri-main[data-id="${first.id}"] .ri-meta`);
+    expect([...meta.querySelectorAll("bdi")].map((b) => b.textContent)).toContain("Ana");
+    expect(meta.textContent).not.toContain("\u202e");
+    // The app's own word stands outside the name's isolate, in the line's own direction.
+    const own = [...meta.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue);
+    expect(own.join("")).toContain("Measured");
+    expect(directionFindings()).toEqual([]);
+  });
+
+  it("isolates every typed value in every view, the menus, the editor, the inbox, the banner, and what it says", async () => {
+    h = harness();
+    const { store, participant } = hostileWorkshop();
+    const tableId = store.workshop.tables[0]!.id;
+    await participant.submitSuggestion(tableId, "find-out", `Suggestion ${X}`);
+    store.setBanner(`Banner ${X}`);
+    const handle = h.mount(store, "setup");
+    h.flush();
+    expect(directionFindings(), "setup").toEqual([]);
+    expect(document.title).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/);
+
+    handle.setView("log");
+    expect(directionFindings(), "log").toEqual([]);
+    click(`#log-inbox [data-act="sg-log"]`);
+    h.flush();
+    expect(directionFindings(), "after logging a suggestion").toEqual([]);
+
+    handle.setView("spotlight");
+    handle.api.stackSpotlight(["D1"]);
+    click("#sp-draw");
+    h.flush();
+    expect(directionFindings(), "spotlight").toEqual([]);
+
+    handle.setView("board");
+    expect(directionFindings(), "board").toEqual([]);
+    click(`.note [data-act="edit"]`);
+    expect(directionFindings(), "the editor").toEqual([]);
+    click('#drawer [data-act="close-drawer"]');
+
+    click("#ws-btn");
+    expect(directionFindings(), "the workshop menu").toEqual([]);
+    press("Escape");
+
+    // The Harvest preview is the exported document, set as a page: its notes lose the direction controls, and
+    // each line reads by the ordinary rules for mixed text.
+    handle.setView("harvest");
+    expect(directionFindings(document, { controlsOnly: "#harvest-doc" }), "harvest").toEqual([]);
   });
 
   it("in what a person types, as they type it", () => {
@@ -209,8 +253,11 @@ describe("hostile text is escaped", () => {
     const client = $("#f-client") as HTMLInputElement;
     client.value = X;
     client.dispatchEvent(new Event("input", { bubbles: true }));
-    expect(text("#ws-name")).toBe(X);
-    expect(text('.ws-item[aria-current="true"] .t')).toBe(X);
+    expect(text("#ws-name")).toBe(SHOWN);
+    expect(text('.ws-item[aria-current="true"] .t')).toBe(SHOWN);
+    expect(client.value).toBe(X);
+    expect(store.workshop.client).toBe(X);
     expect(injected()).toEqual([]);
+    expect(directionFindings()).toEqual([]);
   });
 });

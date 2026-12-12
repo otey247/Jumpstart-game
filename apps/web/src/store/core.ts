@@ -712,6 +712,11 @@ export abstract class StoreCore implements CompanionStore {
     return false;
   }
 
+  /** An in-memory store keeps nothing on a device. RemoteStore answers for the documents it keeps. */
+  storageProblem(): boolean {
+    return false;
+  }
+
   /** The recovery copy the notice shows. Only a hosted store keeps them; tests can act one out on LocalStore. */
   protected recovery$: RecoveryCopy | null = null;
 

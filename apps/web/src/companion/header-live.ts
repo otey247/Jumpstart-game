@@ -7,7 +7,7 @@ import { signOut } from "../app/session.ts";
 import { roomHref } from "../pages/room/hrefs.ts";
 import type { PresenceEntry } from "../store/types.ts";
 import { mountClock } from "./clock.ts";
-import { IC, byId, esc, keepFocus, plural } from "./basics.ts";
+import { IC, byId, esc, keepFocus, plain, plural } from "./basics.ts";
 import { announce, toast } from "./notify.ts";
 import {
   ROLE_WORD,
@@ -96,8 +96,8 @@ export function renderAccount(): void {
       : null;
   const facilitator = p.role === "facilitator";
   const key = JSON.stringify([p.name, p.role, table, facilitator, c.store.workshopId]);
-  btn.setAttribute("aria-label", `You: ${p.name || "you"}, ${ROLE_WORD[p.role] ?? ""}`);
-  btn.title = `${p.name || "You"} · ${ROLE_WORD[p.role] ?? ""}`;
+  btn.setAttribute("aria-label", `You: ${plain(p.name) || "you"}, ${ROLE_WORD[p.role] ?? ""}`);
+  btn.title = `${plain(p.name) || "You"} · ${ROLE_WORD[p.role] ?? ""}`;
   if (accountShown.get(panel) === key) return;
   accountShown.set(panel, key);
   panel.innerHTML =

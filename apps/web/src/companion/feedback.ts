@@ -8,7 +8,7 @@ import { $$, MOD } from "./basics.ts";
 import { dropUndoToasts, toast } from "./notify.ts";
 import { commit, ctx, isMounted, lockText, ui } from "./state.ts";
 
-export { announce, bannerAnnouncement, carryToast, showCarriedToast, toast } from "./notify.ts";
+export { announce, bannerAnnouncement, bannerHtml, carryToast, showCarriedToast, toast } from "./notify.ts";
 
 // ---------------------------------------------------------------- undo
 

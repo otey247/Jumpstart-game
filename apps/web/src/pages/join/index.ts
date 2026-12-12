@@ -3,7 +3,8 @@
 // participants) and join. Joining replaces whatever session this browser had, so a signed-in person is asked first.
 
 import { LIMITS } from "@gt/model";
-import { IC, esc } from "../../companion/basics.ts";
+import { IC, bdi, esc, isolated } from "../../companion/basics.ts";
+import { LOCK_TEXT } from "../../companion/locks.ts";
 import { ApiError } from "../../app/api-base.ts";
 import { formatJoinCode, isJoinCode, joinApi, normalizeJoinCode, type JoinPreview } from "../../app/join-api.ts";
 import { forgetWhoAmI, whoAmI } from "../../app/auth.ts";
@@ -58,7 +59,7 @@ export function joinPage({ root }: PageContext): Page {
 
   const sessionLine = (): string =>
     me
-      ? `<p class="pg-state" id="join-session">${IC.person}<span>You're signed in as ${esc(displayNameOf(me))}. Joining with a code signs you out on this device.</span></p>`
+      ? `<p class="pg-state" id="join-session">${IC.person}<span>You're signed in as ${bdi(displayNameOf(me))}. Joining with a code signs you out on this device.</span></p>`
       : "";
 
   /** Removes the offer of a guest's earlier changes, on the code step. */
@@ -98,14 +99,14 @@ export function joinPage({ root }: PageContext): Page {
     const scribeTable = p.role === "scribe" ? (p.tables.find((t) => t.id === p.tableId)?.name ?? "") : "";
     const as =
       p.role === "scribe"
-        ? `You'll join as the scribe${scribeTable ? ` for ${esc(scribeTable)}` : ""}: you log your table's notes.`
+        ? `You'll join as the scribe${scribeTable ? ` for ${bdi(scribeTable)}` : ""}: you log your table's notes.`
         : "You'll join as a participant: you see the game and send questions to your table.";
     const tables =
       p.role === "participant" && p.tables.length
         ? `<fieldset class="field"><legend class="label">Your table</legend><div class="choice-list join-tables">${p.tables
             .map(
               (t) =>
-                `<label class="choice"><input type="radio" name="join-table" value="${esc(t.id)}"><span class="t">${esc(t.name)}</span></label>`,
+                `<label class="choice"><input type="radio" name="join-table" value="${esc(t.id)}"><span class="t">${bdi(t.name)}</span></label>`,
             )
             .join(
               "",
@@ -113,9 +114,9 @@ export function joinPage({ root }: PageContext): Page {
         : "";
     frame(`<section class="panel" aria-labelledby="page-h">
     <p class="eyebrow">Join with code ${esc(formatJoinCode(code))}</p>
-    <h1 id="page-h">${esc(title)}</h1>
+    <h1 id="page-h">${bdi(title)}</h1>
     <p>${p.workshop.date ? `${esc(dayLabel(p.workshop.date))}. ` : ""}${as}</p>
-    ${p.workshop.status === "archived" ? `<p class="pg-state">${IC.lock}<span>This workshop is archived. You can look, but nothing new can be added.</span></p>` : ""}
+    ${p.workshop.status === "archived" ? `<p class="pg-state">${IC.lock}<span>${esc(LOCK_TEXT.archived)}</span></p>` : ""}
     ${sessionLine()}
     <form class="stack" id="join-form" novalidate>
       <div class="field"><label class="label" for="join-name">Your name</label><input class="input" id="join-name" autocomplete="name" maxlength="${LIMITS.name}" aria-describedby="join-name-hint"><p class="hint" id="join-name-hint">Everyone in the workshop sees this name.</p></div>
@@ -184,7 +185,7 @@ export function joinPage({ root }: PageContext): Page {
         title: previous.kind === "staff" ? "Sign out and join?" : "Leave and join?",
         body:
           previous.kind === "staff"
-            ? `You're signed in as ${displayNameOf(previous)}. Joining with a code signs you out on this device and removes the workshops saved on it.`
+            ? `You're signed in as ${isolated(displayNameOf(previous))}. Joining with a code signs you out on this device and removes the workshops saved on it.`
             : "Joining with this code leaves the workshop you're in now on this device.",
         choices: [{ label: "Join the workshop", value: true, tone: "primary" }],
         cancel: false,
@@ -192,15 +193,7 @@ export function joinPage({ root }: PageContext): Page {
       if (!ok || signal.aborted) return;
       // The code that keeps workshops on this device loads only when someone signed in joins with a code.
       const { confirmLeavingUnsynced } = await import("../../app/session.ts");
-      if (
-        !(await confirmLeavingUnsynced(
-          "This device has changes that haven't synced yet. Join anyway?",
-          "Join anyway",
-          previous,
-        ))
-      ) {
-        return;
-      }
+      if (!(await confirmLeavingUnsynced("join", previous))) return;
     }
     const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
     if (button) button.disabled = true;

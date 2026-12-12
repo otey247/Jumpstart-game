@@ -324,8 +324,10 @@
   gap: 4px 10px;
   font-size: 15px;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 .code-label {
+  min-width: 0;
   font-weight: 400;
   color: var(--muted);
 }
@@ -354,6 +356,9 @@
 }
 .code-more {
   align-self: flex-start;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
 }
 .mem-list {
   display: flex;
@@ -490,8 +495,9 @@
   right: 18px;
 }
 
-/* ---------- the recovery notice ---------- */
-.recovery-notice {
+/* ---------- the recovery notice, and the storage notice beside it ---------- */
+.recovery-notice,
+.storage-notice {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -504,7 +510,8 @@
   box-shadow: var(--shadow-md);
 }
 /* In a companion view's column: the companion's main has no padding of its own. */
-.recovery-notice--view {
+.recovery-notice--view,
+.storage-notice--view {
   width: calc(100% - 56px);
   max-width: 1664px;
   margin: 20px auto 0;
@@ -531,7 +538,8 @@
   gap: 6px;
 }
 @media (max-width: 959px) {
-  .recovery-notice--view {
+  .recovery-notice--view,
+  .storage-notice--view {
     width: calc(100% - 40px);
     margin-top: 16px;
   }

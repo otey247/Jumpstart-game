@@ -26,6 +26,14 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Whether a request failed because the server is away: nothing answered (no network), or the answer was 502, 503,
+ * or 504, which the platform gives while the server restarts and the server gives while it can't reach its
+ * database. A device that keeps the workshop then carries on from its own copy. Any other answer is the server's.
+ */
+export const serverAway = (err: unknown): boolean =>
+  err instanceof ApiError && (err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504);
+
 export const NETWORK_MESSAGE = "Can't reach the workshop server. Check the connection and try again.";
 const FALLBACK: Record<number, string> = {
   401: "Sign in again to continue.",

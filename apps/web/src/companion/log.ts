@@ -28,14 +28,18 @@ import { signInAgainHref } from "../app/auth.ts";
 import {
   ALT,
   IC,
+  bdi,
   byId,
+  cardBackHtml,
   cardHtml,
   darkTile,
   esc,
   fieldValue,
   fmtTime,
   keepFocus,
+  keyHint,
   lensTile,
+  plain,
   plural,
   setFieldValue,
   zoneName,
@@ -436,7 +440,7 @@ export function renderLog(): void {
             <label class="check"><input type="checkbox" id="f-conf" data-fk="f-conf"> Confidential</label>
             <div class="save-row">
               <p class="error" id="f-error" role="alert"></p>
-              <button type="submit" class="btn btn-primary" id="f-save" data-fk="f-save">Save <kbd>Enter</kbd></button>
+              <button type="submit" class="btn btn-primary" id="f-save" data-fk="f-save" aria-keyshortcuts="Enter">Save ${keyHint("Enter")}</button>
             </div>
           </div>
         </div>
@@ -444,7 +448,7 @@ export function renderLog(): void {
       </section>
       <div class="log-side">
         <section class="panel recent" aria-labelledby="recent-h">
-          <div class="panel-head" style="margin:0"><h2 id="recent-h">${esc(t.name)}: latest</h2><button type="button" class="btn btn-secondary" data-act="undo" data-fk="undo-log">${IC.undo}Undo last</button></div>
+          <div class="panel-head" style="margin:0"><h2 id="recent-h" class="user-text">${bdi(t.name)}: latest</h2><button type="button" class="btn btn-secondary" data-act="undo" data-fk="undo-log">${IC.undo}Undo last</button></div>
           <ol class="recent-list" id="recent-list" data-scroll-key="recent"></ol>
         </section>
         <div id="log-inbox"></div>
@@ -480,10 +484,10 @@ function renderLogTables(): void {
   const tables = writableTables();
   box.innerHTML =
     tables.length > 1
-      ? `<span class="label" id="lt-l">Table</span><div class="seg" role="radiogroup" aria-labelledby="lt-l">${tables.map((x) => `<button type="button" role="radio" aria-checked="${x.id === t.id}" tabindex="${x.id === t.id ? 0 : -1}" data-act="log-table" data-id="${esc(x.id)}" data-fk="lt-${esc(x.id)}">${esc(x.name)}</button>`).join("")}</div>`
-      : `<span class="label">Table</span><p style="font-weight:700;font-size:17px">${esc(t.name)}</p>`;
+      ? `<span class="label" id="lt-l">Table</span><div class="seg seg--names" role="radiogroup" aria-labelledby="lt-l">${tables.map((x) => `<button type="button" role="radio" aria-checked="${x.id === t.id}" tabindex="${x.id === t.id ? 0 : -1}" data-act="log-table" data-id="${esc(x.id)}" data-fk="lt-${esc(x.id)}">${bdi(x.name)}</button>`).join("")}</div>`
+      : `<span class="label">Table</span><p class="log-table-name">${bdi(t.name)}</p>`;
   const h = byId("recent-h");
-  if (h) h.textContent = `${t.name}: latest`;
+  if (h) h.innerHTML = `${bdi(t.name)}: latest`;
 }
 
 function renderPicker(): void {
@@ -547,7 +551,7 @@ export function renderComposeCard(): void {
   const vw = window.innerWidth || 1440;
   const z = vw < 1360 && vw >= 700 ? 0.8 : 1;
   box.style.width = vw >= 700 ? `${Math.round(242 * z)}px` : "";
-  box.innerHTML = cardHtml(key ?? "back", z) + (cap ? `<p class="compose-cap">${cap}</p>` : "");
+  box.innerHTML = (key ? cardHtml(key, z) : cardBackHtml(z)) + (cap ? `<p class="compose-cap">${cap}</p>` : "");
 }
 
 export function textLabels(): [string, string] {
@@ -582,7 +586,7 @@ export function syncCompose(): void {
     title = `<span class="ttl">No card selected</span>`;
   }
   if (l.card || l.action)
-    title += `<button type="button" class="btn btn-ghost" data-act="clear-card" data-fk="clear-card" style="margin-left:auto;padding:0 10px">Clear <kbd>Esc</kbd></button>`;
+    title += `<button type="button" class="btn btn-ghost" data-act="clear-card" data-fk="clear-card" aria-keyshortcuts="Escape" style="margin-left:auto;padding:0 10px">Clear ${keyHint("Esc")}</button>`;
   const set = (id: string, html: string): void => {
     const el = byId(id);
     if (el) el.innerHTML = html;
@@ -617,7 +621,10 @@ export function syncCompose(): void {
       "f-link",
       `<option value="">${none}</option>` +
         cands
-          .map((e) => `<option value="${esc(e.id)}" ${e.id === l.link ? "selected" : ""}>${esc(linkLabel(e))}</option>`)
+          .map(
+            (e) =>
+              `<option value="${esc(e.id)}" ${e.id === l.link ? "selected" : ""}>${esc(plain(linkLabel(e)))}</option>`,
+          )
           .join(""),
     );
     if (!cands.some((e) => e.id === l.link)) l.link = "";
@@ -660,7 +667,7 @@ export function syncCompose(): void {
     "f-outcome",
     OUTCOMES.map(
       (o, i) =>
-        `<button type="button" role="radio" aria-checked="${o.id === l.outcome}" tabindex="${o.id === l.outcome ? 0 : -1}" data-act="outcome" data-id="${o.id}" data-fk="oc-${o.id}" aria-keyshortcuts="Alt+${i + 1}">${esc(o.label)} <kbd>${ALT}+${i + 1}</kbd></button>`,
+        `<button type="button" role="radio" aria-checked="${o.id === l.outcome}" tabindex="${o.id === l.outcome ? 0 : -1}" data-act="outcome" data-id="${o.id}" data-fk="oc-${o.id}" aria-keyshortcuts="Alt+${i + 1}">${esc(o.label)} ${keyHint(`${ALT}+${i + 1}`)}</button>`,
     ).join(""),
   );
   // number tag
@@ -701,9 +708,9 @@ function recentItemHtml(e: Entry): string {
   const typeText = typeLabel(e) || typeName(e.type);
   // An action note's code is the action name; don't repeat it as the type.
   const kind = typeText === code ? "" : typeText;
-  return `<li class="ri"><button type="button" class="ri-main" data-act="edit" data-id="${esc(e.id)}" data-fk="ri-${esc(e.id)}" aria-label="Edit ${esc([code, kind].filter(Boolean).join(" "))}: ${esc(shortText(e.text, 80))}">
+  return `<li class="ri"><button type="button" class="ri-main" data-act="edit" data-id="${esc(e.id)}" data-fk="ri-${esc(e.id)}" aria-label="Edit ${esc([code, kind].filter(Boolean).join(" "))}: ${esc(plain(shortText(e.text, 80)))}">
     <span class="ri-top">${zoneTile(zoneOf(e), 20)}<b>${esc(code || kind)}</b>${code && kind ? `<span>${esc(kind)}</span>` : ""}<span class="tm">${esc(fmtTime(e.at))}</span></span>
-    <span class="ri-text">${e.text ? esc(e.text) : `<span class="muted">No text</span>`}</span>
+    <span class="ri-text" dir="auto">${e.text ? esc(plain(e.text)) : `<span class="muted">No text</span>`}</span>
     ${meta.length ? `<span class="ri-meta">${meta.join(" · ")}</span>` : ""}
   </button><button type="button" class="icon-btn" data-act="star" data-id="${esc(e.id)}" aria-pressed="${e.starred}" aria-label="${e.starred ? "Remove star" : "Star as a best answer"}" data-fk="rs-${esc(e.id)}">${e.starred ? IC.starOn : IC.star}</button></li>`;
 }

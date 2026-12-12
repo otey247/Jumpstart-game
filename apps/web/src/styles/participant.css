@@ -61,6 +61,21 @@
   overflow-wrap: anywhere;
 }
 
+/* An archived workshop says so under the person's table, on every tab. */
+.pv-archived {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 500;
+}
+.pv-archived .ic {
+  width: 18px;
+  height: 18px;
+}
+
 /* The broadcast banner lines up with the header and the clock. */
 .pv-top + .banner {
   padding-left: 14px;
@@ -182,9 +197,10 @@
 .pv-main :is(a, button, input, select, textarea, [tabindex]) {
   scroll-margin-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
 }
-/* On a touch screen the on-screen keyboard needs the room while someone types; the tabs come back after. */
+/* On a touch screen the on-screen keyboard needs the room while someone types; the tabs come back after. (Text
+   that can only be read brings up no keyboard, and the tabs stay.) */
 @media (pointer: coarse) {
-  body:has(.pv-main textarea:focus) .pv-tabs {
+  body:has(.pv-main textarea:focus:not([readonly])) .pv-tabs {
     display: none;
   }
 }

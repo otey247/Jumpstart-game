@@ -3,10 +3,14 @@
 // none stay small.
 
 import type { UndoRecord } from "./feedback.ts";
-import { $$, esc } from "./basics.ts";
+import { $$, bdi, esc, plain, sentenceHtml } from "./basics.ts";
 
 /** What a screen reader hears when a facilitator's banner goes up or changes, on every screen. */
-export const bannerAnnouncement = (text: string): string => `Message for the room: ${text}`;
+export const bannerAnnouncement = (text: string): string => `Message for the room: ${plain(text)}`;
+
+/** The banner's content on every screen: the message, and who posted it. */
+export const bannerHtml = (text: string, by: string): string =>
+  `<span class="banner-text">${bdi(text)}</span>${by ? `<span class="banner-by">${bdi(by)}</span>` : ""}`;
 
 /** What waits to be read out in each live region. */
 const saying = new Map<string, { box: HTMLElement; text: string }>();
@@ -18,10 +22,14 @@ const saying = new Map<string, { box: HTMLElement; text: string }>();
  */
 export type LiveRegion = "sr-status" | "sr-timer" | "sr-notice";
 
-/** Read a message out through a live region. A message that comes while another waits replaces it. */
-export function announce(msg: string, el: LiveRegion = "sr-status"): void {
+/**
+ * Read a message out through a live region. A message that comes while another waits replaces it. It is read as
+ * plain text: nothing in it sets a direction.
+ */
+export function announce(message: string, el: LiveRegion = "sr-status"): void {
   const box = document.getElementById(el);
   if (!box) return;
+  const msg = plain(message);
   const waiting = saying.get(el);
   if (waiting && waiting.box === box) {
     waiting.text = msg;
@@ -51,6 +59,15 @@ export function dropUndoToasts(rec: UndoRecord): void {
   });
 }
 
+/**
+ * How long a toast stays: long enough to read. A short one keeps the time it always had; a longer one (the result of
+ * a merge, say) gets more for every character past what the short time covers, up to half a minute.
+ */
+export function toastMs(msg: string, action: boolean): number {
+  const base = action ? 6500 : 3200;
+  return Math.min(30_000, base + Math.max(0, msg.length - 45) * 60);
+}
+
 export function toast(msg: string, action?: ToastAction): void {
   const box = document.getElementById("toasts");
   if (!box) return;
@@ -59,7 +76,7 @@ export function toast(msg: string, action?: ToastAction): void {
   const t = document.createElement("div");
   t.className = action ? "toast has-action" : "toast";
   if (action?.rec) toastRecs.set(t, action.rec);
-  t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button type="button">${esc(action.label)}</button>` : ""}`;
+  t.innerHTML = `<span>${sentenceHtml(msg)}</span>${action ? `<button type="button">${esc(action.label)}</button>` : ""}`;
   if (action) {
     t.querySelector("button")?.addEventListener("click", () => {
       action.fn();
@@ -69,7 +86,7 @@ export function toast(msg: string, action?: ToastAction): void {
   box.appendChild(t);
   while (box.children.length > 3) box.firstElementChild?.remove();
   announce(action ? `${msg}. ${action.label} is available.` : msg);
-  setTimeout(() => t.remove(), action ? 6500 : 3200);
+  setTimeout(() => t.remove(), toastMs(msg, action !== undefined));
 }
 
 /** A message to show once the next workshop opens (after a new, duplicated, or deleted workshop). */

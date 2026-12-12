@@ -6,14 +6,19 @@ import { IndexeddbPersistence } from "y-indexeddb";
 import type * as Y from "yjs";
 import { randomToken } from "@gt/model";
 import { hasPending, noPending, parsePending, pendingText, type Pending } from "./pending.ts";
-import { PENDING_KEY, UNSYNCED_KEY, deleteDatabase, forgetTabs, keptValues, tabOf } from "./persistence.ts";
+import { PENDING_KEY, UNSYNCED_KEY, deleteDatabase, forgetTabs, keptValues, tabOf, writeMarks } from "./persistence.ts";
 
-/** What the store says about a kept document whose database another tab deleted. */
+/** What the store says about a kept document whose database another tab deleted, or that the device won't keep. */
 export interface KeepingHooks {
   /** Another tab deleted the database: nothing of the document is kept on this device for now. */
   lost?(): void;
   /** Whether a change made here now should keep the document on this device again. */
   keepAgain?(): boolean;
+  /**
+   * Whether the device keeps what this document marks changed: false when a write to its database failed (the device
+   * is full, or the browser refuses to store anything), true again once one went through.
+   */
+  keeping?(ok: boolean): void;
 }
 
 /** One document kept on this device. */
@@ -29,6 +34,8 @@ export class DocPersistence {
   private detached = false;
   private unsyncedNow = false;
   private pendingNow: Pending | null = null;
+  /** The last write of a mark or a list failed: the device isn't keeping this document's changes. */
+  private failing = false;
   /** The name this tab keeps its flag and list under. */
   private readonly tab = `:${randomToken(12)}`;
   /**
@@ -70,9 +77,37 @@ export class DocPersistence {
       // A browser that refuses IndexedDB (some private modes) rejects here; the document then just isn't kept.
       () => {
         this.ok = false;
+        if (this.unsyncedNow) this.wrote(p, false);
       },
     );
     return p;
+  }
+
+  /** Whether the device keeps this document's changes, as far as the last write of a mark or a list says. */
+  get keeps(): boolean {
+    return !this.failing;
+  }
+
+  private wrote(p: IndexeddbPersistence, ok: boolean): void {
+    // A write to a database this tab closed, or another tab deleted, fails for that reason, not for the device's.
+    if (p !== this.p || this.stopped || this.detached || this.failing === !ok) return;
+    this.failing = !ok;
+    this.hooks.keeping?.(ok);
+  }
+
+  /**
+   * Write this tab's marks and lists, and delete others, in one transaction of its own. y-indexeddb's own set() and
+   * del() resolve as the request succeeds, before the transaction is through, and a full device can fail it only
+   * then. The same failure takes the document's updates with it, so this is how the store learns of both.
+   */
+  private write(puts: ReadonlyArray<[string, string]>, dels: readonly string[] = []): Promise<void> {
+    const p = this.p;
+    return p._db
+      .then((db) => writeMarks(db, puts, dels))
+      .then(
+        () => this.wrote(p, true),
+        () => this.wrote(p, false),
+      );
   }
 
   private lost(p: IndexeddbPersistence): void {
@@ -89,8 +124,10 @@ export class DocPersistence {
     if (!this.detached || this.stopped || !this.hooks.keepAgain?.()) return;
     this.detached = false;
     this.p = this.open();
-    if (this.unsyncedNow) this.p.set(this.key(UNSYNCED_KEY), randomToken(8)).catch(() => undefined);
-    if (this.pendingNow) this.p.set(this.key(PENDING_KEY), pendingText(this.pendingNow)).catch(() => undefined);
+    const puts: Array<[string, string]> = [];
+    if (this.unsyncedNow) puts.push([this.key(UNSYNCED_KEY), randomToken(8)]);
+    if (this.pendingNow) puts.push([this.key(PENDING_KEY), pendingText(this.pendingNow)]);
+    if (puts.length) void this.write(puts);
   }
 
   private key(key: string): string {
@@ -124,23 +161,28 @@ export class DocPersistence {
   /**
    * Mark that the document holds unconfirmed changes, anew with every change, or (false) that the server confirmed
    * everything it holds. A new mark keeps the list again too: another tab that read an older mark never takes this
-   * change for one it confirmed, and forgets neither. Best effort.
+   * change for one it confirmed, and forgets neither. A write the device refuses is reported through `keeping`.
    */
   markUnsynced(value: boolean): void {
     this.unsyncedNow = value;
     if (value) this.keepAgain();
-    if (!this.ok || this.detached) return;
+    if (this.detached) return;
+    if (!this.ok) {
+      if (value) this.wrote(this.p, false);
+      return;
+    }
     if (!value) {
       this.forget().catch(() => undefined);
       return;
     }
-    this.p.set(this.key(UNSYNCED_KEY), randomToken(8)).catch(() => undefined);
+    const puts: Array<[string, string]> = [[this.key(UNSYNCED_KEY), randomToken(8)]];
     const list = this.pendingNow;
-    if (list && hasPending(list)) this.p.set(this.key(PENDING_KEY), pendingText(list)).catch(() => undefined);
+    if (list && hasPending(list)) puts.push([this.key(PENDING_KEY), pendingText(list)]);
+    void this.write(puts);
   }
 
   private async forget(): Promise<void> {
-    const own = this.p.del(this.key(UNSYNCED_KEY));
+    const own = this.write([], [this.key(UNSYNCED_KEY)]);
     await this.seen;
     const theirs = new Map(this.others);
     this.others.clear();
@@ -175,13 +217,12 @@ export class DocPersistence {
     return union;
   }
 
-  /** Keep this tab's list of unconfirmed changes, or (null) forget it. Best effort. */
+  /** Keep this tab's list of unconfirmed changes, or (null) forget it. */
   savePending(p: Pending | null): void {
     this.pendingNow = p;
     if (p) this.keepAgain();
     if (!this.ok || this.detached) return;
-    const op = p ? this.p.set(this.key(PENDING_KEY), pendingText(p)) : this.p.del(this.key(PENDING_KEY));
-    op.catch(() => undefined);
+    void (p ? this.write([[this.key(PENDING_KEY), pendingText(p)]]) : this.write([], [this.key(PENDING_KEY)]));
   }
 
   /** Stop keeping the document; what is stored stays. */

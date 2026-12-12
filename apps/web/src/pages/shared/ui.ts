@@ -1,14 +1,14 @@
 // What the pages outside a workshop share: the small app bar, page titles and live regions, and dates. Dialogs and
 // files are in dialog.ts (sign-out uses them too).
 
-import { esc } from "../../companion/basics.ts";
+import { bdi, esc, plain, sentenceHtml } from "../../companion/basics.ts";
 import { toast } from "../../companion/notify.ts";
 import { displayNameOf, type Me } from "../../store/remote/me.ts";
 
 export { chooseDialog, confirmDialog, readFileText, saveFile, type DialogChoice } from "./dialog.ts";
 
 export function setTitle(text: string): void {
-  document.title = text ? `${text} · Ground Truth` : "Ground Truth";
+  document.title = text ? `${plain(text)} · Ground Truth` : "Ground Truth";
 }
 
 /** The live regions and toast stack that announce() and toast() write to. */
@@ -25,7 +25,7 @@ const ROLE_WORD: Readonly<Record<string, string>> = {
 /** The app bar: the game's mark, who is signed in, and sign out. */
 export function appBarHtml(me: Me | null): string {
   const who = me
-    ? `<span class="appbar-who"><span class="appbar-name">${esc(displayNameOf(me))}</span> <span class="appbar-role">${esc(
+    ? `<span class="appbar-who"><span class="appbar-name">${bdi(displayNameOf(me))}</span> <span class="appbar-role">${esc(
         me.kind === "staff" ? (me.isAdmin ? "Staff, admin" : "Staff") : (ROLE_WORD[me.role] ?? ""),
       )}</span></span>
     <button type="button" class="btn btn-secondary appbar-out" data-act="sign-out">Sign out</button>`
@@ -74,8 +74,8 @@ export function checkedValue(root: ParentNode, name: string): string | null {
 export function statePageHtml(title: string, body: string, link: { href: string; label: string } | null): string {
   return `<main class="page" id="main" tabindex="-1">
   <section class="panel" aria-labelledby="page-h">
-    <h1 id="page-h">${esc(title)}</h1>
-    <p>${esc(body)}</p>
+    <h1 id="page-h">${sentenceHtml(title)}</h1>
+    <p>${sentenceHtml(body)}</p>
     ${link ? `<div><a class="btn btn-primary" href="${esc(link.href)}">${esc(link.label)}</a></div>` : ""}
   </section>
 </main>`;

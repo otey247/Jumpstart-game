@@ -30,8 +30,6 @@ vi.mock("../src/app/session.ts", () => ({
   signOut: vi.fn(() => Promise.resolve()),
   hostedHub: vi.fn(),
   hostedStores: vi.fn(),
-  unsyncedStores: vi.fn(() => []),
-  downloadUnsynced: vi.fn(),
   confirmLeavingUnsynced: vi.fn(() => Promise.resolve(true)),
   clearDevice: vi.fn(() => Promise.resolve()),
 }));

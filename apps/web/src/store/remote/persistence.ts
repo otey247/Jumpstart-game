@@ -33,6 +33,23 @@ export function idbAvailable(): boolean {
   return typeof indexedDB !== "undefined" && indexedDB !== null;
 }
 
+let askedToPersist = false;
+
+/**
+ * Ask the browser, once per page, to keep what this device stores for the workshop when the device runs short of
+ * space (it may clear a site's data otherwise). A browser that doesn't offer this, or says no, changes nothing.
+ */
+export function askToPersist(): void {
+  if (askedToPersist) return;
+  askedToPersist = true;
+  try {
+    const storage = typeof navigator === "undefined" ? undefined : navigator.storage;
+    if (storage && typeof storage.persist === "function") storage.persist().catch(() => undefined);
+  } catch {
+    // Not offered here.
+  }
+}
+
 /** The flag a kept document's database holds while it has changes the server has not confirmed. */
 export const UNSYNCED_KEY = "unsynced";
 /** The list of those changes, kept beside the flag. */
@@ -69,6 +86,32 @@ export function keptValues(db: IDBDatabase): Promise<Array<[IDBValidKey, unknown
     };
     req.onerror = () => reject(req.error ?? new Error("IndexedDB request failed"));
   });
+}
+
+/** Resolves once a transaction is through, and rejects when it failed or was aborted (a full device aborts it). */
+function committed(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error("IndexedDB refused"));
+    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB refused"));
+  });
+}
+
+/**
+ * Write values into a kept document's own store, and delete others, in one transaction. Resolves once it is through:
+ * a device that is full can accept each request and still refuse the transaction.
+ */
+export function writeMarks(
+  db: IDBDatabase,
+  puts: ReadonlyArray<[string, string]>,
+  dels: readonly string[] = [],
+): Promise<void> {
+  const tx = db.transaction(CUSTOM_STORE, "readwrite");
+  const done = committed(tx);
+  const store = tx.objectStore(CUSTOM_STORE);
+  for (const [key, value] of puts) store.put(value, key);
+  for (const key of dels) store.delete(key);
+  return done;
 }
 
 /** Delete these tabs' flags and lists from a kept document's own store, each only while its flag is as given. */
@@ -175,21 +218,32 @@ function keptUnsynced(name: string): Promise<boolean> {
 }
 
 /**
+ * The documents this device keeps for a person that hold changes the server has not confirmed, by workshop: the
+ * names of their databases, open or not, in this tab or another. Signing out would delete them.
+ */
+export async function unsyncedDatabases(personId: string): Promise<Map<string, string[]>> {
+  const found = new Map<string, string[]>();
+  if (!idbAvailable()) return found;
+  const prefix = `${personPrefix(personId)}ws:`;
+  const names = (await personDatabases(personId)).filter((n) => n.startsWith(prefix)).sort();
+  await Promise.all(
+    names.map(async (name) => {
+      const workshopId = name.slice(prefix.length).split(":")[0] ?? "";
+      if (!isId(workshopId) || !(await keptUnsynced(name))) return;
+      const list = found.get(workshopId);
+      if (list) list.push(name);
+      else found.set(workshopId, [name]);
+    }),
+  );
+  return found;
+}
+
+/**
  * The workshops this device keeps for a person whose documents hold changes the server has not confirmed, open or
  * not, in this tab or another: what signing out would delete.
  */
 export async function unsyncedWorkshops(personId: string): Promise<string[]> {
-  if (!idbAvailable()) return [];
-  const prefix = `${personPrefix(personId)}ws:`;
-  const found = new Set<string>();
-  const names = (await personDatabases(personId)).filter((n) => n.startsWith(prefix));
-  await Promise.all(
-    names.map(async (name) => {
-      const workshopId = name.slice(prefix.length).split(":")[0] ?? "";
-      if (isId(workshopId) && (await keptUnsynced(name))) found.add(workshopId);
-    }),
-  );
-  return [...found].sort();
+  return [...(await unsyncedDatabases(personId)).keys()].sort();
 }
 
 // ---------------------------------------------------------------- recovery copies
@@ -250,16 +304,57 @@ async function tidy(store: IDBObjectStore, workshopId: string): Promise<boolean>
 
 /**
  * Keep a recovery copy for a workshop: a copy with the same savedAt is replaced (changes collect in one copy until it
- * is downloaded). Resolves whether any copy of the workshop is still not downloaded. Rejects when IndexedDB is not
- * available.
+ * is downloaded). Resolves, once the device has it, whether any copy of the workshop is still not downloaded. Rejects
+ * when IndexedDB is not available or the device won't keep the copy (it is full, say).
  */
 export async function saveRecoveryCopy(personId: string, workshopId: string, copy: RecoveryCopy): Promise<boolean> {
   if (!idbAvailable()) throw new Error("IndexedDB is not available");
   const db = await openRecovery(personId);
   try {
-    const store = db.transaction(COPIES, "readwrite").objectStore(COPIES);
+    const tx = db.transaction(COPIES, "readwrite");
+    const through = committed(tx);
+    // Reported below; a request that fails first must not leave this one unheard.
+    through.catch(() => undefined);
+    const store = tx.objectStore(COPIES);
     await done(store.put(copy, copyKey(workshopId, copy.savedAt)));
-    return await tidy(store, workshopId);
+    const waiting = await tidy(store, workshopId);
+    await through;
+    return waiting;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Whether the device holds everything `copy` holds for a workshop, read back from its copies (two tabs' copies can
+ * have been merged into one under another name since it was kept). What a document held unconfirmed is deleted from
+ * the device only after this says its copy is there.
+ */
+export async function holdsCopy(personId: string, workshopId: string, copy: RecoveryCopy): Promise<boolean> {
+  if (!idbAvailable()) return false;
+  let db: IDBDatabase;
+  try {
+    db = await openRecovery(personId);
+  } catch {
+    return false;
+  }
+  try {
+    const copies = await copiesIn(db.transaction(COPIES, "readonly").objectStore(COPIES), workshopId);
+    const notes = new Set<string>();
+    const tables = new Set<string>();
+    let meta = false;
+    for (const [, c] of copies) {
+      for (const e of c.backup.workshop.entries) if (c.held.entries.includes(e.id)) notes.add(e.id);
+      for (const id of c.held.tables) tables.add(id);
+      meta ||= c.held.meta;
+    }
+    return (
+      copy.held.entries.every((id) => notes.has(id)) &&
+      copy.held.tables.every((id) => tables.has(id)) &&
+      (meta || !copy.held.meta)
+    );
+  } catch {
+    return false;
   } finally {
     db.close();
   }
@@ -373,6 +468,49 @@ export async function newestRecoveryCopy(
   } finally {
     db.close();
   }
+}
+
+/**
+ * Every recovery copy this device keeps for a person, by workshop, oldest first: what the device itself says, whatever
+ * the list of copies not downloaded yet names (two tabs writing that list at once can drop a name from it). Never
+ * creates the database, and merges nothing.
+ */
+export async function recoveryCopies(personId: string): Promise<Map<string, RecoveryCopy[]>> {
+  const out = new Map<string, RecoveryCopy[]>();
+  if (!idbAvailable()) return out;
+  const db = await new Promise<IDBDatabase | null>((resolve) => {
+    let req: IDBOpenDBRequest;
+    try {
+      req = indexedDB.open(recoveryDbName(personId));
+    } catch {
+      resolve(null);
+      return;
+    }
+    // No copy was ever kept: opening would make an empty database.
+    req.onupgradeneeded = () => req.transaction?.abort();
+    req.onerror = () => resolve(null);
+    req.onblocked = () => resolve(null);
+    req.onsuccess = () => resolve(req.result);
+  });
+  if (!db) return out;
+  try {
+    if (!db.objectStoreNames.contains(COPIES)) return out;
+    const store = db.transaction(COPIES, "readonly").objectStore(COPIES);
+    const keys = (await done(store.getAllKeys())).map(String).sort();
+    for (const key of keys) {
+      const workshopId = key.split("|")[0] ?? "";
+      const copy = isId(workshopId) ? copyOf(await done(store.get(key))) : null;
+      if (!copy) continue;
+      const list = out.get(workshopId);
+      if (list) list.push(copy);
+      else out.set(workshopId, [copy]);
+    }
+  } catch {
+    // What could be read is returned.
+  } finally {
+    db.close();
+  }
+  return out;
 }
 
 /**

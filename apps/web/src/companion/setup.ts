@@ -5,7 +5,7 @@
 import { CHALLENGE, LENS, SESSION, SESSIONS, deckSize, isSessionId, str, typeset, type WriteOnLine } from "@gt/content";
 import { LIMITS, isoDate, newId, nowIso, todayIso, type OfflineWorkshop } from "@gt/model";
 import { StoreError, type StoreMode } from "../store/types.ts";
-import { $, $$, IC, byId, esc, lensTile, plural, setHtml } from "./dom.ts";
+import { $, $$, IC, bdi, byId, esc, isolated, lensTile, plain, plural, setHtml } from "./dom.ts";
 import { announce, carryToast, toast } from "./notify.ts";
 import { confirmDialog } from "./dialogs.ts";
 import { fitChallengeCard } from "./challenge-card.ts";
@@ -159,10 +159,10 @@ export function renderSetup(): void {
       const players = canWriteTableId(t.id);
       const here = tablePresence(t.id);
       const move = fac
-        ? `<div class="trow-move"><button type="button" class="icon-btn" data-act="move-table" data-id="${esc(t.id)}" data-dir="-1" aria-label="Move ${esc(t.name)} up" data-fk="mu-${esc(t.id)}"${i === 0 || pending === "removing" ? " disabled" : ""}>${IC.up}</button><button type="button" class="icon-btn" data-act="move-table" data-id="${esc(t.id)}" data-dir="1" aria-label="Move ${esc(t.name)} down" data-fk="md-${esc(t.id)}"${i === n - 1 || pending === "removing" ? " disabled" : ""}>${IC.down}</button></div>`
+        ? `<div class="trow-move"><button type="button" class="icon-btn" data-act="move-table" data-id="${esc(t.id)}" data-dir="-1" aria-label="Move ${esc(plain(t.name))} up" data-fk="mu-${esc(t.id)}"${i === 0 || pending === "removing" ? " disabled" : ""}>${IC.up}</button><button type="button" class="icon-btn" data-act="move-table" data-id="${esc(t.id)}" data-dir="1" aria-label="Move ${esc(plain(t.name))} down" data-fk="md-${esc(t.id)}"${i === n - 1 || pending === "removing" ? " disabled" : ""}>${IC.down}</button></div>`
         : "";
       const remove = fac
-        ? `<button type="button" class="icon-btn" data-act="remove-table" data-id="${esc(t.id)}" aria-label="Remove ${esc(t.name)}" ${n < 2 || pending === "removing" ? "disabled" : ""} data-fk="rt-${esc(t.id)}">${IC.trash}</button>`
+        ? `<button type="button" class="icon-btn" data-act="remove-table" data-id="${esc(t.id)}" aria-label="Remove ${esc(plain(t.name))}" ${n < 2 || pending === "removing" ? "disabled" : ""} data-fk="rt-${esc(t.id)}">${IC.trash}</button>`
         : "";
       return `
     <div class="trow${fac ? " trow--move" : ""}" data-table="${esc(t.id)}">
@@ -194,7 +194,7 @@ export function renderSetup(): void {
     <div class="setup-grid">
       <aside class="panel ws-list" aria-labelledby="wsl-h">
         <h2 id="wsl-h">Workshops</h2>
-        <div class="ws-items">${items.map((x) => `<button type="button" class="ws-item" data-act="switch-ws" data-id="${esc(x.id)}" data-fk="wsi-${esc(x.id)}" aria-current="${x.id === w.id}"><span class="t">${esc(workshopTitle(x.client))}</span><span class="s">${esc(wsSummaryParts({ ...x, notes: null }).join(" · "))}${x.notes === null ? "" : `<br>${esc(plural(x.notes, "note"))}`}</span></button>`).join("")}</div>
+        <div class="ws-items">${items.map((x) => `<button type="button" class="ws-item" data-act="switch-ws" data-id="${esc(x.id)}" data-fk="wsi-${esc(x.id)}" aria-current="${x.id === w.id}"><span class="t">${bdi(workshopTitle(x.client))}</span><span class="s">${esc(wsSummaryParts({ ...x, notes: null }).join(" · "))}${x.notes === null ? "" : `<br>${esc(plural(x.notes, "note"))}`}</span></button>`).join("")}</div>
         ${
           canCreate || canImport
             ? `<div class="stack ws-list-actions" style="gap:8px">
@@ -231,7 +231,7 @@ export function renderSetup(): void {
             ? `
         <section class="panel" aria-labelledby="uc-h">
           <div class="panel-head"><div><h2 id="uc-h">${esc(CHALLENGE.back.title)}</h2><p class="sub">${esc(typeset(s.challengeNote ?? ""))}</p></div></div>
-          ${w.tables.length > 1 ? `<div class="seg" role="radiogroup" aria-label="Table" style="margin-bottom:18px">${w.tables.map((t) => `<button type="button" role="radio" aria-checked="${t.id === ucTable.id}" tabindex="${t.id === ucTable.id ? 0 : -1}" data-act="uc-table" data-id="${esc(t.id)}" data-fk="uc-${esc(t.id)}">${esc(t.name)}</button>`).join("")}</div>` : ""}
+          ${w.tables.length > 1 ? `<div class="seg seg--names" role="radiogroup" aria-label="Table" style="margin-bottom:18px">${w.tables.map((t) => `<button type="button" role="radio" aria-checked="${t.id === ucTable.id}" tabindex="${t.id === ucTable.id ? 0 : -1}" data-act="uc-table" data-id="${esc(t.id)}" data-fk="uc-${esc(t.id)}">${bdi(t.name)}</button>`).join("")}</div>` : ""}
           ${canWriteTableId(ucTable.id) ? "" : reasonHtml(lockText() ?? "Only facilitators and this table’s scribes can change its use case.")}
           <div class="chal">
             <div><p class="guidance">${esc(typeset(CHALLENGE.back.guidance))}</p><div class="chal-lines">${challengeLinesHtml(CHALLENGE.back.lines, ucTable.useCase, "usecase", `data-table="${esc(ucTable.id)}"`, !canWriteTableId(ucTable.id))}</div></div>
@@ -273,7 +273,7 @@ export function onSetupInput(el: HTMLInputElement): boolean {
     const item = $$<HTMLElement>(".ws-item")
       .find((x) => x.dataset.id === w.id)
       ?.querySelector(".t");
-    if (item) item.textContent = workshopTitle(w.client);
+    if (item) item.innerHTML = bdi(workshopTitle(w.client));
     renderChallengePreview("front", true);
     renderChallengePreview("back", true);
     return true;
@@ -370,8 +370,8 @@ export async function removeTable(id: string): Promise<void> {
   const n = w.entries.filter((e) => e.table === id).length;
   if (n) {
     const ok = await confirmDialog({
-      title: `Remove ${t.name}?`,
-      body: `${plural(n, "note")} logged at ${t.name} will be removed with it.`,
+      title: `Remove ${isolated(t.name)}?`,
+      body: `${plural(n, "note")} logged at ${isolated(t.name)} will be removed with it.`,
       confirm: "Remove table and notes",
     });
     if (!ok) return;
@@ -411,7 +411,7 @@ export function switchWorkshop(id: string): void {
   if (id === c.store.workshopId) return;
   const target = (c.workshops ?? []).find((x) => x.id === id);
   if (!target) return;
-  carryToast(`Opened ${workshopTitle(target.client)}`);
+  carryToast(`Opened ${isolated(workshopTitle(target.client))}`);
   c.host.navigate(c.host.href(id, c.view));
 }
 
@@ -464,7 +464,7 @@ export async function deleteWorkshop(): Promise<void> {
   if (!c.store.capabilities.deleteWorkshop || !canChangeWorkshops()) return;
   const w = ws();
   const ok = await confirmDialog({
-    title: `Delete ${w.client || "this workshop"}?`,
+    title: `Delete ${isolated(w.client) || "this workshop"}?`,
     body: `This removes the workshop and its ${plural(w.entries.length, "note")} for everyone working on it. Download a backup first if you might need them.`,
     confirm: "Delete workshop",
   });

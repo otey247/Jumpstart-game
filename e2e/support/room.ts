@@ -108,7 +108,7 @@ export class StaffApi {
 
   async createCode(
     wid: string,
-    o: { kind: CodeKind; tableId?: string; expiresAt?: string; maxUses?: number },
+    o: { kind: CodeKind; tableId?: string; expiresAt?: string; maxUses?: number; label?: string },
   ): Promise<CodeDto & { code: string }> {
     const r = await this.call<{ code: CodeDto }>("POST", `/api/workshops/${wid}/codes`, o);
     if (!r.code.code) throw new Error("The new code came back without its text");
