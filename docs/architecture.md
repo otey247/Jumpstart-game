@@ -509,11 +509,11 @@ Every scenario below must pass, each on fresh workshops and in any order:
 
 ## Deployment
 
-- `Dockerfile`: multi-stage, `node:22-bookworm-slim`, `npm ci`, build, prune to production dependencies, run as the non-root `node` user, `HEALTHCHECK` on `/healthz`.
-- `docker-compose.yml`: the app and `postgres:16` for a full local stack.
+- `Dockerfile`: multi-stage on `node:22-bookworm-slim`, pinned by version and digest. `npm ci` and the build run in build stages. The runtime stage holds the server bundle, the web client's `dist`, the migrations, and only the server's production dependency tree, without type definitions, source maps, or test folders. npm, npx, Corepack, and Yarn are removed, and no file keeps a setuid or setgid bit. Files belong to root and are read-only to the `node` user (uid 1000) the server runs as. `HEALTHCHECK` calls `/healthz`; `STOPSIGNAL` is SIGTERM, and the server exits within 25 seconds of it.
+- `docker-compose.yml`: that image with `postgres:16.16-bookworm`, pinned by digest, for a full local stack on `127.0.0.1:8080` with development sign-in. The app container runs with a read-only root file system, `/tmp` as tmpfs, every capability dropped, and `no-new-privileges`.
 - `infra/azure/main.bicep`: Log Analytics, a Container Apps environment on a virtual network, the container app (one replica, external HTTPS ingress, health probes), Azure Container Registry, a user-assigned managed identity, Key Vault for secrets, and PostgreSQL Flexible Server 16 with private access and automated backups. Parameters for environment name, region, image, custom domain, and OIDC settings.
-- `.github/workflows/ci.yml`: install, content check, lint, typecheck, anti-style gate, unit, integration with a Postgres service, build, and end-to-end tests.
-- `.github/workflows/deploy.yml`: build and push the image, then deploy the Bicep template, through Azure OIDC federated credentials and a protected `production` environment.
+- `.github/workflows/ci.yml`: install, content check, lint, typecheck, anti-style gate, unit, integration with a Postgres service, build, and end-to-end tests. A container job lints the Dockerfile (hadolint) and the workflows (actionlint), builds and lints the Bicep templates, builds the image, checks that it runs as uid 1000 with no package manager and no setuid or setgid file, and starts it with `docker compose` until `/readyz` and the app shell answer.
+- `.github/workflows/deploy.yml`: build and push the image with an SBOM and provenance, then deploy the Bicep template, or only update the revision's image when the template and its variables have not changed, through Azure OIDC federated credentials and a protected `production` environment.
 
 ## Not in scope
 

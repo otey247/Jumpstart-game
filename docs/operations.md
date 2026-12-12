@@ -39,7 +39,7 @@ Outside the resource group
 
 The Key Vault, registry, and PostgreSQL names end in a hash of the resource group and environment name. Read them from the deployment outputs or with the commands below.
 
-`docker-compose.yml` runs the same image locally with PostgreSQL 16 and development sign-in on `http://localhost:8080`. Its header lists the steps.
+`docker-compose.yml` runs the same image on one machine, with its own PostgreSQL 16 and development sign-in on `http://localhost:8080`, reachable only from that machine. The app container runs with a read-only root file system, `/tmp` in memory, and every Linux capability dropped. The [README](../README.md#run-the-production-image-locally) has the commands.
 
 ### Shell variables
 
@@ -322,7 +322,7 @@ With `GT_DEPLOY_ON_PUSH` set to `true`, merging to `main` runs Deploy after appr
 2. Fingerprints `infra/azure` and the `GT_*` variables. If the fingerprint matches the tag on the container app, only the image changed and the workflow updates the revision's image. Otherwise it deploys the Bicep template with the new image, passing the database's current storage size so the template never asks for less than storage autogrow has added.
 3. Waits up to 15 minutes for the new revision to be healthy and for `/readyz` to answer 200 through the public host. On failure it prints the revision list and recent system logs, and the previous revision keeps serving.
 
-What people in a live session see: the new revision starts and migrates the database while the old one serves. Once its probes pass, traffic moves and the old revision gets SIGTERM, flushes pending document stores, and exits within 25 seconds. Every device reconnects within a few seconds; local edits sync on reconnect (verify in code: the client's reconnect and resync). Sessions survive because they live in PostgreSQL.
+What people in a live session see: the new revision starts and migrates the database while the old one serves. Once its probes pass, traffic moves and the old revision gets SIGTERM, stores pending documents, and exits within 25 seconds. Devices reconnect on their own: the first try comes about a second after the connection drops, and the wait between tries grows to at most 15 seconds. Each reconnect syncs in both directions, so edits made while a device was disconnected reach everyone. Sessions survive because they live in PostgreSQL.
 
 Rules that keep this safe:
 
@@ -557,7 +557,7 @@ Test a restore every quarter: restore to a new server, count rows in `workshops`
 | Logs: request paths, client IP addresses, errors; no note text, codes, or tokens                                          | 30 days (`logRetentionDays`)                                                                                                         | The platform                                                     |
 | Exports people downloaded; offline copies on facilitator and scribe devices                                               | Outside the service                                                                                                                  | The people who hold them; signing out clears a device            |
 
-`RETENTION_DAYS` sets a workshop's purge date when the workshop is created, and again when a facilitator changes the workshop date (verify in code: the realtime server mirrors the date into the database). Changing the variable does not move the purge dates of existing workshops; facilitators change those one workshop at a time.
+`RETENTION_DAYS` sets a workshop's purge date when the workshop is created. When a facilitator changes the workshop date, the purge date moves with it, unless a facilitator chose the deletion date or the new purge date would already have passed. Changing the variable does not move the purge dates of existing workshops; facilitators change those one workshop at a time.
 
 ### Delete one workshop on request
 

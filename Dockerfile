@@ -8,7 +8,7 @@
 #   manifests  package manifests only, so dependency layers rebuild only when dependencies change
 #   deps       full install (dev dependencies included) for the build
 #   build      content, web client, and server bundle
-#   prod-deps  production dependencies of @gt/server only, no install scripts
+#   prod-deps  the production dependency tree of @gt/server only, without install scripts or files nothing loads
 #   runtime    node, the server bundle, migrations, the web build, and production node_modules; no npm, non-root
 
 FROM node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS base
@@ -29,24 +29,51 @@ RUN --mount=type=cache,target=/root/.npm,sharing=locked \
 
 FROM deps AS build
 COPY . .
-RUN npm run build
+# The server runs without --enable-source-maps, so its source map would only take space. .vite holds the build
+# manifest the service worker plugin reads at build time.
+RUN npm run build \
+    && rm -rf apps/server/dist/server.js.map apps/web/dist/.vite
 
 FROM manifests AS prod-deps
-# Workspace packages are TypeScript source that the server bundle already contains, so their links are removed.
+# npm ci --omit=dev --workspace still installs packages the server only needs for development when another workspace
+# depends on them (@hocuspocus/provider for the web client), so everything outside the server's production
+# dependency tree, as npm ls reports it, is removed. The build stops if npm ls fails or misses a direct dependency.
+# Workspace packages are TypeScript source that the server bundle already contains, so their links go too. So do the
+# parts of packages that nothing loads at runtime: type definitions, TypeScript sources, source maps, the test,
+# coverage, benchmark, example, docs, and .github folders at a package's root, and the folders left empty. READMEs and
+# license files stay.
 # npm puts a server dependency under apps/server/node_modules when another workspace needs a conflicting version;
 # that directory always exists so the runtime stage can copy it.
 RUN --mount=type=cache,target=/root/.npm,sharing=locked \
     npm ci --omit=dev --workspace @gt/server --ignore-scripts --no-audit --no-fund \
-    && rm -rf node_modules/@gt \
+    && npm ls --omit=dev --workspace @gt/server --all --parseable > /tmp/tree \
+    && sed "s#^$PWD/##" /tmp/tree > /tmp/keep \
+    && node -e 'const p = require("./apps/server/package.json"); for (const d of Object.keys(p.dependencies)) if (!d.startsWith("@gt/")) console.log(d)' > /tmp/direct \
+    && while read -r dep; do \
+         grep -qxF "node_modules/$dep" /tmp/keep || grep -qxF "apps/server/node_modules/$dep" /tmp/keep \
+           || { echo "npm ls left out $dep" >&2; exit 1; }; \
+       done < /tmp/direct \
+    && for dir in node_modules/[!@]* node_modules/@*/* apps/server/node_modules/* apps/server/node_modules/@*/*; do \
+         if [ -e "$dir" ] && ! grep -qxF "$dir" /tmp/keep; then rm -rf "$dir"; fi; \
+       done \
+    && rm -rf node_modules/@gt node_modules/.bin node_modules/.package-lock.json /tmp/tree /tmp/keep /tmp/direct \
+    && find node_modules -type f \( -name '*.ts' -o -name '*.mts' -o -name '*.cts' -o -name '*.map' \) -delete \
+    && find node_modules -type d \( -name test -o -name tests -o -name __tests__ -o -name coverage \
+         -o -name benchmark -o -name benchmarks -o -name example -o -name examples -o -name docs -o -name .github \) -prune \
+         -exec sh -c 'for d; do if [ -f "$d/../package.json" ]; then rm -rf "$d"; fi; done' sh {} + \
+    && find node_modules -mindepth 1 -type d -empty -delete \
     && mkdir -p apps/server/node_modules
 
 FROM base AS runtime
 
-# The runtime never installs packages. Removing the package managers leaves less for an attacker to use inside a
-# compromised container (the base layers still carry them, so the image does not get smaller).
+# The runtime never installs packages or changes user. Removing the package managers and the setuid and setgid bits
+# (su, passwd, mount, and the like) leaves less for an attacker to use inside a compromised container, also where the
+# platform cannot set no-new-privileges. The base layers still carry the package managers, so the image does not get
+# smaller.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
         /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
-        /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v*
+        /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v* \
+    && find / -xdev -perm /6000 -type f -exec chmod a-s {} +
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \

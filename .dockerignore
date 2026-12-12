@@ -6,19 +6,20 @@
 **/dist
 **/*.tsbuildinfo
 
-# Test output and test sources. e2e/package.json stays: npm ci needs every workspace manifest.
+# Test output, test sources, and the load driver. e2e/package.json stays: npm ci needs every workspace manifest.
 **/coverage
 apps/*/test
 packages/*/test
 e2e/*
 !e2e/package.json
+load
 
 # Secrets and local settings.
 **/.env
 **/.env.*
 .vscode
 .idea
-.tmp
+**/.tmp
 
 # Not needed to build the app.
 .git

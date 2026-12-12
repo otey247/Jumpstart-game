@@ -249,6 +249,22 @@ jobs:
           cache-from: type=gha,scope=image
           cache-to: type=gha,mode=max,scope=image
 
+      # The runtime runs as uid 1000 and keeps no package manager, no setuid or setgid file, and nothing under /app
+      # that its user could change.
+      - name: Check the image's hardening
+        run: |
+          test "$(docker image inspect ground-truth-live:local --format '{{.Config.User}}')" = "1000:1000"
+          docker run --rm --network none --user 0:0 --entrypoint sh ground-truth-live:local -c '
+            set -eu
+            for bin in npm npx corepack yarn yarnpkg; do
+              if command -v "$bin" > /dev/null; then echo "::error::$bin is still in the image"; exit 1; fi
+            done
+            found="$(find / -xdev -type f -perm /6000)"
+            if [ -n "$found" ]; then echo "::error::setuid or setgid files: $found"; exit 1; fi
+            found="$(find /app \( ! -user root -o -perm /022 \) ! -type l)"
+            if [ -n "$found" ]; then echo "::error::files under /app that are not root-owned and read-only: $found"; exit 1; fi
+            echo "No package manager, no setuid or setgid file, /app read-only to the node user."'
+
       - name: Generate a throwaway APP_SECRET
         run: |
           secret="$(openssl rand -base64 32)"
