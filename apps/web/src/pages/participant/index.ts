@@ -42,8 +42,20 @@ export function participantPage({ root, match, router }: PageContext): Page {
   const first = match.query.get("tab");
   const page = withWorkshopStore(root, wid, (store) => {
     if (store.principal.role !== "participant") return notForYou(root, store);
+    if (store.status === "session-ended") {
+      sessionEnded(root);
+      return () => undefined;
+    }
     view = mountParticipant(root, store, router, isTab(first) ? first : null);
+    // The code was revoked or expired, or the workshop went: nothing here updates any more.
+    const off = store.on("status", (s) => {
+      if (s !== "session-ended" || !view) return;
+      view.destroy();
+      view = null;
+      sessionEnded(root);
+    });
     return () => {
+      off();
       view?.destroy();
       view = null;
     };
@@ -67,6 +79,16 @@ function notForYou(root: HTMLElement, store: CompanionStore): () => void {
     { href: `/w/${encodeURIComponent(store.workshopId)}`, label: "Go to your view" },
   );
   return () => undefined;
+}
+
+const ENDED = { title: "Your session has ended", body: "Ask the facilitator for a new code to join again." };
+
+/** A participant's session ended: say so in place of the view, with the way back in. */
+function sessionEnded(root: HTMLElement): void {
+  setTitle(ENDED.title);
+  root.innerHTML = statePageHtml(ENDED.title, ENDED.body, { href: "/join", label: "Join again" }) + liveRegionsHtml();
+  root.querySelector<HTMLElement>("#main")?.focus();
+  announce(`${ENDED.title}. ${ENDED.body}`);
 }
 
 // ---------------------------------------------------------------- the view

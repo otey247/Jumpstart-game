@@ -3,7 +3,9 @@
 //     with no server behind it. The dev server sends the production Content-Security-Policy.
 //   - hosted: the production web build served by the real server, with development sign-in, on its own database.
 //     Build first (npm run build). The server runs with NODE_ENV=development because AUTH_MODE=dev refuses to
-//     start in production; the session cookie is then gt_sid.
+//     start in production; the session cookie is then gt_sid. It trusts X-Forwarded-For as it trusts the
+//     platform ingress (TRUST_PROXY=true): each multi-user test sends one address of its own, so rate limits count
+//     each test as its own venue (e2e/support/room.ts).
 // A project's server starts only when that project runs (every project runs when no --project is given).
 
 import { randomBytes } from "node:crypto";
@@ -65,6 +67,7 @@ const hostedServer = {
     // A throwaway secret unless one is given: sessions last as long as this server does.
     APP_SECRET: process.env.APP_SECRET ?? randomBytes(32).toString("base64"),
     WEB_DIST,
+    TRUST_PROXY: "true",
     LOG_LEVEL: "warn",
   },
 };
@@ -85,6 +88,8 @@ export default defineConfig({
     timezoneId: "UTC",
     acceptDownloads: true,
     trace: "off",
+    // Every page of every device, when a test fails: the multi-user specs open several browser contexts.
+    screenshot: "only-on-failure",
   },
   projects: [
     {

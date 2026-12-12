@@ -2,7 +2,7 @@
 // banner; view switching; and the re-render that keeps the person's place.
 
 import { SESSION } from "@gt/content";
-import type { SyncStatus } from "../store/types.ts";
+import type { Principal, SyncStatus } from "../store/types.ts";
 import { $, $$, IC, byId, esc, fmtDate, keepFocus, plural } from "./dom.ts";
 import { announce, bannerAnnouncement, updateUndoButtons } from "./feedback.ts";
 import {
@@ -14,6 +14,7 @@ import {
   renderRoomLink,
   roomLinkHtml,
 } from "./header-live.ts";
+import { isGuest } from "./people.ts";
 import { VIEWS, isViewId, type ViewId } from "./prefs.ts";
 import { RENDER, ctx, isFacilitator, isMounted, persistPrefs, tableById, ui, ws } from "./state.ts";
 
@@ -108,23 +109,32 @@ const STATUS: Record<SyncStatus, { text: string; problem: boolean }> = {
   "session-ended": { text: "Sign in again to sync", problem: true },
 };
 
-export const statusText = (s: SyncStatus): string => STATUS[s].text;
+/** A guest has no sign-in: their session ends with their code (revoked or expired) or their table. */
+const GUEST_ENDED = "Your session has ended. Ask the facilitator for a new code.";
+
+/** What the status says to this person: a guest whose session ended is told how to get back in. */
+export function statusText(s: SyncStatus, principal: Pick<Principal, "role" | "tableId">): string {
+  return s === "session-ended" && isGuest(principal) ? GUEST_ENDED : STATUS[s].text;
+}
 
 export function renderStatus(): void {
   const el = byId("save-status");
   if (!el || !isMounted()) return;
-  const s = ctx().store.status;
+  const { status: s, principal } = ctx().store;
   const st = STATUS[s];
+  const text = statusText(s, principal);
   el.className = st.problem ? `save-status is-off${s === "reconnecting" ? "" : " is-wrap"}` : "save-status";
   el.dataset.status = s;
-  el.innerHTML = `${s === "live" ? IC.check : ""}<span class="${st.problem ? "" : "save-label"}">${esc(st.text)}</span>`;
-  el.setAttribute("aria-label", st.text);
+  el.innerHTML = `${s === "live" ? IC.check : ""}<span class="${st.problem ? "" : "save-label"}">${esc(text)}</span>`;
+  el.setAttribute("aria-label", text);
 }
 
 /** Tell screen readers when syncing has a problem, and when it is back. */
 export function announceStatus(prev: SyncStatus, next: SyncStatus): void {
   if (prev === next) return;
-  if (STATUS[next].problem || (next === "live" && STATUS[prev].problem)) announce(STATUS[next].text);
+  if (STATUS[next].problem || (next === "live" && STATUS[prev].problem)) {
+    announce(statusText(next, ctx().store.principal));
+  }
 }
 
 /** What each banner element shows now, so a re-render leaves an unchanged banner alone. */

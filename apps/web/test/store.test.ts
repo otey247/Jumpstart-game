@@ -315,4 +315,22 @@ describe("the live document, suggestions, and workshops", () => {
     h.advance(50);
     expect(text("#sr-status")).toBe("Sign in again to sync");
   });
+
+  it("tells a guest scribe whose session ended how to get back in: guests have no sign-in", () => {
+    h = harness();
+    const guest = h.device("scribe", { tableId: T1 });
+    h.mount(guest, "log");
+    guest.simulateStatus("session-ended");
+    expect(text("#save-status")).toBe("Your session has ended. Ask the facilitator for a new code.");
+    expect($("#save-status").getAttribute("aria-label")).toBe(
+      "Your session has ended. Ask the facilitator for a new code.",
+    );
+    h.advance(50);
+    expect(text("#sr-status")).toBe("Your session has ended. Ask the facilitator for a new code.");
+    // A staff scribe signs in again.
+    const staff = h.device("scribe", { tableId: null, id: "p_staff_scribe" });
+    h.mount(staff, "log");
+    staff.simulateStatus("session-ended");
+    expect(text("#save-status")).toBe("Sign in again to sync");
+  });
 });

@@ -281,3 +281,40 @@ describe("leaving", () => {
     expect(signOut).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("when the session ends", () => {
+  it("says so in place of the view, stops following the room, and offers the way back in", async () => {
+    h = harness();
+    const store = person("participant", "Hana Ito");
+    await open(store, `/w/${WID}/p?tab=live`);
+    expect($maybe("#pv-tabs")).not.toBeNull();
+    store.simulateStatus("session-ended");
+    await settle();
+    expect(document.title).toBe("Your session has ended · Ground Truth");
+    expect(text("#page-h")).toBe("Your session has ended");
+    expect(text("#main p")).toBe("Ask the facilitator for a new code to join again.");
+    const back = $("#main a");
+    expect(back.textContent).toBe("Join again");
+    expect(back.getAttribute("href")).toBe("/join");
+    expect($maybe("#pv-tabs")).toBeNull();
+    expect($maybe("#pv-clock")).toBeNull();
+    expect(document.activeElement).toBe($("#main"));
+    h.advance(50);
+    expect(text("#sr-status")).toBe("Your session has ended. Ask the facilitator for a new code to join again.");
+    // A change still on its way changes nothing on the page.
+    store.workshop.client = "Renamed";
+    store.touch();
+    h.flush();
+    expect(text("#page-h")).toBe("Your session has ended");
+    expect(store.presence()[0]?.view).toBeNull();
+  });
+
+  it("says so at once when the session had already ended", async () => {
+    h = harness();
+    const store = person("participant", "Hana Ito");
+    store.simulateStatus("session-ended");
+    await open(store);
+    expect(text("#page-h")).toBe("Your session has ended");
+    expect($maybe("#pv-tabs")).toBeNull();
+  });
+});
