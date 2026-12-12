@@ -3,6 +3,7 @@
 import * as Y from "yjs";
 import { initMetaDoc, initTableDoc, readMeta, writeTablesRegistry, type DocRef, type MetaState } from "@gt/model";
 import { withTransaction, type Db, type Queryable } from "../db/pool.ts";
+import { DocumentFull, DocumentTooLarge } from "../http/errors.ts";
 import { CostTracker, DOC_COST_BUDGET } from "./cost.ts";
 import {
   getWorkshop,
@@ -182,15 +183,20 @@ export class DocumentStore {
   /**
    * Changes a stored document without loading it into the realtime server: read, apply `fn` to a scratch document,
    * write the merged result. For servers without a live document to change. Returns false, writing nothing, when
-   * the workshop or table is gone.
+   * the workshop or table is gone. Throws DocumentFull, writing nothing, when the document has less than `needs` of
+   * its cost budget left.
    */
-  async update(ref: DocRef, name: string, fn: (doc: Y.Doc) => void): Promise<boolean> {
+  async update(ref: DocRef, name: string, fn: (doc: Y.Doc) => void, needs = 0): Promise<boolean> {
     const stored = await this.load(ref, name);
     if (!stored) return false;
     const doc = new Y.Doc();
     try {
-      if (stored.state) Y.applyUpdate(doc, loadableState(stored.state, name));
-      else await this.seed(ref, doc, stored.workshop);
+      if (stored.state) {
+        const { cost } = CostTracker.fromState(stored.state);
+        if (cost > DOC_COST_BUDGET) throw new StateTooCostly(name, stored.state.byteLength, cost);
+        if (cost + needs > DOC_COST_BUDGET) throw new DocumentFull(name, cost);
+        Y.applyUpdate(doc, stored.state);
+      } else await this.seed(ref, doc, stored.workshop);
       this.track(doc, stored.version);
       fn(doc);
       return (await this.persist(ref, name, doc)) === "stored";
@@ -245,14 +251,17 @@ export function loadableState(state: Uint8Array, name: string): Uint8Array {
   return state;
 }
 
-/** A stored document over the cost budget: loading it from scratch could keep the process busy for seconds. */
-export class StateTooCostly extends Error {
+/**
+ * A stored document over the cost budget: loading it from scratch could keep the process busy for seconds. A REST
+ * request that meets one answers 409 `document_too_large`.
+ */
+export class StateTooCostly extends DocumentTooLarge {
   constructor(
-    readonly doc: string,
+    doc: string,
     readonly bytes: number,
-    readonly cost: number,
+    cost: number,
   ) {
-    super("A stored document is over the cost budget");
+    super(doc, cost);
     this.name = "StateTooCostly";
   }
 }

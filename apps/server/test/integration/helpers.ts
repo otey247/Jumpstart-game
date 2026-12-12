@@ -106,8 +106,8 @@ export interface TestServer {
   db: Db;
   bridge: RecordingBridge;
   config: Config;
-  /** A new browser with its own cookie jar. */
-  browser(origin?: string): Browser;
+  /** A new browser with its own cookie jar, connecting from 127.0.0.1 unless given another address. */
+  browser(origin?: string, remoteAddress?: string): Browser;
   close(): Promise<void>;
 }
 
@@ -124,7 +124,7 @@ export async function startServer(
     db,
     bridge,
     config,
-    browser: (origin = config.appOrigin) => new Browser(app, origin),
+    browser: (origin = config.appOrigin, remoteAddress?: string) => new Browser(app, origin, remoteAddress),
     close: () => app.close(),
   };
 }
@@ -141,6 +141,8 @@ export class Browser {
   constructor(
     private readonly app: FastifyInstance,
     private readonly origin: string,
+    /** The address the request comes from; 127.0.0.1 when not given. */
+    private readonly remoteAddress?: string,
   ) {}
 
   async request(method: InjectOptions["method"], url: string, body?: Body, headers: Record<string, string> = {}) {
@@ -155,6 +157,7 @@ export class Browser {
         ...headers,
       },
       ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
+      ...(this.remoteAddress === undefined ? {} : { remoteAddress: this.remoteAddress }),
     });
     this.keepCookies(res);
     return res;

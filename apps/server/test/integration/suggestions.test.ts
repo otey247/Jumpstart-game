@@ -3,7 +3,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { docName, readSuggestions } from "@gt/model";
 import type { Db } from "../../src/db/pool.ts";
-import { DEFAULT_RATE_LIMITS } from "../../src/http/security.ts";
+import { DEFAULT_RATE_LIMITS } from "../../src/http/rate-limits.ts";
 import {
   auditRows,
   errorCode,
@@ -146,6 +146,48 @@ describe("sending a suggestion", () => {
     await neighbor.join(roomCode.code, "Nia Neighbor", t0);
     expect((await send(neighbor, { tableId: t0, kind: "parked", text: "Mine" })).statusCode).toBe(201);
     expect(DEFAULT_RATE_LIMITS.suggestions.max).toBe(10);
+  });
+
+  it("allows a table a budget of its own, however many sessions send to it", async () => {
+    const limited = await startServer(db, {
+      overrides: { rateLimits: { ...DEFAULT_RATE_LIMITS, tableSuggestions: { max: 5, timeWindow: 60_000 } } },
+    });
+    try {
+      // Joining again makes a new session, each with ten suggestions a minute of its own.
+      const sessions: Browser[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        const browser = limited.browser();
+        await browser.join(roomCode.code, `Pat ${i}`, t0);
+        sessions.push(browser);
+      }
+      const statuses: number[] = [];
+      for (const browser of sessions) {
+        for (let i = 0; i < 4; i += 1) {
+          const res = await browser.post(`/api/workshops/${workshop.id}/suggestions`, {
+            tableId: t0,
+            kind: "parked",
+            text: `Idea ${i}`,
+          });
+          statuses.push(res.statusCode);
+          if (res.statusCode === 429) expect(errorCode(res)).toBe("rate_limited");
+        }
+      }
+      expect(statuses.filter((s) => s === 201)).toHaveLength(5);
+      expect(statuses.filter((s) => s === 429)).toHaveLength(7);
+      const stored = await storedDoc(db, privateDoc(t0));
+      expect(stored && readSuggestions(stored)).toHaveLength(5);
+      // Another table keeps its own budget.
+      const other = limited.browser();
+      await other.join(roomCode.code, "Fin", t1);
+      const res = await other.post(`/api/workshops/${workshop.id}/suggestions`, {
+        tableId: t1,
+        kind: "parked",
+        text: "Mine",
+      });
+      expect(res.statusCode).toBe(201);
+    } finally {
+      await limited.close();
+    }
   });
 
   it("is stored directly when the app runs without the realtime server", async () => {

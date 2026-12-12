@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Db } from "../../src/db/pool.ts";
-import { DEFAULT_RATE_LIMITS } from "../../src/http/security.ts";
+import { DEFAULT_RATE_LIMITS } from "../../src/http/rate-limits.ts";
 import {
   errorCode,
   ORIGIN,
@@ -184,7 +184,7 @@ describe("rate limits", () => {
     writeFileSync(join(dist, "index.html"), "<!doctype html><title>Ground Truth live</title>");
     const limited = await startServer(db, {
       config: testConfig({ WEB_DIST: dist }),
-      overrides: { rateLimits: { global: { max: 3, timeWindow: 60_000 } } },
+      overrides: { rateLimits: { address: { max: 3, timeWindow: 60_000 } }, rateLimitClock: () => 0 },
     });
     try {
       const browser = limited.browser();
@@ -206,7 +206,7 @@ describe("rate limits", () => {
   });
 
   it("allow twenty sign-in requests a minute", async () => {
-    const limited = await startServer(db, { overrides: { rateLimits: DEFAULT_RATE_LIMITS } });
+    const limited = await startServer(db, { overrides: { rateLimits: DEFAULT_RATE_LIMITS, rateLimitClock: () => 0 } });
     try {
       for (let i = 0; i < 20; i++) {
         expect((await limited.browser().post("/api/auth/dev", { email: `user${i}@example.com` })).statusCode).toBe(200);

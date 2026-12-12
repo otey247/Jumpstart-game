@@ -11,7 +11,7 @@ import { newId, normalizeEntry, type Entry } from "@gt/model";
 import { buildApp, type AppOverrides } from "../../src/app.ts";
 import type { Config } from "../../src/config.ts";
 import type { Db } from "../../src/db/pool.ts";
-import type { RateLimitSettings } from "../../src/http/security.ts";
+import type { RateLimitSettings } from "../../src/http/rate-limits.ts";
 import type { RealtimeServer } from "../../src/realtime/server.ts";
 import { Browser, ORIGIN, testConfig } from "./helpers.ts";
 
@@ -25,12 +25,16 @@ export const FAST_REALTIME = {
   dedupe: { debounceMs: 20, graceMs: 150, settleMs: 3_000 },
 } satisfies AppOverrides["realtime"];
 
-/** Budgets no test reaches, except the suggestions budget, which keeps its default. */
+/** Budgets no test reaches, except the suggestion budgets, which keep their defaults. */
 export const RELAXED_LIMITS: Partial<RateLimitSettings> = {
-  global: { max: 100_000, timeWindow: 60_000 },
+  address: { max: 100_000, timeWindow: 60_000 },
+  unverified: { max: 100_000, timeWindow: 60_000 },
+  session: { max: 100_000, timeWindow: 60_000 },
   join: { max: 100_000, timeWindow: 60_000 },
   failedJoins: { max: 100_000, timeWindow: 60_000 },
+  failedJoinsAlarm: 1_000_000,
   auth: { max: 100_000, timeWindow: 60_000 },
+  logout: { max: 100_000, timeWindow: 60_000 },
 };
 
 /** ws with the app's Origin, as a browser on the app's page sends it. */

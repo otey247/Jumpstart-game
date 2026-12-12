@@ -3,12 +3,14 @@
 
 import { createHash } from "node:crypto";
 import { docAccess, type DocRef, type Grant, type RealtimeAuthFailure, type Role } from "@gt/model";
+import type { FastifyBaseLogger } from "fastify";
 import { resolveGrant, type AdminAccessAuditor } from "../access.ts";
 import type { Principal } from "../auth/principal.ts";
 import { loadSession } from "../auth/sessions.ts";
 import type { Config } from "../config.ts";
 import { idHashFromHandle } from "../crypto.ts";
 import type { Db } from "../db/pool.ts";
+import { isDatabaseUnreachable } from "../http/errors.ts";
 import { listTables } from "../workshops/queries.ts";
 import { verifyRealtimeToken, type RealtimeClaims } from "./token.ts";
 
@@ -122,6 +124,9 @@ export const DEFAULT_AUTH_SETTINGS: AuthSettings = { sessionTtlMs: 30_000, grant
 
 const PRUNE_AT = 1_000;
 
+/** How often, at most, checks the database could not answer are logged: an outage fails every device's. */
+const UNANSWERED_LOG_MS = 60_000;
+
 function displayNameOf(principal: Principal): string {
   if (principal.kind === "guest") return principal.displayName;
   return principal.name || principal.email.slice(0, Math.max(0, principal.email.indexOf("@")));
@@ -131,6 +136,7 @@ export interface AuthDeps {
   config: Config;
   db: Db;
   adminAccess: AdminAccessAuditor;
+  log: FastifyBaseLogger;
 }
 
 /** Decides each document connection: the token, then the session and grant from the database (cached briefly). */
@@ -138,6 +144,8 @@ export class RealtimeAuth {
   readonly revocations = new Revocations();
   private readonly sessions = new Map<string, Cached<Principal | null>>();
   private readonly grants = new Map<string, Cached<GrantFacts | null> & { workshopId: string; handle: string }>();
+  /** Checks the database could not answer since the last line about them. */
+  private unanswered = { count: 0, loggedAt: -Infinity };
 
   constructor(
     private readonly deps: AuthDeps,
@@ -223,9 +231,7 @@ export class RealtimeAuth {
       prune(this.sessions, now, this.settings.sessionTtlMs);
       cached = entry;
     }
-    const principal = await cached.value.catch(() => {
-      throw authFailure("unavailable");
-    });
+    const principal = await cached.value.catch((err: unknown) => this.unavailable(err));
     return principal && principal.expiresAt.getTime() > now ? principal : null;
   }
 
@@ -248,9 +254,30 @@ export class RealtimeAuth {
       prune(this.grants, now, this.settings.grantTtlMs);
       cached = entry;
     }
-    return cached.value.catch(() => {
-      throw authFailure("unavailable");
-    });
+    return cached.value.catch((err: unknown) => this.unavailable(err));
+  }
+
+  /**
+   * Refuses a check whose session or grant could not be read: the device tries again later. The database being out
+   * of reach is logged at its first failure and then at most once a minute, with the count since the last line;
+   * anything else is a fault, logged each time.
+   */
+  private unavailable(err: unknown): never {
+    if (isAuthFailure(err)) throw err;
+    if (isDatabaseUnreachable(err)) {
+      this.unanswered.count += 1;
+      const now = Date.now();
+      if (now - this.unanswered.loggedAt >= UNANSWERED_LOG_MS) {
+        this.deps.log.warn(
+          { err, failures: this.unanswered.count },
+          "Could not check realtime access with the database",
+        );
+        this.unanswered = { count: 0, loggedAt: now };
+      }
+    } else {
+      this.deps.log.error({ err }, "Could not authorize a realtime connection");
+    }
+    throw authFailure("unavailable");
   }
 
   /** Drops what is cached for a session: it ended, or its name or table changed. */

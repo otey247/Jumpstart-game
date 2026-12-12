@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sessionHandle, sessionIdHash } from "../../src/crypto.ts";
 import type { Db } from "../../src/db/pool.ts";
-import { DEFAULT_RATE_LIMITS } from "../../src/http/security.ts";
+import { DEFAULT_RATE_LIMITS } from "../../src/http/rate-limits.ts";
 import {
   auditRows,
   errorCode,
@@ -334,24 +334,25 @@ describe("guests changing their settings", () => {
 });
 
 describe("join rate limits", () => {
-  it("allows sixty joins and sixty previews a minute from one address, counted separately", async () => {
-    const limited = await startServer(db, { overrides: { rateLimits: DEFAULT_RATE_LIMITS } });
+  it("allows six hundred previews and joins a minute from one address, together", async () => {
+    // The budgets' clock stands still, so none of the budget comes back while the test runs.
+    const limited = await startServer(db, { overrides: { rateLimits: DEFAULT_RATE_LIMITS, rateLimitClock: () => 0 } });
     try {
-      for (let i = 0; i < 60; i++) {
+      for (let i = 0; i < 300; i++) {
         expect((await limited.browser().post("/api/join/preview", { code: roomCode.code })).statusCode).toBe(200);
+      }
+      // A join without a name is refused before anyone is let in, so it uses the budget without filling the room.
+      for (let i = 0; i < 300; i++) {
+        expect((await limited.browser().post("/api/join", { code: roomCode.code, displayName: " " })).statusCode).toBe(
+          400,
+        );
       }
       const blocked = await limited.browser().post("/api/join/preview", { code: roomCode.code });
       expect(blocked.statusCode).toBe(429);
       expect(blocked.json()).toEqual({
         error: { code: "rate_limited", message: "Too many requests from this network. Wait a minute and try again." },
       });
-
-      // A join without a name is refused before anyone is let in, so it uses the budget without filling the room.
-      for (let i = 0; i < 60; i++) {
-        expect((await limited.browser().post("/api/join", { code: roomCode.code, displayName: " " })).statusCode).toBe(
-          400,
-        );
-      }
+      expect(Number(blocked.headers["retry-after"])).toBe(1);
       expect((await limited.browser().post("/api/join", { code: roomCode.code, displayName: "x" })).statusCode).toBe(
         429,
       );

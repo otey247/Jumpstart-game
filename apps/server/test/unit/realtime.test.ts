@@ -1,7 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { FailedAttempts } from "../../src/http/security.ts";
 import { serializeError } from "../../src/logger.ts";
 import {
   authFailure,
@@ -14,9 +13,10 @@ import {
 import { isDedupeOrigin } from "../../src/realtime/dedupe.ts";
 import { KeyedLocks, Lock } from "../../src/realtime/lock.ts";
 import { readEnvelope } from "../../src/realtime/protocol.ts";
-import { clientAddress, refuseUpgrade, TokenBucket } from "../../src/realtime/sockets.ts";
+import { clientAddress, refuseUpgrade } from "../../src/realtime/sockets.ts";
 import { backupFileName } from "../../src/routes/backup.ts";
 import { cleanDisplayName } from "../../src/text.ts";
+import { TokenBucket } from "../../src/token-bucket.ts";
 
 /** A Hocuspocus message envelope: the address as a varint-prefixed string, then the type. */
 function envelope(address: string | Uint8Array, type: number, rest: number[] = []): Uint8Array {
@@ -250,35 +250,6 @@ describe("duplicate cleanup", () => {
     expect(isDedupeOrigin({ source: "connection" })).toBe(false);
     expect(isDedupeOrigin("server")).toBe(false);
     expect(isDedupeOrigin(null)).toBe(false);
-  });
-});
-
-describe("failed join attempts", () => {
-  it("block a key after the limit until its window ends", () => {
-    let now = 0;
-    const failures = new FailedAttempts({ max: 3, timeWindow: 1_000 }, () => now);
-    expect(failures.blockedFor("a")).toBe(0);
-    failures.record("a");
-    failures.record("a");
-    expect(failures.blockedFor("a")).toBe(0);
-    now = 400;
-    failures.record("a");
-    expect(failures.blockedFor("a")).toBe(600);
-    expect(failures.blockedFor("b")).toBe(0);
-    now = 1_000;
-    expect(failures.blockedFor("a")).toBe(0);
-    failures.record("a");
-    expect(failures.blockedFor("a")).toBe(0);
-  });
-
-  it("sweep expired windows once many addresses have failed", () => {
-    let now = 0;
-    const failures = new FailedAttempts({ max: 1, timeWindow: 10 }, () => now);
-    for (let i = 0; i < 9_999; i += 1) failures.record(`old-${i}`);
-    now = 100;
-    failures.record("new");
-    const windows = (failures as unknown as { windows: Map<string, unknown> }).windows;
-    expect([...windows.keys()]).toEqual(["new"]);
   });
 });
 

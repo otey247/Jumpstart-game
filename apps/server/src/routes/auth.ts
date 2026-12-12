@@ -12,7 +12,7 @@ import { isUniqueViolation } from "../db/pool.ts";
 import { notFound } from "../http/errors.ts";
 import { parseBody } from "../http/validate.ts";
 import { cleanName, normalizeEmail } from "../text.ts";
-import type { RateLimitSettings } from "../http/security.ts";
+import type { RequestLimits } from "../http/rate-limits.ts";
 
 const DevSignIn = z.strictObject({
   email: z.email({ error: "Enter a valid email address." }).max(320, { error: "Enter a shorter email address." }),
@@ -23,14 +23,15 @@ const DevSignIn = z.strictObject({
 const toSignedOut = (reply: FastifyReply, reason: SignInFailure) =>
   reply.redirect(`/signed-out?error=${encodeURIComponent(reason)}`, 302);
 
-export const authRoutes: FastifyPluginAsync<RouteOptions & { limits: RateLimitSettings }> = async (
+export const authRoutes: FastifyPluginAsync<RouteOptions & { limits: RequestLimits }> = async (
   app,
   { ctx, limits },
 ) => {
   const { config } = ctx;
-  const routeConfig = { rateLimit: limits.auth };
+  // Each sign-in route has its own budget per address.
+  const signIn = () => ({ onRequest: limits.perAddress(limits.settings.auth) });
 
-  app.get("/api/auth/login", { config: routeConfig }, async (request, reply) => {
+  app.get("/api/auth/login", signIn(), async (request, reply) => {
     if (!ctx.oidc) throw notFound("Single sign-on is not set up on this server.", "oidc_disabled");
     const { returnTo } = request.query as { returnTo?: unknown };
     try {
@@ -44,7 +45,7 @@ export const authRoutes: FastifyPluginAsync<RouteOptions & { limits: RateLimitSe
     }
   });
 
-  app.get("/api/auth/callback", { config: routeConfig }, async (request, reply) => {
+  app.get("/api/auth/callback", signIn(), async (request, reply) => {
     if (!ctx.oidc) throw notFound("Single sign-on is not set up on this server.", "oidc_disabled");
     const stateName = stateCookieName(config);
     const sealedState = request.cookies[stateName];
@@ -71,7 +72,7 @@ export const authRoutes: FastifyPluginAsync<RouteOptions & { limits: RateLimitSe
     }
   });
 
-  app.post("/api/auth/dev", { config: routeConfig }, async (request, reply) => {
+  app.post("/api/auth/dev", signIn(), async (request, reply) => {
     if (config.authMode !== "dev")
       throw notFound("Development sign-in is turned off on this server.", "dev_auth_disabled");
     const body = parseBody(DevSignIn, request.body);
@@ -86,7 +87,10 @@ export const authRoutes: FastifyPluginAsync<RouteOptions & { limits: RateLimitSe
     return { principal: principalDto(principal) };
   });
 
-  app.post("/api/auth/logout", { config: routeConfig }, async (request, reply) => {
+  // Outside the other budgets, so no other traffic from the address can keep a device from signing out. Each request
+  // may cost an indexed delete, so logout has a budget of its own, far above what two rooms signing out together need.
+  const logout = { config: { budget: "none" as const }, onRequest: limits.perAddress(limits.settings.logout) };
+  app.post("/api/auth/logout", logout, async (request, reply) => {
     const token = request.sessionToken();
     if (token) {
       const handle = await deleteSession(ctx.db, sessionIdHash(token));

@@ -129,6 +129,12 @@ export const UPDATE_COST_BUDGET = 250_000;
 export const DOC_COST_BUDGET = 2_500_000;
 /** How often a document's tracked cost may be computed again from its state, when it would refuse an update. */
 export const REBASE_INTERVAL_MS = 30_000;
+/**
+ * Room a server-side write of a suggestion or of the tables registry needs left in its document's budget, so that
+ * such writes never take a document over it. The largest of them cost a few percent of this: a suggestion of the
+ * longest text about 460, all 50 tables of a registry renamed and reordered about 1,000.
+ */
+export const SERVER_WRITE_RESERVE = 10_000;
 
 /** A struct to add, with only what the bound needs. The clock range is the part the document does not hold yet. */
 export interface CostStruct {
@@ -1190,6 +1196,14 @@ export class DocumentCost {
   /** The next transaction from this connection is the update just accounted for. */
   expect(connection: unknown): void {
     this.expected = connection;
+  }
+
+  /**
+   * Computes the cost again from the document's state, unless that happened less than REBASE_INTERVAL_MS ago: the
+   * tracked cost only grows, so a refusal is checked against the state first, at a bounded rate.
+   */
+  recount(now = (this.hooks.now ?? Date.now)()): void {
+    if (this.stale || now - this.rebasedAt >= REBASE_INTERVAL_MS) this.rebase(now);
   }
 
   rebase(now = (this.hooks.now ?? Date.now)()): void {

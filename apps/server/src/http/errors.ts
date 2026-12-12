@@ -17,6 +17,34 @@ export class HttpError extends Error {
   }
 }
 
+/**
+ * A stored document over its cost budget: the server will not open it (docs/security.md, "Realtime cost and message
+ * budgets"). Routes that know which table it belongs to say so in their own message.
+ */
+export class DocumentTooLarge extends HttpError {
+  constructor(
+    /** The document's name, for logs; never shown. */
+    readonly doc: string,
+    readonly cost: number,
+    message = "Part of this workshop holds more than the server can open at once, so it can't be read or changed. An administrator can recover it.",
+  ) {
+    super(409, "document_too_large", message);
+    this.name = "DocumentTooLarge";
+  }
+}
+
+/** A server-side change refused: it would take its document over its cost budget. */
+export class DocumentFull extends HttpError {
+  constructor(
+    readonly doc: string,
+    readonly cost: number,
+    message = "This table holds as much as one table can, so it can't take this change.",
+  ) {
+    super(409, "document_full", message);
+    this.name = "DocumentFull";
+  }
+}
+
 export const badRequest = (code: string, message: string, field?: string) => new HttpError(400, code, message, field);
 export const unauthenticated = (message = "Sign in to continue.") => new HttpError(401, "unauthenticated", message);
 export const forbidden = (message: string, code = "forbidden") => new HttpError(403, code, message);
@@ -45,11 +73,52 @@ const FRAMEWORK_ERRORS: Record<string, HttpError> = {
   FST_ERR_BAD_URL: new HttpError(400, "bad_request", "The address is not valid."),
 };
 
+/**
+ * Error codes of a database that cannot be reached or is not taking connections: refused, reset, or timed-out
+ * connections, and PostgreSQL's connection exceptions (class 08), shutdowns (57P01 to 57P03), and too many clients.
+ */
+const DATABASE_UNREACHABLE = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EPIPE",
+  "57P01",
+  "57P02",
+  "57P03",
+  "53300",
+]);
+
+/** Whether an error means the database is out of reach for now, rather than a fault in the request or the code. */
+export function isDatabaseUnreachable(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const code = (err as { code?: unknown }).code;
+  if (typeof code === "string" && (DATABASE_UNREACHABLE.has(code) || /^08[0-9A-Z]{3}$/.test(code))) return true;
+  // pg's own messages for a pool that cannot connect and a connection that drops, which carry no code.
+  const message = err instanceof Error ? err.message : "";
+  return /^(timeout exceeded when trying to connect|Connection terminated)/.test(message);
+}
+
+/** Seconds a client waits before trying again while the database is out of reach. */
+const DATABASE_RETRY_AFTER_S = 30;
+
 export function installErrorHandler(app: FastifyInstance): void {
   app.setErrorHandler((error: FastifyError | HttpError, request: FastifyRequest, reply: FastifyReply) => {
     if (error instanceof HttpError) return sendError(reply, error);
     const known = error.code ? FRAMEWORK_ERRORS[error.code] : undefined;
     if (known) return sendError(reply, known);
+    if (isDatabaseUnreachable(error)) {
+      // An outage, not a bug: the request can succeed as it is once the database answers again.
+      request.log.warn({ err: error }, "A request could not reach the database");
+      void reply.header("retry-after", String(DATABASE_RETRY_AFTER_S));
+      return sendError(
+        reply,
+        new HttpError(503, "unavailable", "This can't be done right now. Try again in a minute."),
+      );
+    }
     const status = error.statusCode ?? 500;
     if (status >= 400 && status < 500) {
       request.log.info({ errorCode: error.code, status }, "Request refused");

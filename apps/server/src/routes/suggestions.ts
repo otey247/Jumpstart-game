@@ -3,9 +3,10 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { requireWorkshopAccess } from "../access.ts";
 import type { RouteOptions } from "../context.ts";
-import { badRequest, conflict, forbidden } from "../http/errors.ts";
-import { sessionRateLimitKey, type RateLimitSettings } from "../http/security.ts";
+import { badRequest, conflict, DocumentFull, forbidden } from "../http/errors.ts";
+import { Buckets, refuse, type RequestLimits } from "../http/rate-limits.ts";
 import { parseBody } from "../http/validate.ts";
+import { SERVER_WRITE_RESERVE } from "../realtime/cost.ts";
 import { listTables } from "../workshops/queries.ts";
 import { tableNotFound } from "./tables.ts";
 
@@ -17,17 +18,20 @@ const SendSuggestion = z.strictObject({
 
 const notYourTable = () => forbidden("You can send suggestions to your own table only.", "not_your_table");
 
-export const suggestionRoutes: FastifyPluginAsync<RouteOptions & { limits: RateLimitSettings }> = async (
+export const suggestionRoutes: FastifyPluginAsync<RouteOptions & { limits: RequestLimits }> = async (
   app,
   { ctx, limits },
 ) => {
   const { db, documents } = ctx;
+  // Each session has its own budget, but anyone with the room code can make more sessions: the table's own budget
+  // bounds what they all send together, from any number of addresses.
+  const perTable = new Buckets(limits.settings.tableSuggestions, limits.now);
 
   // A suggestion for a table's scribes, written into the table's private document: participants cannot read it back,
   // and the scribes see it arrive live.
   app.post<{ Params: { wid: string } }>(
     "/api/workshops/:wid/suggestions",
-    { config: { rateLimit: { ...limits.suggestions, keyGenerator: sessionRateLimitKey } } },
+    { onRequest: limits.perSession(limits.settings.suggestions) },
     async (request, reply) => {
       const access = await requireWorkshopAccess(ctx, request, request.params.wid);
       const { grant, principal } = access;
@@ -43,6 +47,10 @@ export const suggestionRoutes: FastifyPluginAsync<RouteOptions & { limits: RateL
         throw notYourTable();
       }
       if (grant.role === "scribe" && !grant.tableIds.includes(body.tableId)) throw notYourTable();
+      const wait = perTable.take(`${grant.workshopId}:${body.tableId}`);
+      if (wait > 0) {
+        return refuse(reply, wait, "This table has had a lot of suggestions just now. Wait a minute and try again.");
+      }
 
       const suggestion: Suggestion = {
         id: newId("sg"),
@@ -55,10 +63,24 @@ export const suggestionRoutes: FastifyPluginAsync<RouteOptions & { limits: RateL
         decidedBy: "",
         decidedAt: "",
       };
-      const written = await documents.write(
-        { kind: "private", workshopId: grant.workshopId, tableId: body.tableId },
-        (doc) => writeSuggestion(doc, suggestion),
-      );
+      let written: boolean;
+      try {
+        // A suggestion never takes the table's private document over its cost budget.
+        written = await documents.write(
+          { kind: "private", workshopId: grant.workshopId, tableId: body.tableId },
+          (doc) => writeSuggestion(doc, suggestion),
+          { needs: SERVER_WRITE_RESERVE },
+        );
+      } catch (err) {
+        if (err instanceof DocumentFull) {
+          throw new DocumentFull(
+            err.doc,
+            err.cost,
+            "This table can't take more suggestions: it holds as much as one table can.",
+          );
+        }
+        throw err;
+      }
       if (!written) throw tableNotFound();
       reply.code(201);
       const { id, kind, at, status } = suggestion;

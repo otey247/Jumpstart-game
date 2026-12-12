@@ -8,7 +8,7 @@ import type { RouteOptions } from "../context.ts";
 import { normalizeJoinCode, sessionIdHash } from "../crypto.ts";
 import { withTransaction } from "../db/pool.ts";
 import { badRequest, errorBody, HttpError } from "../http/errors.ts";
-import { FailedAttempts, type RateLimitSettings } from "../http/security.ts";
+import { addressKey, FailedLookups, type RequestLimits } from "../http/rate-limits.ts";
 import { parseBody } from "../http/validate.ts";
 import { cleanDisplayName } from "../text.ts";
 import { codeNotFound, codeState, findCode, roleForKind, unusableCode, type CodeKind } from "../workshops/codes.ts";
@@ -38,20 +38,31 @@ interface ClaimedCode {
   expires_at: Date;
 }
 
-export const joinRoutes: FastifyPluginAsync<RouteOptions & { limits: RateLimitSettings }> = async (
+export const joinRoutes: FastifyPluginAsync<RouteOptions & { limits: RequestLimits }> = async (
   app,
   { ctx, limits },
 ) => {
   const { config, db, bridge } = ctx;
-  const routeConfig = { config: { rateLimit: limits.join } };
-  const failures = new FailedAttempts(limits.failedJoins);
+  // Preview and join share one budget per address.
+  const routeConfig = { onRequest: limits.perAddress(limits.settings.join) };
+  const failures = new FailedLookups(
+    limits.settings.failedJoins,
+    limits.settings.failedJoinsAlarm,
+    limits.now,
+    (count) =>
+      app.log.warn(
+        { failedLookups: count },
+        "Many failed code lookups across the server: each address gets a few tries a window, and one more for each join",
+      ),
+  );
 
   /**
    * Runs a join handler unless this address has used up its failed lookups, and counts the lookups that fail. The
    * check comes first, so a blocked address learns nothing about the code it sent.
    */
   async function counted<T>(request: FastifyRequest, reply: FastifyReply, handler: () => Promise<T>) {
-    const blockedFor = failures.blockedFor(request.ip);
+    const address = addressKey(request.ip);
+    const blockedFor = failures.blockedFor(address);
     if (blockedFor > 0) {
       return reply
         .code(429)
@@ -64,9 +75,12 @@ export const joinRoutes: FastifyPluginAsync<RouteOptions & { limits: RateLimitSe
         );
     }
     try {
-      return await handler();
+      const result = await handler();
+      // A successful join earns its address room for its neighbors' typos.
+      if (reply.statusCode === 201) failures.recordJoin(address);
+      return result;
     } catch (err) {
-      if (err instanceof HttpError && FAILED_LOOKUPS.has(err.code)) failures.record(request.ip);
+      if (err instanceof HttpError && FAILED_LOOKUPS.has(err.code)) failures.recordFailure(address);
       throw err;
     }
   }

@@ -1,81 +1,8 @@
 import fastifyHelmet from "@fastify/helmet";
-import fastifyRateLimit from "@fastify/rate-limit";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Config } from "../config.ts";
-import { sessionHandle, sessionIdHash } from "../crypto.ts";
 import { HttpError } from "./errors.ts";
-
-export interface RateLimitRule {
-  max: number;
-  /** Milliseconds. */
-  timeWindow: number;
-}
-
-/** Request budgets per client IP, unless noted (docs/architecture.md, "REST API"). */
-export interface RateLimitSettings {
-  /** Every API route without its own rule. */
-  global: RateLimitRule;
-  /** Each of /api/join and /api/join/preview. */
-  join: RateLimitRule;
-  /**
-   * Failed code lookups (no such code, or not shaped like one) on /api/join and /api/join/preview together. A room
-   * joining together behind one network gets in; guessing codes does not.
-   */
-  failedJoins: RateLimitRule;
-  /** Each /api/auth/* route. */
-  auth: RateLimitRule;
-  /** Suggestions, per session rather than per IP: pair with sessionRateLimitKey. */
-  suggestions: RateLimitRule;
-}
-
-const MINUTE_MS = 60_000;
-
-export const DEFAULT_RATE_LIMITS: RateLimitSettings = {
-  global: { max: 300, timeWindow: MINUTE_MS },
-  join: { max: 60, timeWindow: MINUTE_MS },
-  failedJoins: { max: 50, timeWindow: 15 * MINUTE_MS },
-  auth: { max: 20, timeWindow: MINUTE_MS },
-  suggestions: { max: 10, timeWindow: MINUTE_MS },
-};
-
-/** Entries kept before expired windows are swept, so a scan of many addresses cannot grow the map for long. */
-const ATTEMPT_SWEEP_AT = 10_000;
-
-/**
- * Counts failures per key in fixed windows: the first failure opens a window of `rule.timeWindow`, and a key with
- * `rule.max` failures in its window is blocked until the window ends. Kept in memory: the server runs as a single
- * replica.
- */
-export class FailedAttempts {
-  private readonly windows = new Map<string, { count: number; resetAt: number }>();
-
-  constructor(
-    private readonly rule: RateLimitRule,
-    private readonly now: () => number = Date.now,
-  ) {}
-
-  /** Milliseconds until the key may try again, or 0 when it is not blocked. */
-  blockedFor(key: string): number {
-    const window = this.windows.get(key);
-    if (!window) return 0;
-    const left = window.resetAt - this.now();
-    if (left <= 0) {
-      this.windows.delete(key);
-      return 0;
-    }
-    return window.count >= this.rule.max ? left : 0;
-  }
-
-  record(key: string): void {
-    const now = this.now();
-    const window = this.windows.get(key);
-    if (window && window.resetAt > now) window.count += 1;
-    else this.windows.set(key, { count: 1, resetAt: now + this.rule.timeWindow });
-    if (this.windows.size >= ATTEMPT_SWEEP_AT) {
-      for (const [k, w] of this.windows) if (w.resetAt <= now) this.windows.delete(k);
-    }
-  }
-}
+import type { RequestLimits } from "./rate-limits.ts";
 
 /**
  * The proxy trust for TRUST_PROXY=true: one proxy, the platform's ingress, stands between clients and the server, so
@@ -85,15 +12,6 @@ export class FailedAttempts {
  * this is a function.)
  */
 export const trustIngressHop = (_address: string, hop: number): boolean => hop === 0;
-
-/**
- * Rate-limit key for per-session budgets: the session handle, or the client IP without a session. The handle names
- * the session without being a credential, so the limiter's memory holds nothing worth stealing.
- */
-export function sessionRateLimitKey(request: FastifyRequest): string {
-  const token = request.sessionToken();
-  return token ? `session:${sessionHandle(sessionIdHash(token))}` : `ip:${request.ip}`;
-}
 
 /** The content security policy, directive by directive (docs/architecture.md, "Security headers"). */
 export const CSP_DIRECTIVES: Record<string, string[]> = {
@@ -141,10 +59,10 @@ const isJsonContentType = (value: string | undefined): boolean =>
   value !== undefined && value.split(";", 1)[0]!.trim().toLowerCase() === "application/json";
 
 /**
- * Security headers, the cross-site request checks, `no-store` on the API, rate limits, and a JSON-only body parser.
- * Register before any route: the rate limiter attaches itself to routes as they are added.
+ * Security headers, the request budgets, the cross-site request checks, `no-store` on the API, and a JSON-only body
+ * parser. Register before any route: a route gets the hooks registered before it.
  */
-export async function installSecurity(app: FastifyInstance, config: Config, limits: RateLimitSettings): Promise<void> {
+export async function installSecurity(app: FastifyInstance, config: Config, limits: RequestLimits): Promise<void> {
   await app.register(fastifyHelmet, {
     contentSecurityPolicy: { useDefaults: false, directives: CSP_DIRECTIVES },
     strictTransportSecurity: config.isProduction ? { maxAge: 31_536_000, includeSubDomains: true } : false,
@@ -152,15 +70,11 @@ export async function installSecurity(app: FastifyInstance, config: Config, limi
     xFrameOptions: { action: "deny" },
   });
 
-  await app.register(fastifyRateLimit, {
-    global: true,
-    max: limits.global.max,
-    timeWindow: limits.global.timeWindow,
-    // Budgets cover the REST API. The app shell and its assets load in bursts from rooms that share one address.
-    allowList: (request) => !isApiRequest(request),
-    errorResponseBuilder: () =>
-      new HttpError(429, "rate_limited", "Too many requests from this network. Wait a minute and try again."),
-  });
+  // Budgets cover the REST API. The app shell and its assets load in bursts from rooms that share one address. The
+  // address ceiling comes first, before any work is done for a request.
+  app.addHook("onRequest", async (request, reply) =>
+    isApiRequest(request) ? limits.ceiling(request, reply) : undefined,
+  );
 
   // A state-changing request must come from the app itself: a JSON body (which a cross-site form cannot send) and
   // our own Origin (which browsers set on every such request). Session cookies are SameSite=Lax as a second line.
@@ -173,6 +87,11 @@ export async function installSecurity(app: FastifyInstance, config: Config, limi
       throw new HttpError(403, "json_required", "Send the request with Content-Type: application/json.");
     }
   });
+
+  // Then the session's budget, which needs the session looked up, once the cross-site checks have passed.
+  app.addHook("onRequest", async (request, reply) =>
+    isApiRequest(request) ? limits.bySession(request, reply) : undefined,
+  );
 
   app.addHook("onSend", async (request, reply, payload) => {
     reply.header("permissions-policy", PERMISSIONS_POLICY);

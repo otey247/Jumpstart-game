@@ -1,8 +1,10 @@
 // Offline companion backups: a new workshop from one, one merged into a workshop, and one of what the caller can read.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type * as Y from "yjs";
 import {
   BACKUP_FORMAT,
+  BACKUP_LIMITS,
   BACKUP_MESSAGES,
   BACKUP_VERSION,
   docName,
@@ -327,6 +329,78 @@ describe("merging a backup into a workshop", () => {
     const audit = (await auditRows(db, workshop.id)).filter((r) => r.action === "workshop.imported");
     expect(audit.map((r) => r.detail)).toEqual([{ merge: true, tables: 0, entries: 2, skipped: 0 }]);
     expect(texts((await exportOf(facilitator, workshop.id)).workshop.entries)).toEqual(["Also on Ops", "Kept on Ops"]);
+  });
+
+  it("keeps every note devices write to a table while a merge adds to it", async () => {
+    const docs = { open: name(workshop.id, "table", ops), closed: name(workshop.id, "private", ops) };
+    const devices = await Promise.all(
+      [0, 1, 2].map(() => server.connect(facilitator, workshop.id, [docs.open, docs.closed])),
+    );
+    const file = backupFile(
+      [{ id: ops, name: "Ops" }],
+      Array.from({ length: 200 }, (_, i) => testEntry(ops, `Merged ${i}`, { confidential: i % 4 === 0 })),
+    );
+    // Three devices write a note each every few milliseconds, before, during, and after the merge.
+    const written: Entry[] = [];
+    let merged: ReturnType<typeof merge> | null = null;
+    for (let round = 0; round < 30; round += 1) {
+      if (round === 5) merged = merge(facilitator, file);
+      devices.forEach((device, d) => {
+        const entry = testEntry(ops, `Device ${d}, note ${round}`, { confidential: round % 5 === 0 });
+        writeEntry(device.doc(entry.confidential ? docs.closed : docs.open), entry);
+        written.push(entry);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const res = await merged!;
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ added: { tables: 0, entries: 200 }, skipped: 0 });
+    for (const device of devices) for (const doc of Object.values(docs)) await device.applied(doc);
+
+    const all = [...written, ...file.workshop.entries];
+    const missing = (doc: Y.Doc | null, confidential: boolean) =>
+      all.filter((e) => e.confidential === confidential && !(doc && hasEntry(doc, e.id))).length;
+    for (const device of devices) {
+      await until(() => missing(device.doc(docs.open), false) === 0 && missing(device.doc(docs.closed), true) === 0);
+    }
+    await until(async () => {
+      const [open, closed] = [await storedDoc(db, docs.open), await storedDoc(db, docs.closed)];
+      try {
+        return missing(open, false) === 0 && missing(closed, true) === 0;
+      } finally {
+        open?.destroy();
+        closed?.destroy();
+      }
+    });
+    expect(texts((await exportOf(facilitator, workshop.id)).workshop.entries)).toEqual(texts(all));
+  });
+
+  it("refuses a merge that would leave the workshop with more notes than a backup can carry", async () => {
+    expect(
+      (await merge(facilitator, backupFile([{ id: ops, name: "Ops" }], [testEntry(ops, "Already here")]))).json(),
+    ).toEqual({ added: { tables: 0, entries: 1 }, skipped: 0 });
+    // As many notes as a backup can carry, as small as a file can carry them, over eight new tables so that no
+    // document comes near its cost budget; half of them confidential.
+    const tables = Array.from({ length: 8 }, (_, i) => ({ id: `t_full_${i}`, name: `Full ${i + 1}` }));
+    const notes = Array.from(
+      { length: BACKUP_LIMITS.entries },
+      (_, i) =>
+        ({
+          id: `n${i}`,
+          table: tables[i % tables.length]!.id,
+          text: "x",
+          confidential: Math.floor(i / tables.length) % 2 === 1,
+        }) as unknown as Entry,
+    );
+    const res = await merge(facilitator, backupFile(tables, notes));
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toEqual({
+      code: "too_many_notes",
+      message: "A workshop can have at most 50,000 notes. This backup would add 50,000 to the 1 it has.",
+    });
+    const exported = await exportOf(facilitator, workshop.id);
+    expect(texts(exported.workshop.entries)).toEqual(["Already here"]);
+    expect(exported.workshop.tables.map((t) => t.id)).toEqual([ops, finance]);
   });
 });
 

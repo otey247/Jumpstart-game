@@ -2,6 +2,16 @@ import * as Y from "yjs";
 import { docName, type DocRef } from "@gt/model";
 import { loadableState, type DocumentStore } from "./store.ts";
 
+export interface WriteOptions {
+  /** Passed to the realtime server's hooks with the server's own connection. */
+  context?: Record<string, unknown>;
+  /**
+   * Cost units the write needs left in the document's budget. Without them the write throws DocumentFull and changes
+   * nothing, so a write that costs at most this never takes a document over its budget.
+   */
+  needs?: number;
+}
+
 /**
  * How the REST routes read and change realtime documents. With the realtime server running, reads see the live
  * documents and writes go through Hocuspocus, so connected devices see them at once; without it (the API alone),
@@ -19,9 +29,14 @@ export interface DocumentService {
    * false, changing nothing, when the document's table or workshop is gone. `fn` must check its input before it
    * changes anything: a transaction cannot be undone.
    */
-  write(ref: DocRef, fn: (doc: Y.Doc) => void, context?: Record<string, unknown>): Promise<boolean>;
+  write(ref: DocRef, fn: (doc: Y.Doc) => void, options?: WriteOptions): Promise<boolean>;
   /** Stores a new document's starting content, unless the document is stored or loaded already. */
   ensure(ref: DocRef): Promise<void>;
+  /**
+   * Each document's state, encoded, by name, without loading any into Yjs: the live document's when it is loaded,
+   * otherwise the stored one; null when the document was never stored, or its table or workshop is gone.
+   */
+  states(refs: readonly DocRef[]): Promise<Map<string, Uint8Array | null>>;
 }
 
 /** Reads a document from its stored row, or as it would start; null when its workshop or table is gone. */
@@ -57,11 +72,20 @@ export class StoredDocuments implements DocumentService {
     }
   }
 
-  write(ref: DocRef, fn: (doc: Y.Doc) => void): Promise<boolean> {
-    return this.store.update(ref, docName(ref), (doc) => doc.transact(() => fn(doc), "server"));
+  write(ref: DocRef, fn: (doc: Y.Doc) => void, options: WriteOptions = {}): Promise<boolean> {
+    return this.store.update(ref, docName(ref), (doc) => doc.transact(() => fn(doc), "server"), options.needs);
   }
 
   ensure(ref: DocRef): Promise<void> {
     return this.store.ensure(ref, docName(ref));
+  }
+
+  async states(refs: readonly DocRef[]): Promise<Map<string, Uint8Array | null>> {
+    const states = new Map<string, Uint8Array | null>();
+    for (const ref of refs) {
+      const name = docName(ref);
+      states.set(name, (await this.store.load(ref, name))?.state ?? null);
+    }
+    return states;
   }
 }

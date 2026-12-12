@@ -604,8 +604,10 @@ Block their sign-in in Entra (or remove their assignment) first, or the next sig
 
 ### A bigger container or database
 
-- **Container:** `containerCpu` (`0.5`, `1.0`, `1.5`, `2.0`; memory is twice the vCPU in GiB). Raise it when CPU stays above 70 percent during sessions or the container is killed for memory (exit code 137). Set it in `main.bicepparam`.
-- **Database:** `postgresSkuName` and `postgresSkuTier` (default `Standard_B2s`, Burstable). A Burstable server runs at full speed only while it has CPU credits; when `cpu_credits_remaining` reaches zero it is held to its baseline. Move to General Purpose (for example `Standard_D2ds_v5` and `GeneralPurpose`) for steady load. A compute change restarts the server: do it between sessions. Storage grows by itself, doubling the disk and its cost each time, and never shrinks, so a deployment must not ask for less than the server has: the deploy workflow passes the current size as `GT_POSTGRES_CURRENT_STORAGE_GB`, and a deployment from a workstation must set it too (`az postgres flexible-server show --resource-group "$RG" --name <server> --query storage.storageSizeGb`). To add storage ahead of need, set `postgresStorageSizeGB` to a larger allowed size (64, 128, 256, and so on).
+[capacity.md](capacity.md) has the measured load of one replica, where it tops out, and what to watch.
+
+- **Container:** `containerCpu` (`0.5`, `1.0`, `1.5`, `2.0`; memory is twice the vCPU in GiB), set in `main.bicepparam`. Keep `1.0`. The server's work runs on one core, so a bigger container carries no more rooms, and the realtime cost budgets assume a whole core: `0.5` needs them lowered first ([Realtime cost budgets](#realtime-cost-budgets)). Read CPU as cores, or as `cpuPercent` (of one core) in `Realtime load` ([Queries](#queries)), not as the container's percentage. When it stays above 70 percent of one core during sessions, `1.5` gives garbage collection room beside the busy core; past that, scale out (below). Raise the size, too, if the container is killed for memory (exit code 137).
+- **Database:** `postgresSkuName` and `postgresSkuTier` (default `Standard_B2s`, Burstable). A Burstable server runs at full speed only while it has CPU credits; when `cpu_credits_remaining` reaches zero it is held to its baseline. The app's load stays far below `Standard_B2s`'s baseline, but Microsoft does not recommend Burstable sizes for production: move to General Purpose (for example `Standard_D2ds_v5` and `GeneralPurpose`) for workshops with clients. A compute change restarts the server: do it between sessions. Storage grows by itself, doubling the disk and its cost each time, and never shrinks, so a deployment must not ask for less than the server has: the deploy workflow passes the current size as `GT_POSTGRES_CURRENT_STORAGE_GB`, and a deployment from a workstation must set it too (`az postgres flexible-server show --resource-group "$RG" --name <server> --query storage.storageSizeGb`). To add storage ahead of need, set `postgresStorageSizeGB` to a larger allowed size (64, 128, 256, and so on).
 
 ### Scaling beyond one replica
 
@@ -616,7 +618,7 @@ To run more than one replica:
 1. **Realtime fan-out (app change).** Add the Hocuspocus Redis extension so document updates and awareness reach every replica through Redis. Read the installed version's documentation in `node_modules` first; Hocuspocus 4 is newer than most examples.
 2. **Session ends on every replica (app change).** Revocation, sign-out, member changes, archive, and deletion call the realtime bridge on the replica that handled the request. Publish those events through Redis so every replica closes the matching connections (verify in code).
 3. **Presence across replicas (app change).** `GET /api/workshops/:wid/presence` counts connections from the server's own view; aggregate across replicas.
-4. **Rate limits (app change).** `@fastify/rate-limit` keeps counters in memory, so each replica multiplies the limits. Give it the Redis store.
+4. **Request budgets (app change).** `apps/server/src/http/rate-limits.ts` keeps its budgets and failed-lookup counts in process memory, so each replica multiplies every budget, and each replica's guard against code guessing sees only its own failures. Keep them in Redis, and count the realtime sockets per address there too.
 5. **Redis (infrastructure).** Add Azure Managed Redis with a private endpoint in the virtual network, Entra authentication or a key in Key Vault, and a new variable such as `REDIS_URL` in the contract and `.env.example`.
 6. **Sticky sessions (infrastructure).** Set `stickySessions: { affinity: 'sticky' }` on the ingress in `containerapp.bicep`. Affinity keeps a browser's requests and its WebSocket on one replica; it works in single revision mode with HTTP ingress, and a client moves when its replica goes away.
 7. **Replica count (infrastructure).** Raise `minReplicas` and `maxReplicas` in `containerapp.bicep`. The HTTP concurrency scale rule does not count open WebSockets well: use a fixed count (two for availability) or a CPU rule.
@@ -765,19 +767,19 @@ ContainerAppConsoleLogs
 | summarize attempts = count(), last = max(TimeGenerated) by msg, reason = tostring(entry.reason)
 ```
 
-Realtime connections over time, per replica. This counts the lines the realtime server writes when a connection opens and closes; set the two messages to what `apps/server` logs (verify in code). The running total is exact only when the window starts at the replica's start; for a live count per workshop, facilitators use the control room, which reads `GET /api/workshops/:wid/presence`.
+Realtime load, per replica. Once a minute, while it holds a socket or a document, the server logs `Realtime load`: open sockets (`sockets`, and `peakSockets`, the most open at once in that minute), the most open from one address (`busiestAddressSockets`, refused past 600), loaded documents, documents whose last store failed (`failedStores`), its CPU as a percentage of one core, its memory, and the event loop's delay in milliseconds. [capacity.md, "What to watch"](capacity.md#what-to-watch) gives the levels that matter. For a live count per workshop, facilitators use the control room, which reads `GET /api/workshops/:wid/presence`.
 
 ```kusto
 let app = "ca-groundtruth-prod";
-let openedMsg = "Realtime connection opened";   // verify in code
-let closedMsg = "Realtime connection closed";   // verify in code
 ContainerAppConsoleLogs
 | where TimeGenerated > ago(12h) and ContainerAppName == app
-| extend msg = tostring(parse_json(Log).msg)
-| where msg in (openedMsg, closedMsg)
-| summarize opened = countif(msg == openedMsg), closed = countif(msg == closedMsg) by Replica = ContainerGroupName, bin(TimeGenerated, 5m)
+| extend entry = parse_json(Log)
+| where tostring(entry.msg) == "Realtime load"
+| project TimeGenerated, Replica = ContainerGroupName, sockets = toint(entry.sockets), peakSockets = toint(entry.peakSockets),
+          busiestAddress = toint(entry.busiestAddressSockets), documents = toint(entry.documents),
+          failedStores = toint(entry.failedStores), cpuPercent = toint(entry.cpuPercent), rssMb = toint(entry.rssMb),
+          loopDelayP99 = todouble(entry.eventLoopDelayMs.p99), loopDelayMax = todouble(entry.eventLoopDelayMs.max)
 | order by Replica asc, TimeGenerated asc
-| extend connections = row_cumsum(opened - closed, Replica != prev(Replica))
 ```
 
 ### Metrics and alerts
@@ -826,8 +828,10 @@ Symptoms: Deploy fails at "Wait for the new revision" while the previous revisio
    | A certificate error such as `unable to get local issuer certificate`            | The server certificate chain is not one Node.js trusts. Check the server's TLS settings in the portal; do not turn verification off.                                                                                                                                                                                                                                        |
    | A migration error (an SQL error during startup)                                 | The migration's transaction rolled back, so the schema is unchanged. Roll back by image, fix the migration, and deploy again.                                                                                                                                                                                                                                               |
    | Startup probe failures with no error, during a long migration                   | The server listens only after migrations finish, and the startup probe allows about 100 seconds. `failureThreshold` is already at the platform maximum of 10, so for a known long migration raise the startup probe's `periodSeconds` in `containerapp.bicep` for that release (30 gives about 5 minutes; the maximum is 240) and deploy with an infrastructure deployment. |
-   | Exit code 137                                                                   | Out of memory. Raise `containerCpu`; memory follows.                                                                                                                                                                                                                                                                                                                        |
+   | Exit code 137                                                                   | Out of memory, usually from a very large workshop.                                                                                                                                                                                                                                                                                                                          |
    | Readiness fails while the process runs; `/readyz` reports `"schema": "pending"` | The database is behind this build's migrations, for example after pointing the app at a restored server. Restart the revision: startup applies the migrations.                                                                                                                                                                                                              |
+
+   Exit code 137 is the container stopping the process at its memory limit: Node sizes its heap from the machine's memory, not the container's. With a heap limit set (`NODE_OPTIONS=--max-old-space-size=1536` for 2 GiB), the process stops itself first, with exit code 134 and `JavaScript heap out of memory` on stderr. A note takes about 22 KB of memory once its table is open, so a workshop of tens of thousands of notes, open or being exported or merged into, can fill the container ([security.md, residual risk 15](security.md#residual-risks-and-recommended-hardening)); `workshop.imported` audit entries show which workshop grew by that much. Raise `containerCpu`, and the heap limit with it; memory follows.
 
 3. When a running app stopped answering and the cause is unclear, roll back ([Activate the previous revision](#activate-the-previous-revision)), then investigate.
 
@@ -858,8 +862,20 @@ A staff member who signs in but sees no workshops is not a member yet: a facilit
 
 - _We couldn't find that code_: a typo, a code from another environment, or a code issued before an `APP_SECRET` rotation whose previous secret is now retired. The facilitator issues a new code.
 - _This code has expired_, _was turned off_, or is used up: the facilitator issues a new code, with a higher use limit if needed.
-- _Too many requests from this network_: limits count per client address, and a venue network often shows the whole room as one address. Joining allows 10 requests a minute per address, and the rest of the API 300. When everyone joins at once, stagger joining by table or have people retry after a minute. If a large room hits the limit during play, the limits in `apps/server/src/http/security.ts` need a change.
+- _Too many requests from this network_ or _from this device_: request budgets count per client address, and a venue network often shows every device in the room as one address. They are sized for two full rooms behind one address, each with 3 facilitator devices, 6 scribes, and 120 participants, joining together, reconnecting together after a restart, and working all day ([architecture.md, "REST API"](architecture.md#rest-api)). The answer carries `Retry-After`, and a minute's wait clears it. Count refusals with the refused-requests query ([Queries](#queries)). Many at a venue with more than two rooms behind one address mean the budgets in `apps/server/src/http/rate-limits.ts` need raising for it. A refusal _from this device_ is one session sending far more than any page does.
+- _Too many tries with codes that didn't work_: the address used up its failed code lookups for 15 minutes, because people mistyped codes or someone is guessing. Join with the QR code or the join link, which carry the code, or wait. If the log also has `Many failed code lookups across the server`, see the next paragraph.
 - _This request must come from the Ground Truth live app_: the page was opened on a host other than `APP_ORIGIN`, such as an old host or QR code after a domain change. Use a current join link.
+
+**Many failed code lookups.** The warning `Many failed code lookups across the server` (`failedLookups`) means 1,000 lookups of codes that do not exist in 15 minutes, far more than rooms mistype: someone is guessing codes from many addresses. Until the pace has stayed lower for 15 minutes, every address gets three failed lookups per 15 minutes instead of 50, plus one for each person who joined from it, so a room that has started arriving keeps room for its typos. A venue whose first arrivals mistype more than three times before anyone gets in waits up to 15 minutes: people can join from mobile data meanwhile. Guessing stays slow ([security.md, "Rate limits"](security.md#rate-limits)), so the codes need nothing. Do check whether one code is joined far more often than its room holds, which is how a guesser earns more tries with a valid code. In the [toolbox](#database-access):
+
+```sql
+SELECT actor_id AS code_id, workshop_id, count(*) AS joins
+FROM audit_events
+WHERE action = 'guest.joined' AND at > now() - interval '1 hour'
+GROUP BY 1, 2 ORDER BY joins DESC LIMIT 10;
+```
+
+Revoke such a code and issue a new one to the room. An attack that lasts days calls for edge rate limiting ([security.md](security.md#residual-risks-and-recommended-hardening), residual risk 2).
 
 ### A table's notes are not syncing
 
@@ -888,15 +904,17 @@ The realtime server bounds what one device can make it do ([architecture.md, "Re
 | `Applied a slow realtime update` (warn): `doc`, `bytes`, `structs`, `estimate`, `ms`                 | An accepted update took more than 100 ms to apply. Over 500 ms its socket also closed with 4029.                                                                                                                                                              | Check the container's CPU (`UsageNanoCores`): on a busy or throttled container, raise `containerCpu`. On an idle one, the cost estimate is low for this kind of update: keep the log line (it holds no content) and calibrate the budgets again ([Realtime cost budgets](#realtime-cost-budgets)). |
 | `Refused to load a realtime document over its cost budget` (error): `doc`, `bytes`, `cost`, `budget` | The stored document would take the server more than about a second to load, so nobody can open it (`unavailable`). Logged at most once a minute per document.                                                                                                 | [A document cannot be opened](#a-document-cannot-be-opened).                                                                                                                                                                                                                                       |
 | `Merged a realtime document over its cost budget` (warn): `doc`, `cost`, `budget`                    | Two processes held the same document (during a deploy), and their changes together are over the budget. Where it is loaded it takes no change that adds cost; at its next load it is refused.                                                                 | After the deploy, [A document cannot be opened](#a-document-cannot-be-opened).                                                                                                                                                                                                                     |
+| `Realtime hook failed` (error): `hook` `onTablesChanged`, `err.code` `document_full`                 | The tables registry has no room left in its cost budget, so the server skipped writing a table change to it. The table change itself is saved.                                                                                                                | [A document cannot be opened](#a-document-cannot-be-opened): set the registry's row aside, and the server starts it again from the database.                                                                                                                                                       |
 | `Could not track a realtime document's cost` (warn): `doc`, `err`                                    | The cost count could not read a change. The document is counted again from its state before the next update is accepted.                                                                                                                                      | Nothing if rare. Report repeated ones as a bug, with the line.                                                                                                                                                                                                                                     |
 | `Could not check a realtime session's expiry` (warn): `err`                                          | The database did not answer when a session's expiry came. The server keeps the session's connections and asks again every 30 seconds.                                                                                                                         | Check the database (`/readyz`).                                                                                                                                                                                                                                                                    |
+| `Could not check realtime access with the database` (warn): `err`, `failures`                        | The database did not answer when a device opened a document, so the device was told to try again in a few seconds (`unavailable`). Logged at the first failure and then at most once a minute, with the number since the last line.                           | [The database is unreachable](#the-database-is-unreachable).                                                                                                                                                                                                                                       |
 | `Closed a realtime socket that stopped reading` (warn): `waiting`                                    | More than 16 MiB waited to be sent to a device that asked for documents and stopped reading the answers. Its socket closed with 4029.                                                                                                                         | Nothing for one; a device on a failing network does this. Many from one place: a hostile client, as above.                                                                                                                                                                                         |
 
 ### A document cannot be opened
 
 Symptoms: every device fails to open one table or workshop document and keeps trying; the error log has `Refused to load a realtime document over its cost budget` with the document's name (`ws:<wid>:...`; [architecture.md, "Realtime documents"](architecture.md#realtime-documents) names the kinds).
 
-The stored document is intact, but loading it would keep the server busy for seconds or longer, stalling every workshop. It got there through updates stored before the cost bounds existed, through a merge of two processes' copies (the merge warning above), or through a server-side write the bounds do not refuse, such as a backup with more than about 6,000 notes for one table merged into a workshop.
+The stored document is intact, but loading it would keep the server busy for seconds or longer, stalling every workshop. It got there through updates stored before the cost bounds existed, or through a merge of two processes' copies (the merge warning above). Server-side writes keep to the budget: a backup too large for one table is refused before anything is written (`table_too_large`, naming the table). While the document cannot be opened, exporting or merging into its workshop answers `document_too_large`, naming the table.
 
 1. If the warnings point to crafted updates, end the sender's access first: revoke the code or remove the member.
 2. If a merge warning came from a running process, restart the revision between sessions, so no process holds the document.
@@ -906,7 +924,7 @@ The stored document is intact, but loading it would keep the server busy for sec
    UPDATE documents SET name = name || ':set-aside:' || version WHERE name = '<document name>';
    ```
 
-4. The next device to open the document starts it again, as a new document starts. Devices that hold a copy send what it has. A copy that is over the budget too is refused: that device keeps a recovery copy (Download) and then loads the new document. A facilitator brings the notes back by merging a backup or recovery copy into the workshop, which adds missing notes and skips existing ones.
+4. The next device to open the document starts it again, as a new document starts. Devices that hold a copy send what it has. A copy that is over the budget too is refused: that device keeps a recovery copy (Download) and then loads the new document. A facilitator brings the notes back by merging a backup or recovery copy into the workshop, which adds missing notes and skips existing ones. The tables registry (`ws:<wid>:tables`) needs no copy: the server starts it again from the workshop's tables in the database.
 5. Once the notes are back, delete the set-aside row: `DELETE FROM documents WHERE name LIKE '<document name>:set-aside:%';`. Deleting the document's table deletes the document but not the set-aside row; delete it then too.
 
 ### The database is full or slow
@@ -949,6 +967,18 @@ SELECT count(*) AS overdue FROM workshops WHERE purge_after < now();
    When done, set `log_min_duration_statement` back to `-1` and delete the setting: `az monitor diagnostic-settings delete --name pg-investigation --resource "$PG_ID"`.
 
 4. Look at the app side too: the response-time query shows whether slowness follows the database or one route.
+
+### The database is unreachable
+
+Symptoms: `/readyz` answers 503 with `"database": "unreachable"`; the log has `A request could not reach the database`, `Could not check realtime access with the database`, and `Readiness check could not reach the database` (warnings, the last once a minute with `failedChecks` since the line before) and `Could not store a realtime document` (error, for each document's first failure and then once a minute, with `failures` in a row); `Realtime load` shows `failedStores` above 0; sign-in, joining, suggestions, and exports answer 503 `unavailable` ("This can't be done right now. Try again in a minute."), while tables that are already open keep syncing.
+
+While the database is away, devices already connected keep working: notes, moves, the clock, broadcasts, and the Spotlight reach every device. Documents whose store failed stay in memory and are stored again every 30 seconds, so the first retry after the database is back saves them; nothing needs a restart. A replica that is stopped during the outage waits up to 20 seconds for its stores, logs `Realtime documents were not all stored before shutdown` with the number of documents, and exits. It cannot start again until the database answers ([The app will not start](#the-app-will-not-start)). The changes it never stored are still on the facilitators' and scribes' devices, which send them to the next replica when they reconnect.
+
+1. Check the server: `az postgres flexible-server show --resource-group "$RG" --name <server> --query state`, Azure Service Health for the region, and the `connections_failed` metric. If it is `Ready` and its metrics look normal, check `Realtime load` ([Queries](#queries)): a replica held near one full core, with an event-loop delay of seconds, waits more than 5 seconds for its own database connections and logs the same warnings. It has more rooms than one core carries ([capacity.md, "The knee"](capacity.md#the-knee)).
+2. Do not restart or redeploy the app while the database is down: the running replica holds changes it has not stored yet, and a new one cannot start.
+3. Once the database is back, check that `/readyz` answers 200 and that `failedStores` in `Realtime load` is back to 0 within a minute ([Queries](#queries)).
+
+[capacity.md, "Resilience"](capacity.md#resilience) has the measured outage, with and without a restart during it.
 
 ## Maintenance
 

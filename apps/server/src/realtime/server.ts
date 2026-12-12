@@ -7,6 +7,7 @@
 // (server-side reads and writes).
 
 import type { IncomingMessage } from "node:http";
+import { monitorEventLoopDelay, performance, type IntervalHistogram } from "node:perf_hooks";
 import type { Duplex } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -44,7 +45,10 @@ import type { AdminAccessAuditor } from "../access.ts";
 import type { Config } from "../config.ts";
 import { idHashFromHandle, sessionHandle } from "../crypto.ts";
 import type { Db } from "../db/pool.ts";
+import { DocumentFull } from "../http/errors.ts";
+import { addressKey } from "../http/rate-limits.ts";
 import { pathOf } from "../http/security.ts";
+import { TokenBucket } from "../token-bucket.ts";
 import { listTables } from "../workshops/queries.ts";
 import {
   authFailure,
@@ -57,12 +61,19 @@ import {
 } from "./auth.ts";
 import { countConnection, emptyPresence, type PresenceSnapshot, type RealtimeBridge } from "./bridge.ts";
 import { DEFAULT_DEDUPE_SETTINGS, DuplicateCleaner, isDedupeOrigin, type DedupeSettings } from "./dedupe.ts";
-import { storedDoc, type DocumentService } from "./documents.ts";
+import { storedDoc, type DocumentService, type WriteOptions } from "./documents.ts";
 import { KeyedLocks, type Release } from "./lock.ts";
 import { isSyncMessageType, readEnvelope } from "./protocol.ts";
-import { clientAddress, refuseUpgrade, TokenBucket } from "./sockets.ts";
-import { COST_WEIGHTS, CostTracker, DOC_COST_BUDGET, DocumentCost, UPDATE_COST_BUDGET } from "./cost.ts";
-import { DocumentStore, MERGE_ORIGIN, SEED_ORIGIN, type PersistResult } from "./store.ts";
+import { clientAddress, refuseUpgrade } from "./sockets.ts";
+import {
+  COST_WEIGHTS,
+  CostTracker,
+  DOC_COST_BUDGET,
+  DocumentCost,
+  SERVER_WRITE_RESERVE,
+  UPDATE_COST_BUDGET,
+} from "./cost.ts";
+import { DocumentStore, loadableState, MERGE_ORIGIN, SEED_ORIGIN, type PersistResult } from "./store.ts";
 import { inspectUpdate, MAX_STEP2_BYTES, MAX_UPDATE_BYTES, type UpdateProblem } from "./validate.ts";
 
 /** The WebSocket endpoint. */
@@ -110,6 +121,15 @@ const MAX_TIMER_MS = 2 ** 31 - 1;
 const EXPIRY_RETRY_MS = 30_000;
 /** How often a refusal to load the same over-budget document is logged. */
 const REFUSED_LOAD_LOG_MS = 60_000;
+/** How often a document whose stores keep failing is logged again. */
+const STORE_FAILURE_LOG_MS = 60_000;
+/** How often shutdown tries again to store documents whose store failed. */
+const SHUTDOWN_RETRY_MS = 1_000;
+/**
+ * How often the event loop's delay is sampled for `Realtime load`. Each sample is this interval plus the delay, so
+ * the line reports the sample less this.
+ */
+const LOOP_DELAY_RESOLUTION_MS = 20;
 
 /** Closes for a malformed message and for shutdown. Neither needs anything from the person, so the model omits them. */
 const INVALID_MESSAGE = { code: 1008, reason: "invalid-message" } as const;
@@ -160,7 +180,10 @@ export interface RealtimeSettings {
   /** Messages of any kind, and bytes, one socket may send. */
   socketMessages: Rate;
   socketBytes: Rate;
-  /** Open sockets per client address. */
+  /**
+   * Open sockets per client address (IPv6 per /64). A venue's devices often share one address: four rooms of 80
+   * participants with their staff is about 360 sockets.
+   */
   maxSocketsPerAddress: number;
   /**
    * Bytes a socket may have waiting to be sent. A device that asks for documents and stops reading would otherwise
@@ -179,6 +202,8 @@ export interface RealtimeSettings {
   shutdownMs: number;
   /** How often documents whose last store failed are stored again. */
   retryStoresMs: number;
+  /** How often the server logs its load (`Realtime load`) while it holds sockets or documents. */
+  loadLogMs: number;
   auth: AuthSettings;
   dedupe: DedupeSettings;
 }
@@ -195,7 +220,7 @@ export const DEFAULT_REALTIME_SETTINGS: RealtimeSettings = {
   maxUpdateMs: 500,
   socketMessages: { rate: 500, burst: 3_000 },
   socketBytes: { rate: 4 * 1024 * 1024, burst: 32 * 1024 * 1024 },
-  maxSocketsPerAddress: 300,
+  maxSocketsPerAddress: 600,
   maxBufferedBytes: 16 * 1024 * 1024,
   maxDocumentConnections: 1_000,
   pingIntervalMs: 25_000,
@@ -203,6 +228,7 @@ export const DEFAULT_REALTIME_SETTINGS: RealtimeSettings = {
   authSettleMs: 2_000,
   shutdownMs: 20_000,
   retryStoresMs: 30_000,
+  loadLogMs: 60_000,
   auth: DEFAULT_AUTH_SETTINGS,
   dedupe: DEFAULT_DEDUPE_SETTINGS,
 };
@@ -321,6 +347,8 @@ export class RealtimeServer {
   private readonly sessions = new Map<string, SessionEntry>();
   /** Per document name: when a refusal to load it was last logged. */
   private readonly refusedLoads = new Map<string, number>();
+  /** Per document name whose last store failed: the failures in a row, and when one was last logged. */
+  private readonly storeFailures = new Map<string, { count: number; loggedAt: number }>();
   /** Per loaded document: when it loaded, for KEEP_LOADED_MS_PER_UNIT. */
   private readonly loadedAt = new WeakMap<Y.Doc, number>();
   /** Per loaded document: the timer that unloads it, kept loaded after its last device left. */
@@ -332,6 +360,11 @@ export class RealtimeServer {
   private readonly lastAuthAt = new Map<string, number>();
   private readonly writes = new Set<Promise<unknown>>();
   private readonly timers: NodeJS.Timeout[] = [];
+  /** For `Realtime load`: the event loop's delay, the most sockets open, and the CPU time since the last line. */
+  private readonly loopDelay: IntervalHistogram = monitorEventLoopDelay({ resolution: LOOP_DELAY_RESOLUTION_MS });
+  private peakSockets = 0;
+  private lastCpu = process.cpuUsage();
+  private lastLoadAt = performance.now();
   private closing = false;
   private closed: Promise<void> | null = null;
 
@@ -349,14 +382,15 @@ export class RealtimeServer {
     this.auth = new RealtimeAuth(deps, this.settings.auth);
     this.documents = {
       read: (refs, fn) => this.read(refs, fn),
-      write: (ref, fn, context) => this.track(this.write(ref, fn, context)),
+      write: (ref, fn, options) => this.track(this.write(ref, fn, options)),
       ensure: (ref) => this.ensure(ref),
+      states: (refs) => this.encodedStates(refs),
     };
     this.cleaner = new DuplicateCleaner(
       {
         db: deps.db,
         liveDoc: (name) => this.hocuspocus.documents.get(name) ?? null,
-        write: (ref, fn, context) => this.documents.write(ref, fn, context),
+        write: (ref, fn, context) => this.documents.write(ref, fn, { context }),
         settling: (workshopId) => this.settling(workshopId),
         warn: (obj, msg) => deps.log.warn(obj, msg),
       },
@@ -387,10 +421,70 @@ export class RealtimeServer {
     };
     every(this.settings.pingIntervalMs, () => this.ping());
     every(this.settings.retryStoresMs, () => {
-      this.hocuspocus.retryFailedStores();
+      this.retryStores();
       this.pruneAuthTimes();
       this.pruneSessions();
     });
+    this.loopDelay.enable();
+    every(this.settings.loadLogMs, () => this.logLoad());
+  }
+
+  /**
+   * Logs what the server holds and how hard it works, once a `loadLogMs` while it holds sockets or documents: the
+   * figures docs/capacity.md sizes the host by. Counts only, never ids, names, or addresses.
+   */
+  private logLoad(): void {
+    const now = performance.now();
+    const cpu = process.cpuUsage(this.lastCpu);
+    const elapsedMs = Math.max(1, now - this.lastLoadAt);
+    this.lastCpu = process.cpuUsage();
+    this.lastLoadAt = now;
+    const peakSockets = this.peakSockets;
+    this.peakSockets = this.sockets.size;
+    const delayMs = (ns: number) =>
+      this.loopDelay.count ? Math.round(Math.max(0, ns / 1e6 - LOOP_DELAY_RESOLUTION_MS) * 10) / 10 : 0;
+    const eventLoopDelayMs = {
+      p50: delayMs(this.loopDelay.percentile(50)),
+      p99: delayMs(this.loopDelay.percentile(99)),
+      max: delayMs(this.loopDelay.max),
+    };
+    this.loopDelay.reset();
+    const { documents, failedStores } = this.hocuspocus;
+    if (peakSockets === 0 && documents.size === 0 && failedStores.size === 0) return;
+    let connections = 0;
+    for (const document of documents.values()) connections += document.getConnectionsCount();
+    let busiestAddressSockets = 0;
+    for (const open of this.perAddress.values()) busiestAddressSockets = Math.max(busiestAddressSockets, open);
+    this.deps.log.info(
+      {
+        sockets: this.sockets.size,
+        peakSockets,
+        busiestAddressSockets,
+        sessions: this.sessions.size,
+        documents: documents.size,
+        connections,
+        failedStores: failedStores.size,
+        // Of one core: (user + system microseconds) / (elapsed milliseconds * 1000) * 100.
+        cpuPercent: Math.round((cpu.user + cpu.system) / elapsedMs / 10),
+        rssMb: Math.round(process.memoryUsage.rss() / (1024 * 1024)),
+        eventLoopDelayMs,
+      },
+      "Realtime load",
+    );
+  }
+
+  /**
+   * Stores again every document whose last store failed. Hocuspocus retries only documents nobody has open; one that
+   * devices keep open would otherwise wait for its next change, and a document nobody changes again after a
+   * database outage would keep its last changes in memory only.
+   */
+  private retryStores(): void {
+    this.hocuspocus.retryFailedStores();
+    for (const [name, payload] of this.hocuspocus.failedStores) {
+      const document = this.hocuspocus.documents.get(name);
+      if (!document || this.hocuspocus.unloadingDocuments.has(name) || document.getConnectionsCount() === 0) continue;
+      void this.hocuspocus.storeDocumentHooks(document, { ...payload, document }, true);
+    }
   }
 
   // ------------------------------------------------------------------ sockets
@@ -405,7 +499,8 @@ export class RealtimeServer {
     }
     if (this.closing) return refuseUpgrade(socket, 503);
     if (request.headers.origin !== this.deps.config.appOrigin) return refuseUpgrade(socket, 403);
-    const address = clientAddress(request, this.deps.config.trustProxy);
+    // Counted like the REST budgets: IPv4 per address, IPv6 per /64.
+    const address = addressKey(clientAddress(request, this.deps.config.trustProxy));
     const open = this.perAddress.get(address) ?? 0;
     if (open >= this.settings.maxSocketsPerAddress) return refuseUpgrade(socket, 429);
     this.perAddress.set(address, open + 1);
@@ -431,6 +526,7 @@ export class RealtimeServer {
       sessions: new Set(),
     };
     this.sockets.add(entry);
+    this.peakSockets = Math.max(this.peakSockets, this.sockets.size);
     // Hooks see the path and the checked origin; nothing else of the upgrade request is needed.
     const fetchRequest = new Request(new URL(request.url ?? COLLAB_PATH, this.deps.config.appOrigin), {
       headers: { origin: this.deps.config.appOrigin },
@@ -649,8 +745,9 @@ export class RealtimeServer {
       this.trackCost(document, tracker, stored.state?.byteLength ?? 0);
       let changed = false;
       if (stored.state) {
-        if (ref.kind === "tables") {
-          // The registry follows the database; a change made while the server was away arrives now.
+        if (ref.kind === "tables" && tracker.total + SERVER_WRITE_RESERVE <= DOC_COST_BUDGET) {
+          // The registry follows the database; a change made while the server was away arrives now. A registry
+          // without room for it stays as it is, rather than go over its budget.
           const tables = await listTables(this.deps.db, ref.workshopId);
           changed = changedBy(document, () => writeTablesRegistry(document, tables, SEED_ORIGIN));
         }
@@ -767,8 +864,18 @@ export class RealtimeServer {
     try {
       // "gone": the workshop or table was deleted; there is nothing to keep.
       await this.persist(ref, documentName, document);
+      this.storeFailures.delete(documentName);
     } catch (err) {
-      this.deps.log.error({ err, doc: documentName }, "Could not store a realtime document");
+      // A failing document is stored again after each change, every retryStoresMs, and every second of a shutdown:
+      // its first failure is logged, then one a minute with the count, so an outage does not flood the log.
+      const now = Date.now();
+      const failure = this.storeFailures.get(documentName) ?? { count: 0, loggedAt: -Infinity };
+      failure.count += 1;
+      if (now - failure.loggedAt >= STORE_FAILURE_LOG_MS) {
+        failure.loggedAt = now;
+        this.deps.log.error({ err, doc: documentName, failures: failure.count }, "Could not store a realtime document");
+      }
+      this.storeFailures.set(documentName, failure);
       throw STORE_FAILED;
     }
   }
@@ -1067,6 +1174,9 @@ export class RealtimeServer {
     for (const [doc, at] of this.refusedLoads) {
       if (now - at >= REFUSED_LOAD_LOG_MS) this.refusedLoads.delete(doc);
     }
+    for (const doc of this.storeFailures.keys()) {
+      if (!this.hocuspocus.documents.has(doc)) this.storeFailures.delete(doc);
+    }
   }
 
   private scheduleExpiry(session: SessionEntry, delayMs = session.expiresAt - Date.now()): void {
@@ -1184,13 +1294,16 @@ export class RealtimeServer {
    * Changes a document through Hocuspocus, so connected devices see the change at once, and stores it before
    * resolving: a direct connection's own store would be lost if it failed while nobody else held the document.
    */
-  private async write(ref: DocRef, fn: (doc: Y.Doc) => void, context: Record<string, unknown> = {}): Promise<boolean> {
+  private async write(ref: DocRef, fn: (doc: Y.Doc) => void, options: WriteOptions = {}): Promise<boolean> {
     const name = docName(ref);
     let connection;
     try {
-      connection = await this.hocuspocus.openDirectConnection(name, { ...context, server: true });
+      connection = await this.hocuspocus.openDirectConnection(name, { ...options.context, server: true });
     } catch (err) {
       if (isAuthFailure(err) && err.reason === "no-access") return false;
+      // A document over its cost budget is refused at load: say so, rather than fail.
+      const stored = await this.store.load(ref, name).catch(() => null);
+      if (stored?.state) loadableState(stored.state, name);
       throw new Error("The document could not be opened", { cause: err });
     }
     try {
@@ -1200,6 +1313,12 @@ export class RealtimeServer {
         changed = true;
       };
       const release = await this.docLocks.acquire(name);
+      try {
+        this.makeRoom(name, document, options.needs ?? 0);
+      } catch (err) {
+        release();
+        throw err;
+      }
       document.on("update", mark);
       try {
         // The transaction runs synchronously; awaiting it surfaces an error thrown by `fn`.
@@ -1216,6 +1335,25 @@ export class RealtimeServer {
         this.deps.log.error({ err, doc: name }, "Could not release a realtime document");
       });
     }
+  }
+
+  /** Throws DocumentFull unless the document has `needs` of its cost budget left. */
+  private makeRoom(name: string, document: Document, needs: number): void {
+    if (needs <= 0) return;
+    const cost = this.costOf(document);
+    if (cost.total + needs <= DOC_COST_BUDGET) return;
+    cost.recount();
+    if (cost.total + needs > DOC_COST_BUDGET) throw new DocumentFull(name, cost.total);
+  }
+
+  private async encodedStates(refs: readonly DocRef[]): Promise<Map<string, Uint8Array | null>> {
+    const states = new Map<string, Uint8Array | null>();
+    for (const ref of refs) {
+      const name = docName(ref);
+      const live = await this.liveDoc(name);
+      states.set(name, live ? Y.encodeStateAsUpdate(live) : ((await this.store.load(ref, name))?.state ?? null));
+    }
+    return states;
   }
 
   private async ensure(ref: DocRef): Promise<void> {
@@ -1245,6 +1383,7 @@ export class RealtimeServer {
     this.hocuspocus.debouncer.cancel(`onStoreDocument-${name}`);
     this.hocuspocus.documents.delete(name);
     this.hocuspocus.failedStores.delete(name);
+    this.storeFailures.delete(name);
     for (const connection of document.getConnections()) connection.close(REALTIME_CLOSE.documentDeleted);
     document.destroy();
   }
@@ -1265,7 +1404,9 @@ export class RealtimeServer {
         this.registryLocks.run(workshopId, async () => {
           this.auth.forgetWorkshop(workshopId);
           const tables = await listTables(this.deps.db, workshopId);
-          await this.documents.write({ kind: "tables", workshopId }, (doc) => writeTablesRegistry(doc, tables));
+          await this.documents.write({ kind: "tables", workshopId }, (doc) => writeTablesRegistry(doc, tables), {
+            needs: SERVER_WRITE_RESERVE,
+          });
         }),
       onTableDeleted: async (workshopId, tableId) => {
         this.auth.revocations.add(`t:${workshopId}:${tableId}`);
@@ -1387,6 +1528,7 @@ export class RealtimeServer {
   private async shutdown(): Promise<void> {
     this.closing = true;
     for (const timer of this.timers) clearInterval(timer);
+    this.loopDelay.disable();
     for (const timer of this.unloadTimers.values()) clearTimeout(timer);
     this.unloadTimers.clear();
     for (const session of this.sessions.values()) if (session.timer) clearTimeout(session.timer);
@@ -1410,7 +1552,9 @@ export class RealtimeServer {
         );
         break;
       }
-      await delay(this.hocuspocus.failedStores.size ? 250 : 10);
+      // A store that failed is tried again once a second, and at the deadline: the database is away, and each try logs.
+      const wait = this.hocuspocus.failedStores.size ? SHUTDOWN_RETRY_MS : 10;
+      await delay(Math.max(0, Math.min(wait, deadline - Date.now())));
     }
     this.hocuspocus.isShuttingDown = true;
     for (const entry of this.sockets) entry.ws.terminate();

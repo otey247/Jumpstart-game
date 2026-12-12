@@ -54,7 +54,13 @@ interface WorkshopCheck {
   running: boolean;
   /** When the check started waiting for devices to sync, or null. */
   waitingSince: number | null;
+  /** Checks in a row that failed (the database was out of reach), and when one was last logged. */
+  failures: number;
+  loggedAt: number;
 }
+
+/** After a failed check, the next waits 1 s, then twice as long each time, up to this. */
+export const DEDUPE_MAX_RETRY_MS = 60_000;
 
 interface StoredIds {
   updatedAt: number;
@@ -83,7 +89,15 @@ export class DuplicateCleaner {
     if (this.stopped) return;
     let check = this.checks.get(workshopId);
     if (!check) {
-      check = { ids: new Set(), suspects: new Map(), timer: null, running: false, waitingSince: null };
+      check = {
+        ids: new Set(),
+        suspects: new Map(),
+        timer: null,
+        running: false,
+        waitingSince: null,
+        failures: 0,
+        loggedAt: 0,
+      };
       this.checks.set(workshopId, check);
     }
     for (const id of ids) check.ids.add(id);
@@ -141,10 +155,17 @@ export class DuplicateCleaner {
     check.ids = new Set();
     try {
       await this.clean(workshopId, check, ids);
+      check.failures = 0;
     } catch (err) {
-      // Try again later: the copies stay until a check succeeds, and every device already shows one of them.
+      // Try again later: the copies stay until a check succeeds, and every device already shows one of them. While
+      // the database is out of reach, every check fails: wait longer each time, and log the first failure of a run
+      // and then one a minute, instead of one every half second for each workshop in use.
       for (const id of ids) check.ids.add(id);
-      this.deps.warn({ err, workshopId }, "Could not remove duplicated notes");
+      check.failures += 1;
+      if (check.failures === 1 || now - check.loggedAt >= 60_000) {
+        check.loggedAt = now;
+        this.deps.warn({ err, workshopId, failures: check.failures }, "Could not remove duplicated notes");
+      }
     } finally {
       check.running = false;
     }
@@ -153,8 +174,9 @@ export class DuplicateCleaner {
     else if (!check.suspects.size) this.checks.delete(workshopId);
   }
 
-  /** The time until the first suspect's grace ends, or the debounce when there is none. */
+  /** The time until the first suspect's grace ends, or the debounce when there is none; longer after failures. */
   private nextDelay(check: WorkshopCheck): number {
+    if (check.failures) return Math.min(DEDUPE_MAX_RETRY_MS, 1_000 * 2 ** (check.failures - 1));
     const now = Date.now();
     let delay = this.settings.debounceMs;
     for (const since of check.suspects.values()) delay = Math.min(delay, since + this.settings.graceMs - now);
