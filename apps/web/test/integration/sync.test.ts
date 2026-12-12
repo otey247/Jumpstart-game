@@ -181,12 +181,13 @@ describe("devices on one workshop", () => {
     expect(privateDocs(scribe2)).toEqual([nameOf("private", f.t2)]);
     expect(privateDocs(scribe1)).toEqual([nameOf("private", f.t1)]);
 
-    // A note marked confidential later leaves the devices that may not read it.
+    // A note marked confidential later leaves the devices that may not read it. It moves from the table's document to
+    // its private one: two documents whose updates can reach the table's scribe in either order, so wait for both.
     const entry = fac.workshop.entries.find((e) => e.id === shared.id)!;
     entry.confidential = true;
     fac.touch();
-    await until(() => !hasNote(participant, shared.id) && !hasNote(scribe2, shared.id));
-    expect(hasNote(scribe1, shared.id)).toBe(true);
+    await until(() => !hasNote(participant, shared.id) && !hasNote(scribe2, shared.id) && hasNote(scribe1, shared.id));
+    expect(scribe1.workshop.entries.find((e) => e.id === shared.id)?.confidential).toBe(true);
   });
 });
 
