@@ -150,6 +150,8 @@ export interface NoteChange {
   text?: string;
   confidential?: boolean;
   who?: string;
+  /** The id of the table to move it to. */
+  table?: string;
 }
 
 /** Change a note in the Board's editor. */
@@ -159,6 +161,7 @@ export async function editNote(page: Page, text: string, change: NoteChange): Pr
   await expect(drawer).toBeVisible();
   if (change.text !== undefined) await drawer.locator("#ed-text").fill(change.text);
   if (change.who !== undefined) await drawer.locator("#ed-who").fill(change.who);
+  if (change.table !== undefined) await drawer.locator("#ed-table").selectOption(change.table);
   if (change.confidential !== undefined) await drawer.locator("#ed-conf").setChecked(change.confidential);
   await drawer.locator('#edit-form button[type="submit"]').click();
   await expect(drawer).toBeHidden();

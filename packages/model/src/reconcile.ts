@@ -27,18 +27,20 @@ import { CHALLENGE, DEFAULT_SESSION, isSessionId } from "@gt/content";
 import { docName, type DocRef } from "./docs.ts";
 import { isId } from "./ids.ts";
 import {
-  deletedCopy,
-  duplicateEdits,
-  entryLineage,
+  freshStart,
   moveSource,
-  shownEntry,
+  noteReader,
+  otherCopies,
+  shownNote,
   writeMoveOut,
   writeMovedEntry,
   type EntryDocs,
   type MoveSource,
+  type ShownNote,
 } from "./moves.ts";
 import {
   ENTRY_DATA_FIELDS,
+  ENTRY_FIELDS,
   blanksIn,
   compareEntries,
   fitChallenge,
@@ -68,7 +70,6 @@ import {
   type MetaState,
   SPOTLIGHT_SETTING_FIELDS,
   deleteEntry,
-  markedIds,
   entryDocRef,
   hasEntry,
   isBlankOf,
@@ -77,7 +78,6 @@ import {
   readSpotlight,
   readTableDoc,
   readTablesRegistry,
-  removeEntry,
   updateEntryField,
   writeChallengeBlank,
   writeEntry,
@@ -88,6 +88,7 @@ import {
   writeSpotlightPlay,
   writeSpotlightSetting,
   writeUseCaseBlank,
+  type CopyStart,
   type EntryHome,
 } from "./ydoc.ts";
 
@@ -117,19 +118,9 @@ const homeOfEntry = (e: { table: string; confidential: boolean }): EntryHome => 
 });
 
 /**
- * A note that several documents hold, as it is shown. A note that was moved is in both documents until the server
- * takes the old copy away: the copy nothing was moved out of is the note, with what the old copy holds that its
- * mover never saw (moves.ts). Concurrent moves leave more than one such copy. Then the confidential one first, so
- * a note marked confidential while someone moved it stays confidential for everyone who can read both copies;
- * then by table id, which never changes, so every device shows the same copy whatever the table order and edits
- * keep going to it. (Table order would let a reorder swap in a stale copy that never saw them.)
- */
-const shownCopy = (docs: EntryDocs, copies: readonly Entry[]): Entry | null => shownEntry(docs, copies[0]!.id);
-
-/**
  * The workshop as the viewer can read it, built from the open documents. Deterministic for the same
  * documents and access: every value is normalized, entries are ordered by (at, id), and an entry found in
- * several documents (a move the server has not finished, or concurrent moves) appears once, as shownCopy picks.
+ * several documents (a move the server has not finished, or concurrent moves) appears once, as moves.ts picks.
  */
 export function materialize(src: DocSource, opts: MaterializeOptions): Workshop {
   const workshopId = opts.workshopId;
@@ -147,7 +138,6 @@ export function materialize(src: DocSource, opts: MaterializeOptions): Workshop 
   const tablesDoc = open({ kind: "tables", workshopId });
   const tables: Table[] = [];
   const copies = new Map<string, Entry[]>();
-  const marked = new Set<string>();
   const entryDocs = new Map<string, Y.Doc>();
   const homes: EntryHome[] = [];
   const spotlights = dict<Spotlight | null>();
@@ -164,7 +154,6 @@ export function materialize(src: DocSource, opts: MaterializeOptions): Workshop 
       const home: EntryHome = { tableId: t.id, confidential };
       homes.push(home);
       entryDocs.set(homeKey(home), doc);
-      for (const id of markedIds(doc)) marked.add(id);
       for (const e of readEntries(doc, home)) {
         const list = copies.get(e.id);
         if (list) list.push(e);
@@ -175,8 +164,9 @@ export function materialize(src: DocSource, opts: MaterializeOptions): Workshop 
     spotlights[t.id] = spotlightDoc ? readSpotlight(spotlightDoc, t.id) : null;
   }
   const docs: EntryDocs = { homes, doc: (home) => entryDocs.get(homeKey(home)) ?? null };
-  const entries = [...copies.values()]
-    .map((list) => (list.length === 1 && !marked.has(list[0]!.id) ? list[0]! : shownCopy(docs, list)))
+  const notes = noteReader(docs);
+  const entries = [...copies]
+    .map(([id, list]) => (list.length === 1 && !notes.marked(id) ? list[0]! : notes.shown(id)))
     .filter((e): e is Entry => e !== null)
     .sort(compareEntries);
   return {
@@ -409,63 +399,70 @@ function entryRefs(src: DocSource, workshopId: string): EntryRefs {
   };
 }
 
-/**
- * Steps that take a note's other copies out of the other entry documents, wherever the viewer can write.
- * Concurrent moves leave a copy of one note in each destination and materialize shows one of them; without this,
- * deleting or moving that copy would bring a stale one back. Only changes that also write the note (or mean to
- * delete it) remove copies: a removal on its own could race a move elsewhere and lose the note.
- *
- * A change that writes the note removes the duplicates, and leaves alone the copies that led to the one it writes
- * (`keep`, then every copy that one was moved out of): the server folds those into the note before it takes them
- * away (moves.ts). It also leaves alone a duplicate that holds a change nobody made to the shown copy (someone
- * moved the note there and went on editing it): the server writes that change into the note before it removes the
- * duplicate (duplicateEdits). A delete takes every copy, each with its delete mark.
- */
-function staleCopySteps(entries: EntryRefs, id: string, keep: readonly DocRef[], deleting = false): Step[] {
-  const kept = new Set(keep.map(docName));
-  if (!deleting && keep[0]) {
-    const home: EntryHome = { tableId: keep[0].tableId!, confidential: keep[0].kind === "private" };
-    const stay = [...entryLineage(entries.docs, id, home), ...(duplicateEdits(entries.docs, id)?.from ?? [])];
-    for (const h of stay) {
-      kept.add(docName(entries.refs.find((ref) => homeKey(homeOfRef(ref)) === homeKey(h))!));
-    }
-  }
+/** Steps that delete a note in every other document the viewer can write, however it came to be there. */
+function deleteSteps(entries: EntryRefs, id: string, besides: DocRef, needed: () => boolean = () => true): Step[] {
   return entries.refs
-    .filter((ref) => !kept.has(docName(ref)))
+    .filter((ref) => docName(ref) !== docName(besides))
     .map((ref) => ({
       ref,
       optional: true,
-      check: (doc: Y.Doc) => (hasEntry(doc, id) ? null : "missing"),
-      run: (doc: Y.Doc) => {
-        if (deleting) deleteEntry(doc, id);
-        else removeEntry(doc, id);
+      check: (doc) => (hasEntry(doc, id) ? null : "missing"),
+      run: (doc) => {
+        if (needed()) deleteEntry(doc, id);
       },
     }));
 }
 
 /**
- * A step that writes a note whole into the document it is in, or new into a document without it. Where the copy
- * there is the one the viewer saw, only what they changed is written (writeEntryOver).
+ * Steps that say of a note's other copies, wherever the viewer can write, that they leave with the one that is moved
+ * out of `from`. Moves at the same time leave a copy of one note in each destination and materialize shows one of
+ * them; without this, moving that one could bring another into view instead (otherCopies).
  */
-function writeInPlace(ref: DocRef, e: Entry, docs: EntryDocs): Step {
-  let shown: Entry | null = null;
-  let deleted = false;
-  return {
-    ref,
-    check: () => {
-      shown = shownEntry(docs, e.id);
-      deleted = deletedCopy(docs, e.id, homeOfEntry(e));
-      return null;
-    },
+function otherCopySteps(
+  entries: EntryRefs,
+  id: string,
+  from: EntryHome,
+  to: EntryHome,
+  moved: () => MoveSource | null,
+): Step[] {
+  return otherCopies(entries.docs, id, from, to).map((home) => ({
+    ref: entries.refs.find((ref) => homeKey(homeOfRef(ref)) === homeKey(home))!,
+    optional: true,
+    check: (doc) => (hasEntry(doc, id) ? null : "missing"),
     run: (doc) => {
-      // A copy here that a delete elsewhere took with it, and that the server has not taken away yet, is no longer
-      // the note: the note is written anew (an undo of that delete), and the copy goes with a mark of its own.
-      if (deleted) deleteEntry(doc, e.id);
-      if (!shown || homeKey(homeOfEntry(shown)) !== homeKey(homeOfEntry(e)) || !writeEntryOver(doc, e, shown)) {
-        writeEntry(doc, e);
-      }
+      const source = moved();
+      if (source) writeMoveOut(doc, id, source, to, LOCAL_ORIGIN, home);
     },
-  };
+  }));
+}
+
+/**
+ * Steps that write a note whole into the document it is in. Where the copy there is the one the viewer saw, only what
+ * they changed is written (writeEntryOver). Otherwise the note is written anew, one life on from every copy the
+ * documents speak of: an undo of a delete, or a note rescued from a table that is going. What is left of those
+ * copies goes with a delete mark, which does not reach the new one.
+ */
+function writeWhole(entries: EntryRefs, ref: DocRef, e: Entry): Step[] {
+  const { docs } = entries;
+  let shown: ShownNote | null = null;
+  let start: CopyStart = {};
+  const here = (): boolean => shown !== null && homeKey(homeOfEntry(shown.entry)) === homeKey(homeOfEntry(e));
+  return [
+    {
+      ref,
+      check: () => {
+        shown = shownNote(docs, e.id);
+        start = freshStart(docs, e.id);
+        return null;
+      },
+      run: (doc) => {
+        if (here() && writeEntryOver(doc, e, shown!.entry, shown!.above)) return;
+        if (hasEntry(doc, e.id)) deleteEntry(doc, e.id);
+        writeEntry(doc, e, LOCAL_ORIGIN, start);
+      },
+    },
+    ...deleteSteps(entries, e.id, ref, () => !here()),
+  ];
 }
 
 /**
@@ -512,30 +509,30 @@ function planChange(c: Exclude<Change, RegistryChange>, entryDocs: (workshopId: 
       const e = normalizeEntry(c.entry, { requireId: true });
       if (!e || !isId(e.table)) return "invalid";
       const to = entryDocRef(wid, e);
-      // A note rescued from a table being removed has its old copy there; if the removal fails, it must not stay.
-      return [writeInPlace(to, e, entryDocs(wid).docs), ...staleCopySteps(entryDocs(wid), e.id, [to])];
+      return writeWhole(entryDocs(wid), to, e);
     }
     case "entry-update": {
       if (!isId(c.id) || !isId(c.table)) return "invalid";
       const field = c.field as EntryDataField;
       const value = normalizeEntryField(field, c.value);
       if (value === undefined) return "invalid";
-      let shown: Entry | null = null;
+      let shown: ShownNote | null = null;
       return [
         {
           ref: entryDocRef(wid, c),
           check: (doc) => {
             if (!hasEntry(doc, c.id)) return "missing";
-            shown = shownEntry(entryDocs(wid).docs, c.id);
+            shown = shownNote(entryDocs(wid).docs, c.id);
             return null;
           },
           run: (doc) => {
-            // The viewer changed the field from what they saw, which may have flowed down from an older copy:
-            // the edit is written even where this copy holds the value already.
+            // The viewer changed the field from what they saw, which another copy may hold: the edit is written even
+            // where this copy holds the value already.
             const here =
               shown &&
-              homeKey(homeOfEntry(shown)) === homeKey({ tableId: c.table, confidential: c.confidential === true });
-            if (!here || !writeEntryOver(doc, { ...shown!, [field]: value }, shown!))
+              homeKey(homeOfEntry(shown.entry)) ===
+                homeKey({ tableId: c.table, confidential: c.confidential === true });
+            if (!here || !writeEntryOver(doc, { ...shown!.entry, [field]: value }, shown!.entry, shown!.above))
               updateEntryField(doc, c.id, field, value);
           },
         },
@@ -551,7 +548,7 @@ function planChange(c: Exclude<Change, RegistryChange>, entryDocs: (workshopId: 
             deleteEntry(doc, c.id);
           },
         },
-        ...staleCopySteps(entryDocs(wid), c.id, [from], true),
+        ...deleteSteps(entryDocs(wid), c.id, from),
       ];
     }
     case "entry-move": {
@@ -559,26 +556,32 @@ function planChange(c: Exclude<Change, RegistryChange>, entryDocs: (workshopId: 
       if (!e || !isId(e.table) || !isId(c.from.table)) return "invalid";
       const from = entryDocRef(wid, c.from);
       const to = entryDocRef(wid, e);
-      const stale = staleCopySteps(entryDocs(wid), e.id, [from, to]);
-      if (docName(from) === docName(to)) return [writeInPlace(to, e, entryDocs(wid).docs), ...stale];
+      const { docs } = entryDocs(wid);
+      if (docName(from) === docName(to)) return writeWhole(entryDocs(wid), to, e);
       // The old copy stays where it is, and the new one says which copy it came from: the server folds in what
       // someone else did to the old copy meanwhile, and only then takes it away (moves.ts). The viewer must still
       // be able to write the document the note leaves.
+      const home: EntryHome = { tableId: c.from.table, confidential: c.from.confidential === true };
       let source: MoveSource | null = null;
       return [
         {
           ref: from,
-          check: (doc) => {
-            const home: EntryHome = { tableId: c.from.table, confidential: c.from.confidential === true };
-            source = moveSource(doc, e, home, shownEntry(entryDocs(wid).docs, e.id));
+          check: () => {
+            source = moveSource(docs, e, home);
             return null;
           },
           run: (doc) => {
             if (source) writeMoveOut(doc, e.id, source, homeOfEntry(e));
           },
         },
-        { ref: to, run: (doc) => writeMovedEntry(doc, e, source && source.link) },
-        ...stale,
+        {
+          ref: to,
+          run: (doc) => {
+            if (source) writeMovedEntry(doc, e, source);
+            else writeEntry(doc, e);
+          },
+        },
+        ...otherCopySteps(entryDocs(wid), e.id, home, homeOfEntry(e), () => source),
       ];
     }
     case "spotlight-set": {
@@ -782,6 +785,59 @@ export interface CommitResult {
   result: ApplyResult;
   /** The snapshot for the next diff. */
   snapshot: Workshop;
+  /** Whether `live` now shows more than the viewer's own changes: what the change brought in, or took away. */
+  adjusted: boolean;
+}
+
+/**
+ * Show each changed note as the documents now give it. A note someone else moves, edits or deletes at the same time
+ * may be in documents that have not all arrived: a change that ties what did arrive to the note (a move into a
+ * document that already speaks of it) can bring in what others did to it, or take it away. And once a copy is gone,
+ * one that nothing links to it yet may be what is left of the note. True when `live` changed.
+ */
+function showChanged(
+  src: DocSource,
+  live: Workshop,
+  changes: readonly Change[],
+  refused: ReadonlySet<Change>,
+): boolean {
+  const idOf = (c: Change): string | null =>
+    c.kind === "entry-insert" || c.kind === "entry-move"
+      ? c.entry.id
+      : c.kind === "entry-update" || c.kind === "entry-delete"
+        ? c.id
+        : null;
+  const ids = new Set(changes.map(idOf));
+  // What a refused change left in `live` stays there until the caller has told the viewer.
+  for (const c of refused) ids.delete(idOf(c));
+  ids.delete(null);
+  if (!ids.size) return false;
+  const notes = noteReader(entryRefs(src, live.id).docs);
+  let sort = false;
+  let adjusted = false;
+  for (const id of ids as Set<string>) {
+    if (!notes.marked(id)) continue;
+    const shown = notes.shown(id);
+    const at = live.entries.findIndex((e) => e.id === id);
+    const entry = live.entries[at];
+    if (!shown) {
+      if (!entry) continue;
+      live.entries.splice(at, 1);
+    } else if (entry) {
+      // What the viewer typed stays as they typed it (a space at the end) where the documents hold the same.
+      const held = normalizeEntry(entry, { requireId: true });
+      const differ = ENTRY_FIELDS.filter((f) => held?.[f] !== shown[f]);
+      if (!differ.length) continue;
+      if (entry.at !== shown.at) sort = true;
+      Object.assign(entry, Object.fromEntries(differ.map((f) => [f, shown[f]])));
+    } else {
+      live.entries.push(shown);
+      sort = true;
+    }
+    adjusted = true;
+  }
+  if (sort) live.entries.sort(compareEntries);
+  return adjusted;
 }
 
 /**
@@ -797,7 +853,8 @@ export function commitLocal(
 ): CommitResult {
   const changes = diffWorkshop(snapshot, live);
   const result = applyChanges(src, changes, origin);
-  return { changes, result, snapshot: cloneWorkshop(live) };
+  const adjusted = showChanged(src, live, changes, new Set(result.rejected.map((r) => r.change)));
+  return { changes, result, snapshot: cloneWorkshop(live), adjusted };
 }
 
 /**

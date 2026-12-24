@@ -10,6 +10,7 @@ import type { DocKind, DocRef } from "./docs.ts";
 import { isId } from "./ids.ts";
 import {
   FROM_KEY,
+  LIFE_KEY,
   deleteMarkJson,
   deleteMarkKey,
   leaveMarkJson,
@@ -20,6 +21,7 @@ import {
   normalizeMoveLink,
   normalizeTombstone,
   parseMarkerKey,
+  readCount,
   sameItem,
   tombstoneKey,
   type CopyHome,
@@ -30,6 +32,7 @@ import {
   type Tombstone,
 } from "./markers.ts";
 import {
+  ENTRY_DATA_FIELDS,
   ENTRY_FIELDS,
   blanksIn,
   compareEntries,
@@ -102,44 +105,106 @@ function isJsonObject(v: unknown): v is Record<string, unknown> {
 /** Whether a stored value is a record: a nested Y.Map, or a JSON object a client wrote instead. */
 const isStoredRecord = (v: unknown): boolean => v instanceof Y.Map || isJsonObject(v);
 
+const CARRIED = "~c~";
+
+/**
+ * The key of a note's map that holds a value carried over into a field from another copy of the note (moves.ts). No
+ * entry field starts with "~".
+ */
+export const carryKey = (field: string): string => `${CARRIED}${field}`;
+
+/** The versions of a note's values, by field; a field that is not listed holds what the note was made with. */
+export type FieldVersions = Partial<Record<EntryDataField, number>>;
+
+const isDataField = (field: string): field is EntryDataField =>
+  (ENTRY_DATA_FIELDS as readonly string[]).includes(field);
+
+/** The field a key of a note's map holds a value of, its own or one carried over; null for any other key. */
+export function fieldOfKey(key: string): EntryDataField | null {
+  const field = key.startsWith(CARRIED) ? key.slice(CARRIED.length) : key;
+  return isDataField(field) ? field : null;
+}
+
+/**
+ * A value of a field as a note's map holds it, with its version: a pair, which no field's own value is. Whoever sets
+ * a field gives it one version more than the value they saw there, in whichever document that was: of any two values
+ * of a field, the one whose writer had seen the other has the higher version. That is how the values of a note's
+ * copies compare, across documents no single Yjs transaction covers. A value a note was made with has no version.
+ *
+ * Both go in one item, not under a key each: Yjs only merges what a field held before into one short item while the
+ * values one device typed there follow each other directly.
+ */
+const versioned = (value: unknown, version: number): unknown => (version > 0 ? [version, value] : value);
+const isVersioned = (raw: unknown): raw is [number, unknown] =>
+  Array.isArray(raw) && raw.length === 2 && readCount(raw[0]) > 0;
+
+/** The value itself of what a note's map holds under the key of a field. */
+export const unversioned = (raw: unknown): unknown => (isVersioned(raw) ? raw[1] : raw);
+
+/** The version of a value in a note's map, while Yjs still has it. One without counts as set once, if it was set. */
+export function versionOf(item: Y.Item): number {
+  const raw = item.content instanceof Y.ContentAny ? (item.content.getContent()[item.length - 1] as unknown) : null;
+  return isVersioned(raw) ? readCount(raw[0]) : item.origin === null ? 0 : 1;
+}
+
+/** The version of the value a note's map holds under a key, or held when the map was deleted. */
+function versionAt(map: Y.Map<unknown>, key: string): number {
+  const item = map._map.get(key);
+  return item ? versionOf(item) : 0;
+}
+
+/** Set a value in a note's map with its version. */
+function setVersion(map: AnyMap, key: string, value: unknown, version: number): void {
+  map.set(key, versioned(copyJson(value), version));
+}
+
+/** Whether a note's map reads the value carried over into a field, not the field's own. */
+function readsCarried(map: Y.Map<unknown>, field: string): boolean {
+  if (!map._map.has(carryKey(field))) return false;
+  const [carried, held] = [versionAt(map, carryKey(field)), versionAt(map, field)];
+  // Yjs gives the fields a map is created with no origin, and every later set of a key the one it replaces.
+  return carried > held || (carried === held && map._map.get(field)?.origin === null);
+}
+
+/** The key under which a note's map holds the value a field reads as: its own, or the one carried over into it. */
+export const heldKey = (map: Y.Map<unknown>, field: string): string =>
+  isDataField(field) && readsCarried(map, field) ? carryKey(field) : field;
+
+/**
+ * What a note's map holds in a field: of the value set on this copy and the one carried over into it, the later one.
+ * A carried value has a key of its own, so it never overwrites what someone sets on the copy at the same time.
+ */
+export const heldValue = (map: Y.Map<unknown>, field: string): unknown => unversioned(map.get(heldKey(map, field)));
+
+/** The version of what a note's map holds in a field. It reads a deleted map too, while Yjs still has it. */
+export const heldVersion = (map: Y.Map<unknown>, field: string): number => versionAt(map, heldKey(map, field));
+
+/** Carry a value over into a copy of a note, unless it holds one as late already. */
+export function carryValue(map: AnyMap, field: EntryDataField, value: unknown, version: number): boolean {
+  if (heldVersion(map, field) >= version) return false;
+  setVersion(map, carryKey(field), value, version);
+  return true;
+}
+
+/** Set a field of a note's map as its next version. */
+function setField(map: AnyMap, field: string, value: unknown, above = 0): void {
+  if (isDataField(field)) setVersion(map, field, value, Math.max(above, heldVersion(map, field)) + 1);
+  else map.set(field, copyJson(value));
+}
+
+/** Set a field of a note's map, unless the map holds that value in it already. */
+function setHeld(map: AnyMap, field: string, value: unknown, above = 0): boolean {
+  if (sameValue(heldValue(map, field), value)) return false;
+  setField(map, field, value, above);
+  return true;
+}
+
 /**
  * The given fields of a stored record, or null when the value is not one (text, an array, binary data, or
  * another shared type such as Y.Text). Fields are read one by one and never through toJSON: any scribe can
  * nest maps thousands deep, and a recursive read of that would exhaust the stack on every device that
  * opens the document. Only a JSON object's own fields count (see isJsonObject).
  */
-/**
- * The key of a note's map that holds a value carried over into a field from the copy the note was moved out of
- * (moves.ts). No entry field starts with "~".
- */
-export const carryKey = (field: string): string => `~c~${field}`;
-
-/**
- * Whether someone set a field on this copy of a note after the copy was written. Yjs gives the fields a map is
- * created with no origin, and every later set of a key the one it replaces. A field the map lacks counts as set.
- */
-export function fieldSetHere(map: Y.Map<unknown>, field: string): boolean {
-  const item = map._map.get(field);
-  return !item || item.deleted || item.origin !== null;
-}
-
-/**
- * What a note's map holds in a field: the value someone set on this copy, or, where nobody did, the value carried
- * over from the copy the note was moved out of, or the one the copy was written with. A carried value never
- * replaces the field's own, so an edit to this copy always wins over it, whichever was written first.
- */
-export function heldValue(map: Y.Map<unknown>, field: string): unknown {
-  if (!fieldSetHere(map, field) && map.has(carryKey(field))) return map.get(carryKey(field));
-  return map.get(field);
-}
-
-/** Set a field of a note's map, unless the map holds that value in it already. */
-function setHeld(map: AnyMap, field: string, value: unknown): boolean {
-  if (sameValue(heldValue(map, field), value)) return false;
-  map.set(field, copyJson(value));
-  return true;
-}
-
 function fieldsOf(v: unknown, fields: readonly string[]): Record<string, unknown> | null {
   if (v instanceof Y.Map) return Object.fromEntries(fields.map((f) => [f, heldValue(v, f)]));
   if (!isJsonObject(v)) return null;
@@ -447,31 +512,42 @@ export const hasEntry = (doc: Y.Doc, id: string): boolean => isStoredRecord(mapO
 const entryRecord = (e: Entry): Record<string, unknown> =>
   Object.fromEntries(ENTRY_FIELDS.map((f) => [f, e[f]])) as Record<string, unknown>;
 
-/**
- * Write an entry whole: a new Y.Map, or only the fields that changed on an existing one. A note moved here from
- * another document says where it came from (`from`); the server then finishes the move (moves.ts).
- */
-export function writeEntry(
-  doc: Y.Doc,
-  entry: Entry,
-  origin: unknown = LOCAL_ORIGIN,
-  from: MoveLink | null = null,
-): void {
-  if (!isId(entry.id)) throw new Error(`Invalid entry id: ${JSON.stringify(entry.id)}`);
-  transact(doc, () => putEntry(mapOf(doc, MAP.entries), entry, from), origin);
+/** What a new copy of a note starts with besides its fields. */
+export interface CopyStart {
+  /** The copy it was moved from: the server then finishes the move (moves.ts). */
+  from?: MoveLink | null;
+  life?: number;
+  versions?: FieldVersions;
 }
 
-function putEntry(entries: AnyMap, entry: Entry, from: MoveLink | null): void {
-  const record = entryRecord(entry);
-  const existing = entries.get(entry.id);
-  if (existing instanceof Y.Map) {
-    for (const f of ENTRY_FIELDS) setHeld(existing as AnyMap, f, record[f]);
-    if (from) setIfChanged(existing as AnyMap, FROM_KEY, moveLinkJson(from));
-  } else {
-    const fields = Object.entries(record);
-    if (from) fields.push([FROM_KEY, moveLinkJson(from)]);
-    entries.set(entry.id, new Y.Map<unknown>(fields));
-  }
+/** A new copy of a note. */
+export function newCopy(entry: Entry, start: CopyStart = {}): Y.Map<unknown> {
+  const fields: Array<[string, unknown]> = Object.entries(entryRecord(entry)).map(([k, v]) => [
+    k,
+    versioned(copyJson(v), (isDataField(k) && start.versions?.[k]) || 0),
+  ]);
+  if (start.from) fields.push([FROM_KEY, moveLinkJson(start.from)]);
+  if (start.life) fields.push([LIFE_KEY, start.life]);
+  return new Y.Map<unknown>(fields);
+}
+
+/** Write an entry whole: a new Y.Map, or only the fields that changed on an existing one. */
+export function writeEntry(doc: Y.Doc, entry: Entry, origin: unknown = LOCAL_ORIGIN, start: CopyStart = {}): void {
+  if (!isId(entry.id)) throw new Error(`Invalid entry id: ${JSON.stringify(entry.id)}`);
+  const entries = mapOf(doc, MAP.entries);
+  transact(
+    doc,
+    () => {
+      const existing = entries.get(entry.id);
+      if (!(existing instanceof Y.Map)) {
+        entries.set(entry.id, newCopy(entry, start));
+        return;
+      }
+      const record = entryRecord(entry);
+      for (const f of ENTRY_FIELDS) setHeld(existing as AnyMap, f, record[f]);
+    },
+    origin,
+  );
 }
 
 /** The item that holds a document's note with this id, in the life it has now; null when it holds no such note. */
@@ -487,18 +563,25 @@ export function readMoveLink(doc: Y.Doc, id: string): MoveLink | null {
   return v instanceof Y.Map ? normalizeMoveLink(v.get(FROM_KEY)) : null;
 }
 
-/** The copy of a note that a move said is leaving this document for `to`, if one did. */
-export const readLeaveMark = (doc: Y.Doc, id: string, to: CopyHome): LeaveMark | null =>
-  normalizeLeaveMark(mapOf(doc, MAP.entries).get(leaveMarkKey(id, to)));
+/** Which life of the note the document's copy is of. */
+export function readLife(doc: Y.Doc, id: string): number {
+  const v = mapOf(doc, MAP.entries).get(id);
+  return v instanceof Y.Map ? readCount(v.get(LIFE_KEY)) : 0;
+}
 
 /** Every document a move said this copy of a note is leaving for, with the key that says so. */
-export function leavingFor(doc: Y.Doc, id: string, item: ItemRef): Array<{ key: string; to: CopyHome }> {
-  const out: Array<{ key: string; to: CopyHome }> = [];
+export function leavingFor(
+  doc: Y.Doc,
+  id: string,
+  item: ItemRef,
+): Array<{ key: string; to: CopyHome; move: ItemRef; mark: LeaveMark }> {
+  const out: Array<{ key: string; to: CopyHome; move: ItemRef; mark: LeaveMark }> = [];
   mapOf(doc, MAP.entries).forEach((value, key) => {
     if (!key.startsWith("~m~")) return;
     const marker = parseMarkerKey(key);
-    if (marker?.kind !== "leaving" || marker.id !== id) return;
-    if (sameItem(normalizeLeaveMark(value)?.item ?? null, item)) out.push({ key, to: marker.to });
+    if (marker?.kind !== "leaving" || marker.id !== id || !sameItem(marker.item, item)) return;
+    const mark = normalizeLeaveMark(value);
+    if (mark && sameItem(mark.item, item)) out.push({ key, to: marker.to, move: marker.move, mark });
   });
   return out;
 }
@@ -511,43 +594,21 @@ export function writeLeaveMark(
   doc: Y.Doc,
   id: string,
   to: CopyHome,
+  move: ItemRef,
   mark: LeaveMark,
   origin: unknown = LOCAL_ORIGIN,
 ): void {
-  transact(doc, () => setIfChanged(mapOf(doc, MAP.entries), leaveMarkKey(id, to), leaveMarkJson(mark)), origin);
-}
-
-/**
- * The ids of the notes this document says more about than their copies do: a delete mark, a late field that flows
- * down to the note from a copy that left, or a leave mark (the copy here is on its way to another document).
- */
-export function markedIds(doc: Y.Doc): string[] {
-  const out: string[] = [];
-  for (const key of mapOf(doc, MAP.entries).keys()) {
-    const marker = key.startsWith("~") ? parseMarkerKey(key) : null;
-    if (marker?.kind === "deleted" || marker?.kind === "late" || marker?.kind === "leaving") out.push(marker.id);
-  }
-  return out;
+  transact(
+    doc,
+    () => setIfChanged(mapOf(doc, MAP.entries), leaveMarkKey(id, mark.item, to, move), leaveMarkJson(mark)),
+    origin,
+  );
 }
 
 /** The mark a deletion of this note left in the document, if any. */
 export function readDeleteMark(doc: Y.Doc, id: string, item: ItemRef): DeleteMark | null {
   const mark = normalizeDeleteMark(mapOf(doc, MAP.entries).get(deleteMarkKey(id, item)));
   return mark && sameItem(mark.item, item) ? mark : null;
-}
-
-/** Every delete mark this document holds for a note: one for each copy of it that was deleted here. */
-export function deleteMarksOf(doc: Y.Doc, id: string): DeleteMark[] {
-  const out: DeleteMark[] = [];
-  const prefix = deleteMarkKey(id, [0, 0]).slice(0, -3);
-  const entries = mapOf(doc, MAP.entries);
-  for (const key of entries.keys()) {
-    if (!key.startsWith(prefix)) continue;
-    const parsed = parseMarkerKey(key);
-    const mark = parsed?.kind === "deleted" && parsed.id === id ? readDeleteMark(doc, id, parsed.item) : null;
-    if (mark) out.push(mark);
-  }
-  return out;
 }
 
 /**
@@ -564,23 +625,22 @@ export function readTombstone(doc: Y.Doc, id: string, item: ItemRef): Tombstone 
   const unsettled = read(true);
   if (!settled || !unsettled) return settled ?? unsettled;
   const to = [...settled.to];
-  for (const h of unsettled.to) {
-    if (!to.some((t) => t.tableId === h.tableId && t.confidential === h.confidential)) to.push(h);
-  }
-  return { ...settled, to };
+  for (const h of unsettled.to) if (!to.some((t) => sameItem(t.move, h.move))) to.push(h);
+  return { ...settled, to, from: settled.from ?? unsettled.from };
 }
 
 /**
- * Set one field of an existing entry. Returns false, writing nothing, when the entry is not in the document
- * (someone deleted or moved it): an edit never brings a deleted note back.
+ * Write a note over the copy a document holds, for a viewer who saw the note as `shown`: only the fields in which the note now differs from what they saw are set, and those are set even where
+ * this copy already holds the value. What they saw may be held by another copy (moves.ts); a field they put back to
+ * what this copy holds is still a field they set. A new value's version is past these. False when the document holds no map for the note.
  */
-/**
- * Write a note over the copy a document holds, for a viewer who saw the note as `shown`: only the fields in which
- * the note now differs from what they saw are set, and those are set even where this copy already holds the value.
- * What they saw may have flowed down from a copy the note was moved out of (moves.ts); a field they put back to what
- * this copy holds is still a field they set. False when the document holds no map for the note.
- */
-export function writeEntryOver(doc: Y.Doc, entry: Entry, shown: Entry, origin: unknown = LOCAL_ORIGIN): boolean {
+export function writeEntryOver(
+  doc: Y.Doc,
+  entry: Entry,
+  shown: Entry,
+  versions: FieldVersions = {},
+  origin: unknown = LOCAL_ORIGIN,
+): boolean {
   const existing = mapOf(doc, MAP.entries).get(entry.id);
   if (!(existing instanceof Y.Map)) return false;
   const record = entryRecord(entry);
@@ -589,7 +649,8 @@ export function writeEntryOver(doc: Y.Doc, entry: Entry, shown: Entry, origin: u
     doc,
     () => {
       for (const f of ENTRY_FIELDS) {
-        if (!sameValue(seen[f], record[f])) (existing as AnyMap).set(f, copyJson(record[f]));
+        if (sameValue(seen[f], record[f])) continue;
+        setField(existing as AnyMap, f, record[f], isDataField(f) ? versions[f] : 0);
       }
     },
     origin,
@@ -597,6 +658,10 @@ export function writeEntryOver(doc: Y.Doc, entry: Entry, shown: Entry, origin: u
   return true;
 }
 
+/**
+ * Set one field of an existing entry. Returns false, writing nothing, when the entry is not in the document
+ * (someone deleted or moved it): an edit never brings a deleted note back.
+ */
 export function updateEntryField<F extends EntryDataField>(
   doc: Y.Doc,
   id: string,
@@ -638,13 +703,13 @@ export function deleteEntry(doc: Y.Doc, id: string, origin: unknown = LOCAL_ORIG
   if (!entries.has(id)) return false;
   const item = entryItem(doc, id);
   const link = readMoveLink(doc, id);
+  const life = readLife(doc, id);
   transact(
     doc,
     () => {
       entries.delete(id);
       if (!item) return;
-      const from = link && { tableId: link.tableId, confidential: link.confidential, item: link.item };
-      entries.set(deleteMarkKey(id, item), deleteMarkJson({ item, from, at }));
+      entries.set(deleteMarkKey(id, item), deleteMarkJson({ item, from: link, at, life }));
     },
     origin,
   );

@@ -729,8 +729,9 @@ describe("one note moved by two devices at once", () => {
     b.edit((w) => {
       find(w, "e_1").table = "t_c";
     });
-    syncAll([a, b]);
-    expect(homes(a.store, "e_1")).toEqual([docName(ref.table("t_b")), docName(ref.table("t_c"))]);
+    // Before the server's pass, which leaves one of them.
+    sync(a.store, b.store);
+    expect(homes(a.store, "e_1")).toEqual(["t_a", "t_b", "t_c"].map((t) => docName(ref.table(t))));
     return [a, b];
   }
 

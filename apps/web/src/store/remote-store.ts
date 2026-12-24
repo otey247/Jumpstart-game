@@ -39,7 +39,7 @@ import {
   readTablesRegistry,
   tableDocRefs,
   workshopDocRefs,
-  writeLateFields,
+  writeOrphan,
   type Access,
   type DocRef,
   type DocSource,
@@ -486,7 +486,7 @@ export class RemoteStore extends StoreCore {
     if (home) {
       // A note left this document while this device held it (someone moved it, or took it away). What this device
       // changed in it that nobody else saw goes beside the note's tombstone, and the server carries it to the note
-      // where it is now. A note that left without a word, with changes of this device the server never confirmed,
+      // where it is now (writeOrphan). A note that left without a word, with changes of this device the server never confirmed,
       // goes into the recovery copy.
       const onLeft = (tr: Y.Transaction): void => {
         if (e.closed || isLocalOrigin(tr.origin)) return;
@@ -496,8 +496,8 @@ export class RemoteStore extends StoreCore {
         });
         const lost: Refused = { entries: [], tables: [], meta: null };
         for (const orphan of orphans) {
-          if (orphan.kind === "late" && canWrite(accessOf(this.grant, ref))) {
-            writeLateFields(doc, orphan.id, orphan.item, orphan.fields);
+          if (orphan.kind !== "unknown" && canWrite(accessOf(this.grant, ref))) {
+            writeOrphan(doc, orphan);
           } else if (unsent(orphan.id)) {
             lost.entries.push(orphan.entry);
           }

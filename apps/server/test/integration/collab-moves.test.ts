@@ -15,13 +15,15 @@ import {
   parseMarkerKey,
   readEntries,
   readEntry,
+  shownEntry,
   updateEntryField,
   writeEntry,
-  writeLateFields,
+  writeOrphan,
   writeMovedEntry,
   writeMoveOut,
   type DocKind,
   type Entry,
+  type EntryDocs,
   type EntryHome,
   type OfflineBackup,
 } from "@gt/model";
@@ -85,10 +87,16 @@ function move(
   change: Partial<Entry> = {},
 ): Entry {
   const moved: Entry = { ...note, ...change, table: to[1], confidential: to[0] === "private" };
-  const source = moveSource(device.doc(name(...from)), moved, homeOf(...from), note);
+  const homes = [t0, t1].flatMap((t) => [homeOf("private", t), homeOf("table", t)]);
+  const docs: EntryDocs = {
+    homes,
+    doc: ({ tableId, confidential }) =>
+      device.providers.get(name(confidential ? "private" : "table", tableId))?.document ?? null,
+  };
+  const source = moveSource(docs, moved, homeOf(...from));
   if (!source) throw new Error("The note is not in the document it is moved out of");
   writeMoveOut(device.doc(name(...from)), note.id, source, homeOf(...to));
-  writeMovedEntry(device.doc(name(...to)), moved, source.link);
+  writeMovedEntry(device.doc(name(...to)), moved, source);
   return moved;
 }
 
@@ -136,7 +144,10 @@ describe("a note moved between documents", () => {
       await until(() => readEntry(device.doc(priv), note.id, homeOf("private", t0))?.text === expected.text);
     }
     // Stored, too: a restart would find the note once.
-    await until(async () => !(await storedHas(pub, note.id)));
+    await until(async () => {
+      const doc = await storedDoc(db, pub);
+      return doc !== null && !hasEntry(doc, note.id) && markerKinds(doc).length > 0;
+    });
     const stored = (await storedDoc(db, priv))!;
     expect(readEntries(stored, homeOf("private", t0))).toEqual([expected]);
     // What the public document keeps of the note says where it went and nothing of what it said.
@@ -170,7 +181,7 @@ describe("a note moved between documents", () => {
     away.on("afterTransaction", (tr: Y.Transaction) => {
       if (tr.origin !== "server") return;
       for (const orphan of orphanedEdits(away, tr, homeOf("table", t0))) {
-        if (orphan.kind === "late") writeLateFields(away, orphan.id, orphan.item, orphan.fields);
+        writeOrphan(away, orphan);
       }
     });
     Y.applyUpdate(away, Y.encodeStateAsUpdate(relay.doc(pub)), "server");
@@ -200,7 +211,10 @@ describe("a note moved between documents", () => {
     // in the public document replaces the one everyone else holds.
     const away = new Map([pub, conf].map((doc) => [doc, new Y.Doc()]));
     for (const [doc, copy] of away) Y.applyUpdate(copy, Y.encodeStateAsUpdate(relay.doc(doc)));
-    const gone = { doc: (doc: string) => away.get(doc)! } as unknown as Device;
+    const gone = {
+      doc: (doc: string) => away.get(doc)!,
+      providers: new Map([...away].map(([doc, document]) => [doc, { document }])),
+    } as unknown as Device;
     const marked = move(gone, note, ["table", t0], ["private", t0]);
     move(gone, marked, ["private", t0], ["table", t0]);
 
@@ -299,6 +313,120 @@ describe("a note two devices move to two places at once", () => {
     expect(readEntries((await storedDoc(db, conf))!, homeOf("private", t0))).toEqual([kept]);
     await until(() => hasEntry(first.doc(conf), note.id) && !hasEntry(first.doc(other), note.id));
     expect(readEntry(first.doc(conf), note.id, homeOf("private", t0))).toEqual(kept);
+  });
+
+  it("keeps both people's changes when they move it to one place", async () => {
+    const pub = name("table", t0);
+    const conf = name("private", t0);
+    const [first, second] = await twoDevices([pub, conf]);
+    const note = testEntry(t0, "Original wording");
+    writeEntry(first.doc(pub), note);
+    await first.applied(pub);
+    await until(() => hasEntry(second.doc(pub), note.id));
+
+    // Yjs keeps one of the two copies they make. What was set on the other after that never reaches the server's
+    // copy of the document: the device that set it says so, as the app does.
+    for (const device of [first, second]) {
+      const doc = device.doc(conf);
+      doc.on("afterTransaction", (transaction: Y.Transaction) => {
+        if (transaction.local) return;
+        for (const orphan of orphanedEdits(doc, transaction, homeOf("private", t0))) writeOrphan(doc, orphan);
+      });
+    }
+    // Both mark the note confidential, and each goes on editing the copy they made.
+    move(first, note, ["table", t0], ["private", t0]);
+    move(second, note, ["table", t0], ["private", t0]);
+    updateEntryField(first.doc(conf), note.id, "who", "Named by the first");
+    updateEntryField(second.doc(conf), note.id, "text", "Reworded by the second");
+    await Promise.all([first.applied(pub), first.applied(conf), second.applied(pub), second.applied(conf)]);
+
+    const kept = { ...note, confidential: true, who: "Named by the first", text: "Reworded by the second" };
+    const at = homeOf("private", t0);
+    await until(() => !liveHas(pub, note.id));
+    for (const doc of [() => liveDoc(server, conf)!, () => first.doc(conf), () => second.doc(conf)]) {
+      await until(() => JSON.stringify(readEntry(doc(), note.id, at)) === JSON.stringify(kept));
+    }
+    await until(() => !markerKinds(liveDoc(server, conf)!).includes("late"));
+    await until(async () => {
+      const stored = await storedDoc(db, conf);
+      return stored !== null && JSON.stringify(readEntries(stored, at)) === JSON.stringify([kept]);
+    });
+  });
+
+  it("leaves no copy behind when one of them then deletes it", async () => {
+    const pub = name("table", t0);
+    const conf = name("private", t0);
+    const other = name("table", t1);
+    const [first, second] = await twoDevices([pub, conf, other]);
+    const note = testEntry(t0, "Moved twice, deleted once");
+    writeEntry(first.doc(pub), note);
+    await first.applied(pub);
+    await until(() => hasEntry(second.doc(pub), note.id));
+
+    move(first, note, ["table", t0], ["private", t0]);
+    deleteEntry(first.doc(conf), note.id);
+    move(second, note, ["table", t0], ["table", t1]);
+    await Promise.all([first.applied(pub), first.applied(conf), second.applied(pub), second.applied(other)]);
+
+    await until(() => [pub, conf, other].every((doc) => !liveHas(doc, note.id)));
+    for (const doc of [pub, conf, other]) await until(async () => !(await storedHas(doc, note.id)));
+    for (const device of [first, second]) await until(() => !hasEntry(device.doc(other), note.id));
+    const res = await facilitator.get(`/api/workshops/${workshop.id}/export.json`);
+    expect((res.json() as OfflineBackup).workshop.entries).toEqual([]);
+  });
+
+  it("is out of participants' view at once when one of them marks it confidential, before the server does anything", async () => {
+    // A server that never gets to its part of a move.
+    const slow = await LiveServer.start(db, {
+      overrides: { realtime: { ...FAST_REALTIME, dedupe: { debounceMs: 600_000, graceMs: 150, settleMs: 3_000 } } },
+    });
+    try {
+      const pub = name("table", t0);
+      const conf = name("private", t0);
+      const other = name("table", t1);
+      const browser = sameBrowser(facilitator, slow);
+      const guest = slow.browser();
+      const code = await browser.createCode(workshop.id, { kind: "room" });
+      await guest.join(code.code, "Pat Participant", t1);
+      const [first, second, participant] = await Promise.all([
+        slow.connect(browser, workshop.id, [pub, conf, other]),
+        slow.connect(browser, workshop.id, [pub, conf, other]),
+        slow.connect(guest, workshop.id, [pub, other]),
+      ]);
+      const note = testEntry(t0, "Said before it was marked");
+      writeEntry(first.doc(pub), note);
+      await first.applied(pub);
+      await until(() => hasEntry(second.doc(pub), note.id) && hasEntry(participant.doc(pub), note.id));
+
+      const homes = [homeOf("table", t0), homeOf("table", t1)];
+      const seen: Array<string | null> = [];
+      const look = (): void =>
+        void seen.push(
+          shownEntry(
+            { homes, doc: (h) => (h.confidential ? null : participant.doc(name("table", h.tableId))) },
+            note.id,
+          )?.text ?? null,
+        );
+      look();
+      expect(seen).toEqual([note.text]);
+
+      move(first, note, ["table", t0], ["private", t0]);
+      await Promise.all([first.applied(pub), first.applied(conf)]);
+      await until(() => markerKinds(participant.doc(pub)).includes("leaving"));
+      for (const doc of [pub, other]) participant.doc(doc).on("update", look);
+      seen.length = 0;
+      look();
+      // The other had not seen that, and moves the note as it was to another table, where the participant reads it.
+      move(second, note, ["table", t0], ["table", t1]);
+      await Promise.all([second.applied(pub), second.applied(other)]);
+      await until(() => hasEntry(participant.doc(other), note.id));
+      look();
+      expect(liveHas(other, note.id, slow)).toBe(true);
+      expect(seen.length).toBeGreaterThan(2);
+      expect(new Set(seen)).toEqual(new Set([null]));
+    } finally {
+      await slow.close();
+    }
   });
 });
 

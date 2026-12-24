@@ -182,12 +182,14 @@ export abstract class StoreCore implements CompanionStore {
   touch(): TouchResult {
     if (this.destroyed || !this.live$ || !this.snapshot) return { rejected: [] };
     this.live$.updatedAt = nowIso(this.serverNow());
-    const { result, snapshot } = commitLocal(this.src, this.snapshot, this.live$, LOCAL_ORIGIN);
+    const { result, snapshot, adjusted } = commitLocal(this.src, this.snapshot, this.live$, LOCAL_ORIGIN);
     this.snapshot = snapshot;
     for (const c of result.registry) this.routeRegistryChange(c);
     if (result.rejected.length) {
       this.emitter.emit("rejected", result.rejected);
       this.absorb(true);
+    } else if (adjusted) {
+      this.scheduleChange();
     }
     return { rejected: result.rejected };
   }

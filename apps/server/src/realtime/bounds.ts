@@ -21,8 +21,8 @@ import type * as Y from "yjs";
 import { ACTION_IDS, ENTRY_TYPE_IDS, FIND_GROUP_IDS, LENS_IDS, OUTCOME_IDS, SESSION_IDS, TAG_IDS } from "@gt/content";
 import {
   docName,
-  ENTRY_DATA_FIELDS,
   EPOCH_ISO,
+  fieldOfKey,
   hasEntry,
   HOSTED_WORKSHOP_LIMITS,
   isId,
@@ -31,6 +31,7 @@ import {
   normalizeEntry,
   parseDocName,
   readEntry,
+  unversioned,
   type DocRef,
   type Entry,
   type EntryDataField,
@@ -155,8 +156,6 @@ const FREE_TEXT: ReadonlySet<string> = new Set<EntryDataField>([
 ]);
 /** A note without a valid lens shows its card's lens: a change of either, or of its type, can change the lens. */
 const MOVES_LENS: ReadonlySet<string> = new Set<EntryDataField>(["lens", "card", "type"]);
-/** The fields a note's map holds besides table and confidential, which come from its document. */
-const DATA_FIELDS: ReadonlySet<string> = new Set<string>(ENTRY_DATA_FIELDS);
 
 /** The bytes a value takes up in a note, normalized as an export normalizes it. */
 const sizeOf = (value: unknown): number => utf8(JSON.stringify(value));
@@ -186,7 +185,7 @@ export function countNotes(doc: Y.Doc, home: EntryHome): NoteCount {
 export interface EntryWrite {
   /** The note's key in the entries map: its id. */
   key: string;
-  /** The field of the note's map, or null for the note's whole value. */
+  /** The key of the note's map, a field's or that of a value carried over into one; null for the note's whole value. */
   field: string | null;
   /** The JSON value written; nothing for a new map, or for a field removed, which reads as its default. */
   value?: unknown;
@@ -229,15 +228,16 @@ export function noteGrowth(doc: Y.Doc, home: EntryHome, writes: readonly EntryWr
           );
       continue;
     }
-    if (!DATA_FIELDS.has(write.field)) continue;
-    const field = write.field as EntryDataField;
+    const field = fieldOfKey(write.field);
+    if (field === null) continue;
+    const value = unversioned(write.value);
     if (!write.existing) {
       // A field of a map this update brings: the note's other fields are counted with it, at their largest.
-      if (FREE_TEXT.has(field)) bytes += textSize(field, write.value) - EMPTY_TEXT;
+      if (FREE_TEXT.has(field)) bytes += textSize(field, value) - EMPTY_TEXT;
       continue;
     }
     const size = FREE_TEXT.has(field)
-      ? textSize(field, write.value)
+      ? textSize(field, value)
       : largestFieldSize(field) + (MOVES_LENS.has(field) ? LENS_ROOM : 0);
     let fields = largest.get(write.key);
     if (!fields) largest.set(write.key, (fields = new Map()));

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import {
   docName,
+  entryItem,
   hasEntry,
   moveSource,
   normalizeEntry,
@@ -16,7 +17,7 @@ import {
   type EntryHome,
 } from "@gt/model";
 import type { Db } from "../../src/db/pool.ts";
-import { DEDUPE_MAX_RETRY_MS, DuplicateCleaner } from "../../src/realtime/dedupe.ts";
+import { DEDUPE_MAX_RETRY_MS, DuplicateCleaner, movedInto } from "../../src/realtime/dedupe.ts";
 
 const refused = Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:5432"), { code: "ECONNREFUSED" });
 
@@ -139,9 +140,13 @@ describe("the duplicate cleaner finishing a move", () => {
     )!;
     writeEntry(docs.get(docName(pub))!, note);
     const moved = { ...note, confidential: true };
-    const source = moveSource(docs.get(docName(pub))!, moved, home(false), note)!;
+    const entryDocs = {
+      homes: [home(true), home(false)],
+      doc: (h: EntryHome) => docs.get(docName(h.confidential ? conf : pub)) ?? null,
+    };
+    const source = moveSource(entryDocs, moved, home(false))!;
     writeMoveOut(docs.get(docName(pub))!, note.id, source, home(true));
-    writeMovedEntry(docs.get(docName(conf))!, moved, source.link);
+    writeMovedEntry(docs.get(docName(conf))!, moved, source);
   });
 
   afterEach(() => {
@@ -174,5 +179,101 @@ describe("the duplicate cleaner finishing a move", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(hasEntry(docs.get(docName(pub))!, note.id)).toBe(false);
     expect(hasEntry(docs.get(docName(conf))!, note.id)).toBe(true);
+  });
+});
+
+// Removing a table takes the notes that were moved into it, with the copies they were moved out of. It takes no
+// other table's note.
+describe("the duplicate cleaner when a table is removed", () => {
+  const WS = "ws_1";
+  let tables: string[];
+  let docs: Map<string, Y.Doc>;
+  let cleaner: DuplicateCleaner;
+  const home = (tableId: string): EntryHome => ({ tableId, confidential: false });
+  const docOf = (h: EntryHome): Y.Doc | null =>
+    docs.get(docName({ kind: h.confidential ? "private" : "table", workshopId: WS, tableId: h.tableId })) ?? null;
+  const note = normalizeEntry(
+    { id: "e_1", kind: "pain", table: "t_a", text: "A note", at: "2026-01-01T00:00:00.000Z" },
+    { fallbackAt: "2026-01-01T00:00:00.000Z" },
+  )!;
+  const where = (): string[] => ["t_a", "t_b", "t_c"].filter((t) => hasEntry(docOf(home(t)) ?? new Y.Doc(), note.id));
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    tables = ["t_a", "t_b", "t_c"];
+    docs = new Map(
+      tables.flatMap((tableId) =>
+        (["table", "private"] as const).map((kind) => [docName({ kind, workshopId: WS, tableId }), new Y.Doc()]),
+      ),
+    );
+    writeEntry(docOf(home("t_a"))!, note);
+    const db = {
+      query: async (sql: string) => ({
+        rows: /documents/.test(sql) ? [] : tables.map((id, position) => ({ id, name: id, position })),
+      }),
+    } as unknown as Db;
+    cleaner = new DuplicateCleaner(
+      {
+        db,
+        liveDoc: (name) => docs.get(name) ?? null,
+        snapshot: async () => null,
+        write: async (ref, fn, options) => {
+          const doc = docs.get(docName(ref));
+          doc?.transact(() => fn(doc), { context: options.context });
+          return doc !== undefined;
+        },
+        store: async () => true,
+        settling: () => false,
+        warn: () => undefined,
+      },
+      { debounceMs: 500, graceMs: 2_000, settleMs: 10_000 },
+    );
+  });
+  afterEach(() => {
+    cleaner.stop();
+    vi.useRealTimers();
+  });
+
+  /** Two people who have not heard of each other move the note out of table A. */
+  const plan = (to: string): (() => void) => {
+    const own = new Y.Doc();
+    Y.applyUpdate(own, Y.encodeStateAsUpdate(docOf(home("t_a"))!));
+    const entryDocs = { homes: [home("t_a")], doc: () => own };
+    const moved = { ...note, table: to };
+    const source = moveSource(entryDocs, moved, home("t_a"))!;
+    return () => {
+      writeMoveOut(docOf(home("t_a"))!, note.id, source, home(to));
+      writeMovedEntry(docOf(home(to))!, moved, source);
+    };
+  };
+  const removeTable = async (tableId: string): Promise<void> => {
+    const moved = movedInto(docOf(home(tableId))!, tableId);
+    tables = tables.filter((t) => t !== tableId);
+    for (const kind of ["table", "private"] as const) docs.delete(docName({ kind, workshopId: WS, tableId }));
+    await cleaner.tableRemoved(WS, moved);
+    cleaner.note(WS, [note.id]);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+  };
+
+  it("takes a note that was just moved into it", async () => {
+    plan("t_c")();
+    await removeTable("t_c");
+    expect(where()).toEqual([]);
+  });
+
+  it("leaves a note that someone else moved to another table at the same time", async () => {
+    const [toB, toC] = [plan("t_b"), plan("t_c")];
+    toB();
+    toC();
+    await removeTable("t_c");
+    expect(where()).toEqual(["t_b"]);
+  });
+
+  it("leaves a note that a copy in it only says it was moved out of", async () => {
+    const item = entryItem(docOf(home("t_a"))!, note.id)!;
+    const from = { ...home("t_a"), item, move: [1, 1] as const, count: 1, path: [], also: [] };
+    writeEntry(docOf(home("t_c"))!, { ...note, table: "t_c", text: "Forged" }, "x", { from });
+    await removeTable("t_c");
+    expect(where()).toEqual(["t_a"]);
   });
 });

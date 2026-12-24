@@ -3,7 +3,7 @@
 // is back.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { MAP, docName, newId, normalizeEntry, nowIso, writeEntry, type DocRef } from "@gt/model";
+import { MAP, docName, isMarkerKey, newId, normalizeEntry, nowIso, writeEntry, type DocRef } from "@gt/model";
 import { storedDoc } from "../../../server/test/integration/live.ts";
 import { suggestionEntryId } from "../../src/companion/inbox.ts";
 import type { RemoteStore } from "../../src/store/remote-store.ts";
@@ -187,8 +187,8 @@ describe("devices on one workshop", () => {
     const entry = fac.workshop.entries.find((e) => e.id === shared.id)!;
     entry.confidential = true;
     fac.touch();
-    await until(() => !hasNote(participant, shared.id) && !hasNote(scribe2, shared.id) && hasNote(scribe1, shared.id));
-    expect(scribe1.workshop.entries.find((e) => e.id === shared.id)?.confidential).toBe(true);
+    const atScribe = (): boolean | undefined => scribe1.workshop.entries.find((e) => e.id === shared.id)?.confidential;
+    await until(() => !hasNote(participant, shared.id) && !hasNote(scribe2, shared.id) && atScribe() === true);
   });
 });
 
@@ -263,7 +263,9 @@ describe("a device that loses its connection", () => {
       expect(waiting(store)).toMatchObject({ status: "logged", entryId: onlineId });
     }
     await until(async () => (await storedEntryIds(nameOf("table", f.t1))).includes(onlineId));
-    expect((await storedEntryIds(nameOf("table", f.t1))).filter((id) => id !== onlineId)).toEqual([]);
+    // Besides the one note: what the server says of the copy that gave way.
+    const others = (await storedEntryIds(nameOf("table", f.t1))).filter((id) => id !== onlineId);
+    expect(others.filter((key) => !isMarkerKey(key))).toEqual([]);
   });
 
   it("reopens a workshop offline from what the device kept, and syncs it later", async () => {

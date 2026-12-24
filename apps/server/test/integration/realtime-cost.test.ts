@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type WebSocket from "ws";
 import { Awareness, encodeAwarenessUpdate } from "y-protocols/awareness";
 import * as Y from "yjs";
-import { docName, hasEntry, updateEntryField, writeEntry, type DocKind } from "@gt/model";
+import { docName, hasEntry, readEntries, updateEntryField, writeEntry, type DocKind } from "@gt/model";
 import type { Db } from "../../src/db/pool.ts";
 import { COST_WEIGHTS, CostTracker, DOC_COST_BUDGET, UPDATE_COST_BUDGET } from "../../src/realtime/cost.ts";
 import type { RealtimeSettings } from "../../src/realtime/server.ts";
@@ -804,10 +804,7 @@ describe("the server's own work for each message", () => {
       writer,
       edits.map((update) => updateMessage(table, update)),
     );
-    const texts = () =>
-      Object.values(reader.doc(table).getMap("entries").toJSON() as Record<string, { text?: string }>).map(
-        (entry) => entry.text,
-      );
+    const texts = () => readEntries(reader.doc(table), { tableId: t0, confidential: false }).map((entry) => entry.text);
     await until(() => texts().includes("Dispatch keys loads 291 times"));
     expect(writer.socketCloses).toEqual([]);
     expect(batches.reduce((sum, n) => sum + n, 0)).toBe(edits.length);

@@ -22,10 +22,10 @@ export const ROUTE_BUDGETS: readonly RouteBudget[] = [
   { route: "/", modules: ["src/pages/home/index.ts"], rawKb: 150, gzipKb: 58 },
   { route: "/join", modules: ["src/pages/join/index.ts"], rawKb: 140, gzipKb: 54 },
   { route: "/signed-out", modules: ["src/pages/signed-out/index.ts"], rawKb: 110, gzipKb: 41 },
-  { route: "/w/:id/p", modules: ["src/pages/participant/index.ts", STORE], rawKb: 550, gzipKb: 134 },
+  { route: "/w/:id/p", modules: ["src/pages/participant/index.ts", STORE], rawKb: 550, gzipKb: 136 },
   { route: "/w/:id/:view", modules: ["src/app/companion-page.ts", STORE], rawKb: 660, gzipKb: 168 },
-  { route: "/w/:id/room", modules: ["src/pages/room/index.ts", STORE], rawKb: 575, gzipKb: 143 },
-  { route: "/w/:id/people", modules: ["src/pages/people/index.ts", STORE], rawKb: 380, gzipKb: 124 },
+  { route: "/w/:id/room", modules: ["src/pages/room/index.ts", STORE], rawKb: 575, gzipKb: 145 },
+  { route: "/w/:id/people", modules: ["src/pages/people/index.ts", STORE], rawKb: 380, gzipKb: 127 },
 ];
 
 /** What the check needs of a built chunk. */

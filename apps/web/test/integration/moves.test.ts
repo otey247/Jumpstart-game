@@ -141,6 +141,69 @@ describe("a note moved while another device edits it", () => {
     expect(fac.recoveryCopy()).toBeNull();
     expect(scribe.recoveryCopy()).toBeNull();
   });
+
+  // Yjs keeps one of the two copies they make, by the devices' random client ids: run more than once, both happen.
+  for (const round of [1, 2, 3, 4]) {
+    it(`keeps both people's edits when they mark it confidential at the same moment (${round})`, async () => {
+      const [, fac] = await facilitatorDevice();
+      const [, scribe] = await guestDevice(f.scribeCode.code, "Sam Scribe");
+      const note = addNote(scribe, f.t1, "Original text.");
+      await until(() => hasNote(fac, note.id) && !scribe.hasUnsyncedChanges());
+
+      for (const store of [fac, scribe]) {
+        noteIn(store, note.id)!.confidential = true;
+        store.touch();
+      }
+      noteIn(fac, note.id)!.text = "Reworded by the facilitator.";
+      fac.touch();
+      noteIn(scribe, note.id)!.who = "Named by the scribe";
+      scribe.touch();
+
+      const both = { confidential: true, text: "Reworded by the facilitator.", who: "Named by the scribe" };
+      for (const store of [fac, scribe]) {
+        await until(() => noteIn(store, note.id)?.text === both.text && noteIn(store, note.id)?.who === both.who);
+        expect(noteIn(store, note.id)).toMatchObject(both);
+      }
+      await until(async () => !(await stored(nameOf("table", f.t1), note.id)).has);
+      await until(async () => (await stored(nameOf("private", f.t1), note.id)).has);
+      expect(fac.recoveryCopy()).toBeNull();
+      expect(scribe.recoveryCopy()).toBeNull();
+    });
+  }
+
+  it("ends up confidential, with both people's edits, when one marks it and the other moves it elsewhere", async () => {
+    const [, fac] = await facilitatorDevice();
+    const [scribeDevice, scribe] = await guestDevice(f.scribeCode.code, "Sam Scribe");
+    const [, participant] = await guestDevice(f.roomCode.code, "Pat Participant");
+    const note = addNote(scribe, f.t1, "Original text.");
+    await until(() => hasNote(fac, note.id) && hasNote(participant, note.id) && !scribe.hasUnsyncedChanges());
+
+    await goOffline(scribeDevice, scribe);
+    const mine = noteIn(scribe, note.id)!;
+    mine.confidential = true;
+    mine.who = "Night shift";
+    scribe.touch();
+
+    const theirs = noteIn(fac, note.id)!;
+    theirs.table = f.t2;
+    theirs.text = "Reworded at the other table.";
+    fac.touch();
+    // Nobody but the scribe knows yet that the note is confidential.
+    await until(() => noteIn(participant, note.id)?.table === f.t2);
+    await until(async () => !(await stored(nameOf("table", f.t1), note.id)).has);
+
+    await comeBack(scribeDevice, scribe);
+    for (const store of [fac, scribe]) {
+      await until(() => noteIn(store, note.id)?.confidential === true);
+      await until(() => noteIn(store, note.id)?.text === "Reworded at the other table.");
+      expect(noteIn(store, note.id)).toMatchObject({ table: f.t1, who: "Night shift" });
+      expect(store.workshop.entries.filter((e) => e.id === note.id)).toHaveLength(1);
+    }
+    await until(() => !hasNote(participant, note.id));
+    await until(async () => !(await stored(nameOf("table", f.t2), note.id)).has);
+    expect(fac.recoveryCopy()).toBeNull();
+    expect(scribe.recoveryCopy()).toBeNull();
+  });
 });
 
 describe("a note deleted while another device moves it", () => {

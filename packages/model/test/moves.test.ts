@@ -7,15 +7,11 @@ import {
   ID_RE,
   MAP,
   MARKER_LIMITS,
-  absorbRemote,
-  cloneWorkshop,
-  commitLocal,
   deleteMarkKey,
   docName,
   duplicateEdits,
   entryIdOfKey,
   entryItem,
-  isLocalOrigin,
   isMarkerKey,
   lateKey,
   leaveMarkKey,
@@ -24,200 +20,24 @@ import {
   normalizeLeaveMark,
   normalizeMoveLink,
   normalizeTombstone,
-  orphanedEdits,
-  parseDocName,
   parseMarkerKey,
   planCopySteps,
   planSourceSteps,
   readEntries,
   readEntry,
+  readMoveLink,
   removeEntry,
   staleLeaveMarks,
+  tombstoneJson,
   tombstoneKey,
   writeDuplicateEdits,
   writeEntry,
-  writeLateFields,
-  type CommitResult,
   type DocRef,
   type Entry,
   type EntryHome,
-  type Grant,
-  type Orphan,
-  type Workshop,
 } from "@gt/model";
-import {
-  BASE_TIME,
-  DocStore,
-  REMOTE,
-  SERVER,
-  WID,
-  canon,
-  entry,
-  entryDocsOf,
-  grant,
-  rng,
-  seedWorkshop,
-  settle,
-  sync,
-  view,
-} from "./helpers.ts";
-
-const OPTS = { workshopId: WID, updatedAt: "" };
-const ref = {
-  table: (tableId: string): DocRef => ({ kind: "table", workshopId: WID, tableId }),
-  private: (tableId: string): DocRef => ({ kind: "private", workshopId: WID, tableId }),
-};
-const homeOfDoc = (name: string): EntryHome | null => {
-  const r = parseDocName(name);
-  if (!r || (r.kind !== "table" && r.kind !== "private")) return null;
-  return { tableId: r.tableId!, confidential: r.kind === "private" };
-};
-
-/** The documents of a store that hold a note with this id, by name. Markers are not notes. */
-function homes(store: DocStore, id: string): string[] {
-  return [...store.docs]
-    .filter(([, doc]) => doc.getMap(MAP.entries).has(id))
-    .map(([name]) => name)
-    .sort();
-}
-
-/** Every key a store's entry documents hold that is not a note's, by document. */
-function markers(store: DocStore): string[] {
-  const out: string[] = [];
-  for (const [name, doc] of store.docs) {
-    if (!homeOfDoc(name)) continue;
-    for (const key of doc.getMap(MAP.entries).keys()) if (isMarkerKey(key)) out.push(`${name} ${key}`);
-  }
-  return out.sort();
-}
-
-/**
- * One device: the reconciler's contract around its own replicas, as a hosted store keeps it, and what a store does
- * when a note leaves a document while it holds an edit to it.
- */
-class Device {
-  live: Workshop;
-  snapshot: Workshop;
-  online = true;
-  /** Notes that left without a word while this device held them: what a store keeps as a recovery copy. */
-  readonly recovered: Orphan[] = [];
-  /** Late fields this device wrote. */
-  late = 0;
-  /** The notes this device changed and has not sent: what a hosted store keeps as its pending list. */
-  readonly unsent = new Set<string>();
-
-  constructor(
-    readonly store: DocStore,
-    readonly name = "device",
-  ) {
-    const observe = (doc: Y.Doc, docName: string): void => {
-      const home = homeOfDoc(docName);
-      doc.on("afterTransaction", (tr: Y.Transaction) => {
-        if (!home || isLocalOrigin(tr.origin)) return;
-        for (const orphan of orphanedEdits(doc, tr, home)) {
-          if (orphan.kind === "unknown") {
-            if (this.unsent.has(orphan.id)) this.recovered.push(orphan);
-          } else {
-            this.late += orphan.fields.length;
-            writeLateFields(doc, orphan.id, orphan.item, orphan.fields);
-          }
-        }
-      });
-      doc.on("update", (_update: Uint8Array, origin: unknown) => {
-        if (!isLocalOrigin(origin)) this.absorb();
-      });
-    };
-    store.docs.forEach((doc, docName) => observe(doc, docName));
-    store.onOpen.push(observe);
-    this.live = view(store);
-    this.snapshot = cloneWorkshop(this.live);
-  }
-
-  absorb(): void {
-    this.snapshot = absorbRemote(this.store, this.live, OPTS);
-  }
-
-  edit(mutate: (w: Workshop) => void): CommitResult {
-    const before = new Map(this.live.entries.map((e) => [e.id, JSON.stringify(e)]));
-    mutate(this.live);
-    for (const e of this.live.entries) if (before.get(e.id) !== JSON.stringify(e)) this.unsent.add(e.id);
-    const r = commitLocal(this.store, this.snapshot, this.live);
-    this.snapshot = r.snapshot;
-    if (r.result.rejected.length) this.absorb();
-    return r;
-  }
-
-  note(id: string): Entry | undefined {
-    return this.live.entries.find((e) => e.id === id);
-  }
-
-  mustNote(id: string): Entry {
-    const e = this.note(id);
-    if (!e) throw new Error(`${this.name} does not show ${id}`);
-    return e;
-  }
-}
-
-/** A server replica that holds every document, and the devices around it. Devices only ever talk to the server. */
-class Room {
-  readonly server = new DocStore(grant("facilitator"));
-  readonly devices: Device[] = [];
-  now = BASE_TIME;
-
-  constructor(notes: Entry[] = [entry({ id: "e_1", table: "t_a", text: "Original text." })]) {
-    // The server holds every edit it confirmed. When a device takes a copy away that held one the device never saw,
-    // the server says so itself: the person who made the edit may never come back to say it.
-    this.server.onOpen.push((doc, name) => {
-      const home = homeOfDoc(name);
-      doc.on("afterTransaction", (tr: Y.Transaction) => {
-        if (!home || tr.origin === SERVER) return;
-        for (const orphan of orphanedEdits(doc, tr, home, { carried: true })) {
-          if (orphan.kind === "late") writeLateFields(doc, orphan.id, orphan.item, orphan.fields, SERVER);
-        }
-      });
-    });
-    seedWorkshop(this.server);
-    for (const e of notes) {
-      writeEntry(this.server.raw(e.confidential ? ref.private(e.table) : ref.table(e.table)), e, SERVER);
-    }
-  }
-
-  join(g: Grant, name: string): Device {
-    const store = new DocStore(g);
-    sync(store, this.server);
-    const device = new Device(store, name);
-    this.devices.push(device);
-    return device;
-  }
-
-  /** One device exchanges with the server; what it had to send is sent. */
-  sync(d: Device): void {
-    sync(d.store, this.server);
-    d.unsent.clear();
-  }
-
-  /** The server's part: finish moves and deletes on what it holds now. */
-  pass(opts: { markers?: number; stale?: (id: string) => boolean } = {}): void {
-    this.now += 1000;
-    settle(this.server, WID, { now: this.now, ...opts });
-  }
-
-  /** Every online device exchanges with the server, and the server does its part, until nothing more moves. */
-  flush(opts: { markers?: number; stale?: (id: string) => boolean } = {}): void {
-    for (let round = 0; round < 6; round++) {
-      for (const d of this.devices) if (d.online) this.sync(d);
-      this.pass(opts);
-    }
-    for (const d of this.devices) if (d.online) this.sync(d);
-  }
-}
-
-function start(notes?: Entry[]): { room: Room; fac: Device; scribe: Device } {
-  const room = new Room(notes);
-  const fac = room.join(grant("facilitator"), "facilitator");
-  const scribe = room.join(grant("scribe", ["t_a"]), "scribe");
-  return { room, fac, scribe };
-}
+import { DocStore, REMOTE, SERVER, canon, entry, entryDocsOf, grant, rng, settle, sync, view } from "./helpers.ts";
+import { Device, Room, homeOfDoc, homes, markers, ref, start, unfinished } from "./room.ts";
 
 describe("a note moved while another device edits it", () => {
   it("keeps a field edit made offline when the note is marked confidential meanwhile", () => {
@@ -714,10 +534,10 @@ describe("a note deleted while another device moves it", () => {
 });
 
 describe("a note two moves at once took to two places", () => {
-  it("keeps what someone changed in the place that loses", () => {
+  /** One facilitator marks the note confidential; the other, offline, moves it to another table and edits it there. */
+  function split(): { room: Room; fac: Device; scribe: Device; other: Device } {
     const { room, fac, scribe } = start();
     const other = room.join(grant("facilitator"), "second facilitator");
-    // One facilitator marks the note confidential; the other, offline, moves it to another table and edits it there.
     fac.edit((w) => {
       w.entries.find((e) => e.id === "e_1")!.confidential = true;
     });
@@ -728,6 +548,36 @@ describe("a note two moves at once took to two places", () => {
     other.edit((w) => {
       w.entries.find((e) => e.id === "e_1")!.text = "Edited where it went.";
     });
+    return { room, fac, scribe, other };
+  }
+
+  it("is one note at the server's next pass, with what someone changed in the place that loses", () => {
+    const { room, fac, scribe, other } = split();
+    room.flush();
+    other.online = true;
+    room.sync(other);
+    room.pass();
+    expect(homes(room.server, "e_1")).toEqual([docName(ref.private("t_a"))]);
+    room.flush();
+    for (const d of [fac, scribe, other]) {
+      expect(d.mustNote("e_1"), d.name).toMatchObject({
+        table: "t_a",
+        confidential: true,
+        text: "Edited where it went.",
+      });
+      expect(d.recovered, d.name).toEqual([]);
+    }
+  });
+
+  it("is still found when the leave mark of one move is missing, and keeps its edit", () => {
+    const { room, fac, scribe, other } = split();
+    // Nothing links the copy at table B: the document that says it left table A for there does not say so.
+    const item = entryItem(other.store.raw(ref.table("t_a")), "e_1")!;
+    const { move } = readMoveLink(other.store.raw(ref.table("t_b")), "e_1")!;
+    const leaving = leaveMarkKey("e_1", item, { tableId: "t_b", confidential: false }, move);
+    const publicA = other.store.raw(ref.table("t_a")).getMap(MAP.entries);
+    expect(publicA.has(leaving)).toBe(true);
+    publicA.delete(leaving);
     room.flush();
     other.online = true;
     room.flush();
@@ -735,7 +585,7 @@ describe("a note two moves at once took to two places", () => {
     expect(homes(room.server, "e_1")).toEqual(both);
     expect(duplicateEdits(entryDocsOf(room.server).docs, "e_1")).toMatchObject({
       home: { tableId: "t_a", confidential: true },
-      fields: [["text", "Edited where it went."]],
+      fields: [["text", "Edited where it went.", 1]],
       from: [{ tableId: "t_b", confidential: false }],
     });
 
@@ -753,7 +603,7 @@ describe("a note two moves at once took to two places", () => {
     const edits = duplicateEdits(docs, "e_1")!;
     expect(edits).toMatchObject({
       home: { tableId: "t_c", confidential: true },
-      fields: [["text", "Edited where it went."]],
+      fields: [["text", "Edited where it went.", 1]],
     });
     const target = docs.doc(edits.home)!;
     target.transact(() => expect(writeDuplicateEdits(target, "e_1", edits)).toBe(true), SERVER);
@@ -770,7 +620,7 @@ describe("a note two moves at once took to two places", () => {
     expect(scribe.note("e_1")).toBeUndefined();
   });
 
-  it("keeps what was set on the copy every reader shows over what was set on a duplicate", () => {
+  it("keeps what was set on the copy that stays over what was set on the other at the same time", () => {
     const { room, fac } = start();
     const other = room.join(grant("facilitator"), "second facilitator");
     fac.edit((w) => {
@@ -789,14 +639,308 @@ describe("a note two moves at once took to two places", () => {
     room.flush();
     other.online = true;
     room.flush();
-    expect(duplicateEdits(entryDocsOf(room.server).docs, "e_1")).toBeNull();
-    // With nothing to take from the duplicate, a device that moves the note on takes the duplicate away, as before.
-    fac.edit((w) => {
-      w.entries.find((e) => e.id === "e_1")!.table = "t_c";
+    expect(homes(room.server, "e_1")).toEqual([docName(ref.private("t_a"))]);
+    expect(other.mustNote("e_1")).toMatchObject({ table: "t_a", text: "Set on the copy that stays." });
+  });
+});
+
+describe("a note two people move to one place at once", () => {
+  const find = (w: { entries: Entry[] }, id = "e_1"): Entry => w.entries.find((e) => e.id === id)!;
+
+  /** Both mark the note confidential, neither having seen the other do it. */
+  function both(): { room: Room; fac: Device; scribe: Device } {
+    const { room, fac, scribe } = start();
+    fac.edit((w) => void (find(w).confidential = true));
+    scribe.edit((w) => void (find(w).confidential = true));
+    return { room, fac, scribe };
+  }
+
+  // Yjs keeps one of the two copies: the client ids, which are random, say which. Each order is tried.
+  for (const first of ["fac", "scribe"] as const) {
+    it(`keeps what each set on the copy they made, whichever Yjs keeps (${first} first)`, () => {
+      const { room, fac, scribe } = both();
+      fac.edit((w) => void (find(w).text = "Reworded by the facilitator."));
+      scribe.edit((w) => void (find(w).who = "Named by the scribe"));
+      room.sync(first === "fac" ? fac : scribe);
+      room.flush();
+      expect(homes(room.server, "e_1")).toEqual([docName(ref.private("t_a"))]);
+      for (const d of [fac, scribe]) {
+        expect(d.mustNote("e_1"), d.name).toMatchObject({
+          confidential: true,
+          text: "Reworded by the facilitator.",
+          who: "Named by the scribe",
+        });
+        expect(d.recovered, d.name).toEqual([]);
+      }
+      expect(unfinished(room.server)).toEqual([]);
+    });
+
+    it(`is deleted when one of them deletes the copy they made (${first} deletes)`, () => {
+      const { room, fac, scribe } = both();
+      (first === "fac" ? fac : scribe).edit((w) => void (w.entries = w.entries.filter((e) => e.id !== "e_1")));
+      room.flush();
+      expect(homes(room.server, "e_1")).toEqual([]);
+      for (const d of [fac, scribe]) expect(d.note("e_1"), d.name).toBeUndefined();
+    });
+  }
+
+  it("is one note where it went last, when each goes on moving it while away", () => {
+    const { room, fac } = both();
+    fac.online = false;
+    const other = room.join(grant("facilitator"), "second facilitator");
+    other.online = false;
+    fac.edit((w) => void (find(w).table = "t_b"));
+    fac.edit((w) => void (find(w).table = "t_c"));
+    fac.edit((w) => void (find(w).text = "Reworded at the third table."));
+    other.edit((w) => void (find(w).table = "t_b"));
+    other.edit((w) => void (find(w).who = "Named at the second"));
+    for (const d of [fac, other]) {
+      d.online = true;
+      room.flush();
+    }
+    expect(homes(room.server, "e_1")).toHaveLength(1);
+    for (const d of [fac, other]) {
+      expect(d.mustNote("e_1"), d.name).toMatchObject({
+        text: "Reworded at the third table.",
+        who: "Named at the second",
+      });
+    }
+  });
+});
+
+describe("a copy that two people replace at once", () => {
+  it("still says where it left for, as far as either of them knew", () => {
+    // Each of them moved the note out of table A and back, having heard of another move out of it than the other had.
+    for (let t = 0; t < 6; t++) {
+      const { room, fac } = start();
+      const names = ["to B", "to C", "back one", "back two"];
+      const [toB, toC, one, two] = names.map((n) => room.join(grant("facilitator"), n)) as Device[];
+      toB!.edit((w) => void (w.entries[0]!.table = "t_b"));
+      toC!.edit((w) => void (w.entries[0]!.table = "t_c"));
+      const hears = (d: Device, from: Device): void =>
+        Y.applyUpdate(d.store.raw(ref.table("t_a")), Y.encodeStateAsUpdate(from.store.raw(ref.table("t_a"))), REMOTE);
+      hears(one!, toB!);
+      hears(two!, toC!);
+      for (const d of [one!, two!]) {
+        d.edit((w) => void (w.entries[0]!.confidential = true));
+        d.edit((w) => void (w.entries[0]!.confidential = false));
+      }
+      for (const d of t % 2 ? [one!, two!] : [two!, one!]) room.sync(d);
+      room.sync(toB!);
+      room.sync(toC!);
+      room.flush();
+      room.flush({ stale: () => true });
+      expect(homes(room.server, "e_1")).toHaveLength(1);
+      expect(fac.note("e_1")).toBeDefined();
+    }
+  });
+});
+
+describe("a note that is in two places when someone moves it on", () => {
+  /** Marked confidential by one, moved to table B by another; a third holds both copies, which the server has not settled. */
+  function split(): { room: Room; third: Device } {
+    const { room, fac } = start();
+    const other = room.join(grant("facilitator"), "second facilitator");
+    const third = room.join(grant("facilitator"), "third facilitator");
+    fac.edit((w) => void (w.entries.find((e) => e.id === "e_1")!.confidential = true));
+    other.edit((w) => void (w.entries.find((e) => e.id === "e_1")!.table = "t_b"));
+    for (const d of [fac, other, third]) room.sync(d);
+    expect(homes(third.store, "e_1")).toHaveLength(3);
+    return { room, third };
+  }
+  const send = (room: Room, d: Device, r: DocRef): void =>
+    Y.applyUpdate(room.server.raw(r), Y.encodeStateAsUpdate(d.store.raw(r)), REMOTE);
+
+  // The move writes to four documents, which reach the server one by one, with its passes in between.
+  const refs = [ref.table("t_a"), ref.private("t_a"), ref.table("t_b"), ref.table("t_c")];
+  const orders = refs.flatMap((a) => refs.flatMap((b) => refs.flatMap((c) => refs.map((d) => [a, b, c, d]))));
+  it("is one note after that, in whatever order the move's documents reach the server", () => {
+    for (const order of orders.filter((o) => new Set(o).size === 4)) {
+      const { room, third } = split();
+      third.edit((w) => {
+        Object.assign(
+          w.entries.find((e) => e.id === "e_1")!,
+          { table: "t_c", confidential: false, text: "Moved on." },
+        );
+      });
+      const said = order.map((r) => docName(r)).join(", ");
+      for (const r of order) {
+        send(room, third, r);
+        room.pass();
+        expect(homes(room.server, "e_1").length, said).toBeGreaterThan(0);
+      }
+      room.flush();
+      expect(homes(room.server, "e_1"), said).toHaveLength(1);
+      for (const d of room.devices) if (d.name !== "scribe") expect(d.mustNote("e_1").text, said).toBe("Moved on.");
+    }
+  });
+
+  it("is where it was moved to when the server hears all of the move at once", () => {
+    const { room, third } = split();
+    third.edit((w) => {
+      Object.assign(
+        w.entries.find((e) => e.id === "e_1")!,
+        { table: "t_c", confidential: false },
+      );
     });
     room.flush();
-    expect(homes(room.server, "e_1")).toEqual([docName(ref.private("t_c"))]);
-    expect(other.mustNote("e_1")).toMatchObject({ table: "t_c", text: "Set on the copy that stays." });
+    expect(homes(room.server, "e_1")).toEqual([docName(ref.table("t_c"))]);
+    expect(unfinished(room.server)).toEqual([]);
+  });
+});
+
+describe("a note whose documents or tables come and go", () => {
+  for (const confidential of [false, true]) {
+    it(`stays in view when a table it had also left for is removed (${confidential ? "confidential" : "public"})`, () => {
+      const room = new Room([entry({ id: "e_1", table: "t_a", confidential, text: "Original text." })]);
+      const [one, two] = ["one", "two"].map((name) => room.join(grant("facilitator"), name)) as [Device, Device];
+      const participant = room.join(grant("participant"), "participant");
+      one.edit((w) => void (w.entries[0]!.table = "t_b"));
+      two.edit((w) => void (w.entries[0]!.table = "t_c"));
+      room.flush();
+      expect(one.mustNote("e_1").table).toBe("t_b");
+      room.removeTable("t_c");
+      room.flush({ stale: () => true });
+      for (const d of [one, two])
+        expect(
+          view(d.store).entries.map((e) => e.table),
+          d.name,
+        ).toEqual(["t_b"]);
+      expect(view(room.server).entries).toHaveLength(1);
+      expect(view(participant.store).entries).toHaveLength(confidential ? 0 : 1);
+    });
+  }
+
+  /** Marked confidential, settled, and made public again, of which only the public document has arrived. */
+  function halfPublic(): { room: Room; fac: Device; away: Device; participant: Device } {
+    const { room, fac } = start();
+    const away = room.join(grant("facilitator"), "away");
+    const participant = room.join(grant("participant"), "participant");
+    away.online = false;
+    fac.edit((w) => void (w.entries[0]!.confidential = true));
+    room.flush();
+    fac.edit((w) => void (w.entries[0]!.confidential = false));
+    Y.applyUpdate(room.server.raw(ref.table("t_a")), Y.encodeStateAsUpdate(fac.store.raw(ref.table("t_a"))), REMOTE);
+    room.pass();
+    return { room, fac, away, participant };
+  }
+
+  it("is public once someone makes it so, when the server hears of it in two parts with a pass in between", () => {
+    const { room, fac, participant } = halfPublic();
+    room.flush();
+    expect(homes(room.server, "e_1")).toEqual([docName(ref.table("t_a"))]);
+    expect(fac.mustNote("e_1").confidential).toBe(false);
+    expect(participant.note("e_1")).toBeDefined();
+  });
+
+  it("stays confidential when the word that it is public again never comes", () => {
+    const { room, participant } = halfPublic();
+    room.devices[0]!.online = false;
+    expect(staleLeaveMarks(entryDocsOf(room.server).docs, "e_1")).toHaveLength(1);
+    room.pass({ stale: () => true });
+    room.pass({ stale: () => true });
+    expect(homes(room.server, "e_1")).toEqual([docName(ref.private("t_a"))]);
+    expect(staleLeaveMarks(entryDocsOf(room.server).docs, "e_1")).toEqual([]);
+    room.sync(participant);
+    expect(participant.note("e_1")).toBeUndefined();
+  });
+
+  it("is where it was moved on to, when the server has not heard of the first of those moves", () => {
+    const { room, fac } = start();
+    fac.edit((w) => void (w.entries[0]!.confidential = true));
+    room.flush();
+    // Out of table A's confidential notes into table B's, on into table B's public ones, and edited there. The server
+    // hears of all of it but that the note left table A.
+    fac.edit((w) => void (w.entries[0]!.table = "t_b"));
+    fac.edit((w) => void Object.assign(w.entries[0]!, { confidential: false, text: "Moved on." }));
+    for (const r of [ref.private("t_b"), ref.table("t_b")]) {
+      Y.applyUpdate(room.server.raw(r), Y.encodeStateAsUpdate(fac.store.raw(r)), REMOTE);
+    }
+    room.pass();
+    expect(homes(room.server, "e_1")).toContain(docName(ref.table("t_b")));
+    room.flush();
+    expect(homes(room.server, "e_1")).toEqual([docName(ref.table("t_b"))]);
+    expect(fac.mustNote("e_1").text).toBe("Moved on.");
+  });
+
+  it("stays in view of a scribe who makes it public while someone else moves it to another table's notes", () => {
+    const room = new Room([entry({ id: "e_1", table: "t_a", confidential: true, text: "Original text." })]);
+    const [fac, scribe] = [room.join(grant("facilitator"), "fac"), room.join(grant("scribe", ["t_a"]), "scribe")];
+    fac.edit((w) => void (w.entries[0]!.table = "t_b"));
+    // Of that move, the scribe's device has only heard that the note is leaving.
+    const from = ref.private("t_a");
+    Y.applyUpdate(scribe.store.raw(from), Y.encodeStateAsUpdate(fac.store.raw(from)), REMOTE);
+    scribe.edit((w) => void (w.entries[0]!.confidential = false));
+    expect(scribe.mustNote("e_1").confidential).toBe(false);
+    expect(view(scribe.store).entries).toHaveLength(1);
+  });
+
+  it("is kept from participants when someone who missed that it is confidential takes it away and back", () => {
+    const { room, fac, away, participant } = halfPublic();
+    room.flush();
+    fac.edit((w) => void (w.entries[0]!.confidential = true));
+    room.flush();
+    expect(participant.note("e_1")).toBeUndefined();
+    away.edit((w) => void (w.entries[0]!.table = "t_c"));
+    away.edit((w) => void (w.entries[0]!.table = "t_a"));
+    room.sync(away);
+    room.sync(participant);
+    expect(participant.note("e_1")).toBeUndefined();
+  });
+
+  it("is where it was taken to last, though the copy it was taken from lost its place in the document", () => {
+    for (let t = 0; t < 8; t++) {
+      // The one or the other's copy wins the place in table A's confidential notes, by its client id.
+      const { room, fac } = start();
+      const other = room.join(grant("facilitator"), "second facilitator");
+      const participant = room.join(grant("participant"), "participant");
+      fac.edit((w) => void (w.entries[0]!.confidential = true));
+      fac.edit((w) => void w.entries.splice(0, 1));
+      let seen!: Entry;
+      other.edit((w) => {
+        seen = { ...w.entries[0]! };
+        w.entries.splice(0, 1);
+      });
+      other.edit((w) => void w.entries.push(seen));
+      other.edit((w) => void (w.entries[0]!.confidential = true));
+      other.edit((w) => void (w.entries[0]!.confidential = false));
+      for (const d of t % 2 ? [fac, other] : [other, fac]) room.sync(d);
+      room.flush();
+      room.flush({ stale: () => true });
+      expect(homes(room.server, "e_1")).toEqual([docName(ref.table("t_a"))]);
+      expect(participant.note("e_1")).toBeDefined();
+    }
+  });
+});
+
+describe("the value of a field", () => {
+  const set = (d: Device, text: string): void =>
+    void d.edit((w) => void (w.entries.find((e) => e.id === "e_1")!.text = text));
+
+  it("is the one set by someone who had seen the other, whichever copy each was set on", () => {
+    const { room, fac, scribe } = start();
+    // Set on the copy the note is about to leave, and seen by the one who moves it and sets it again.
+    set(scribe, "Seen by the facilitator.");
+    room.sync(scribe);
+    room.sync(fac);
+    fac.edit((w) => void (w.entries.find((e) => e.id === "e_1")!.table = "t_b"));
+    set(fac, "Set after that.");
+    room.flush();
+    for (const d of [fac, scribe]) expect(d.mustNote("e_1"), d.name).toMatchObject({ text: "Set after that." });
+    // Set on the copy it left by someone who had not seen either: the note keeps the one that was set after another.
+    const late = room.join(grant("scribe", ["t_a"]), "scribe back from a break");
+    expect(late.mustNote("e_1")).toMatchObject({ table: "t_b", text: "Set after that." });
+  });
+
+  it("does not make a document grow with each edit to the same field", () => {
+    const { room, fac } = start();
+    const size = (): number => Y.encodeStateAsUpdate(room.server.raw(ref.table("t_a"))).length;
+    set(fac, "Once.");
+    room.sync(fac);
+    const before = size();
+    for (let i = 0; i < 200; i++) set(fac, `Again ${100 + i}.`);
+    room.sync(fac);
+    expect(size() - before).toBeLessThan(100);
   });
 });
 
@@ -953,6 +1097,49 @@ describe("a note marked confidential", () => {
     expect(homes(room.server, "e_1")).toEqual([docName(ref.private("t_b"))]);
   });
 
+  // Whoever sees which change first: the mark and the move cross on their way.
+  for (const markFirst of [true, false]) {
+    it(`is never in a participant's view once marked, while someone else moves it to another table (${markFirst ? "mark" : "move"} first)`, () => {
+      const { room, fac } = start();
+      const other = room.join(grant("facilitator"), "second facilitator");
+      const participant = room.join(grant("participant"), "participant");
+      fac.edit((w) => void (w.entries.find((e) => e.id === "e_1")!.confidential = true));
+      other.edit((w) => void (w.entries.find((e) => e.id === "e_1")!.table = "t_b"));
+      const [first, second] = markFirst ? [fac, other] : [other, fac];
+      room.sync(first);
+      room.sync(participant);
+      // Nobody has marked it yet, when the move is first: it is a public note at another table.
+      if (markFirst) expect(participant.note("e_1")).toBeUndefined();
+      else expect(participant.mustNote("e_1").table).toBe("t_b");
+      room.sync(second);
+      room.sync(participant);
+      // The server has done nothing yet, and the public copy at table B is in the participant's documents.
+      expect(homes(participant.store, "e_1")).toContain(docName(ref.table("t_b")));
+      expect(participant.note("e_1")).toBeUndefined();
+      for (let i = 0; i < 4; i++) {
+        room.pass();
+        room.sync(participant);
+        expect(participant.note("e_1")).toBeUndefined();
+      }
+      room.flush();
+      expect(homes(room.server, "e_1")).toEqual([docName(ref.private("t_a"))]);
+    });
+  }
+
+  it("is back in a participant's view when someone who saw it marked makes it public again", () => {
+    const { room, fac } = start();
+    const other = room.join(grant("facilitator"), "second facilitator");
+    const participant = room.join(grant("participant"), "participant");
+    fac.edit((w) => void (w.entries.find((e) => e.id === "e_1")!.confidential = true));
+    other.edit((w) => void (w.entries.find((e) => e.id === "e_1")!.table = "t_b"));
+    room.flush();
+    expect(participant.note("e_1")).toBeUndefined();
+    expect(other.mustNote("e_1")).toMatchObject({ table: "t_a", confidential: true });
+    other.edit((w) => void (w.entries.find((e) => e.id === "e_1")!.confidential = false));
+    room.flush();
+    expect(participant.mustNote("e_1")).toMatchObject({ table: "t_a", confidential: false });
+  });
+
   it("is out of view for a scribe of the table it left for another table's confidential notes, and back when it returns", () => {
     const { room, fac, scribe } = start();
     fac.edit((w) => {
@@ -1079,7 +1266,11 @@ describe("markers", () => {
     // The edit was made to the note while it was public, and that is the only content beside a marker.
     expect(lates()).toHaveLength(1);
     expect(parseMarkerKey(lates()[0]!)).toMatchObject({ kind: "late", id: "e_1", field: "text" });
-    expect(publicDoc.getMap(MAP.entries).get(lates()[0]!)).toEqual({ i: expect.any(Array), v: "Secret late wording." });
+    expect(publicDoc.getMap(MAP.entries).get(lates()[0]!)).toEqual({
+      i: expect.any(Array),
+      v: "Secret late wording.",
+      n: 1,
+    });
     // No reader shows it: not the server's view, not a participant's.
     const participant = room.join(grant("participant"), "participant");
     expect(JSON.stringify(participant.live)).not.toContain("Secret late");
@@ -1116,21 +1307,48 @@ describe("markers", () => {
       expect(normalizeLeaveMark(junk)).toBeNull();
       expect(normalizeMoveLink(junk)).toBeNull();
     }
-    expect(normalizeMoveLink({ t: "__proto__", c: false, i: [1, 2], o: ["text", "constructor", "text", 7] })).toEqual({
+    const others = [{ t: "t_b", c: true, i: [7, 8] }, { t: "t_c", c: true }, "x", { t: "t_c", c: false, i: [9, 9] }];
+    expect(
+      normalizeMoveLink({ t: "__proto__", c: false, i: [1, 2], m: [3, 4], u: [[5, 6], [5], "x"], o: others }),
+    ).toEqual({
       tableId: "__proto__",
       confidential: false,
       item: [1, 2],
-      own: ["text"],
+      move: [3, 4],
+      count: 0,
+      path: [[5, 6]],
+      also: [{ tableId: "t_b", confidential: true, item: [7, 8] }],
     });
+    expect(normalizeMoveLink({ t: "t_a", c: false, i: [1, 2] })).toBeNull();
+    // A life or a version is a count nobody can push past what an honest device can add one to.
+    expect(normalizeDeleteMark({ i: [1, 2], l: Number.MAX_SAFE_INTEGER })?.life).toBe(2 ** 31);
+    for (const l of [-1, 1.5, "2", Infinity, null]) expect(normalizeDeleteMark({ i: [1, 2], l })?.life).toBe(0);
+    expect(normalizeLeaveMark({ i: [1, 2], a: 5, o: true })).toEqual({ item: [1, 2], at: 5, over: false });
+    expect(normalizeLeaveMark({ i: [1, 2], a: 5, o: 1 })).toEqual({ item: [1, 2], at: 5, over: true });
     expect(
-      normalizeTombstone({ i: [1, 2], s: [1, 5, "x", 2, 3], d: [["t_b", true], ["no id!", true], 5], o: 5 }),
+      normalizeTombstone({
+        i: [1, 2],
+        s: [1, 5, "x", 2, 3],
+        d: [
+          ["t_b", true, 7, 8],
+          ["t_c", true, 8, 9, 1],
+          ["no id!", true, 7, 8],
+          ["t_d", true, 7],
+        ],
+        l: 3,
+        n: 12,
+      }),
     ).toEqual({
       item: [1, 2],
       from: null,
       seen: [1, 5],
-      own: [],
-      to: [{ tableId: "t_b", confidential: true }],
+      to: [
+        { tableId: "t_b", confidential: true, move: [7, 8], over: false },
+        { tableId: "t_c", confidential: true, move: [8, 9], over: true },
+      ],
       at: 0,
+      life: 3,
+      version: 12,
       unsettled: false,
     });
     for (const key of [
@@ -1149,7 +1367,11 @@ describe("markers", () => {
       "~m~e_1",
       "~m~e_1~t_a",
       "~m~e_1~t_a~2",
-      "~m~e_1~t_a~1~x",
+      "~m~e_1~t_a~1",
+      "~m~e_1~t_a~1~x~1",
+      "~m~e_1~t_a~1~1~2",
+      "~m~e_1~t_a~1~1~2~3~04",
+      "~m~e_1~t_a~1~1~2~3~4~5",
       "~f~e_1",
       "~f~e_1~table",
       "~f~e_1~__proto__",
@@ -1178,11 +1400,25 @@ describe("markers", () => {
       item: [7, 9],
       unsettled: true,
     });
-    expect(parseMarkerKey(leaveMarkKey("e_1", { tableId: "t_b", confidential: true }))).toEqual({
+    expect(parseMarkerKey(leaveMarkKey("e_1", [7, 9], { tableId: "t_b", confidential: true }, [3, 4]))).toEqual({
       kind: "leaving",
       id: "e_1",
+      item: [7, 9],
       to: { tableId: "t_b", confidential: true },
+      move: [3, 4],
     });
+  });
+
+  it("never outgrow their bound, however much an honest device or the server has to say", () => {
+    const tableId = "t".repeat(64);
+    const item = [2 ** 32 - 1, 10_000_000] as const;
+    const origin = { tableId, confidential: false, item };
+    const many = <T>(n: number, v: T): T[] => Array.from({ length: n }, () => v);
+    const from = { ...origin, move: item, count: 2 ** 31, path: many(9, item), also: many(9, origin) };
+    const to = many(9, { tableId, confidential: false, move: item, over: true });
+    const seen = many(40, item).flat();
+    const tomb = { item, from, seen, to, at: 1e13, life: 2 ** 31, version: 2 ** 31, unsettled: false };
+    expect(JSON.stringify(tombstoneJson(tomb)).length).toBeLessThan(MARKER_LIMITS.bytes);
   });
 
   it("are kept to a number in each document, the oldest going first, with anything else under such a key", () => {
@@ -1194,12 +1430,14 @@ describe("markers", () => {
     entries.set("~junk", { any: "thing" });
     entries.set(deleteMarkKey("e_bad", [1, 80]), "not a mark");
     entries.set(tombstoneKey("e_big", [1, 92]), { i: [1, 92], s: [], a: 5000, pad: "x".repeat(MARKER_LIMITS.bytes) });
-    entries.set(lateKey("e_1", "text", [1, 4]), { i: [1, 3], v: "a late field is not a marker to drop" });
+    entries.set(lateKey("e_1", "text", [1, 4]), { i: [1, 3], v: "a late field goes with its tombstone" });
     writeEntry(doc, entry({ id: "e_1", table: "t_a" }), SERVER);
     const drop = markersToDrop(doc, 4, 2000).sort();
     expect(drop).toEqual(
       [
         "~junk",
+        // Nothing says any more which copy it was set on.
+        lateKey("e_1", "text", [1, 4]),
         deleteMarkKey("e_bad", [1, 80]),
         tombstoneKey("e_big", [1, 92]),
         tombstoneKey("e_old", [1, 90]),
@@ -1557,10 +1795,10 @@ describe("the server's passes", () => {
     writeEntry(room.server.raw(ref.table("t_b")), entry({ id: "e_1", table: "t_b", text: "Other copy." }), SERVER);
     const itemA = entryItem(room.server.raw(ref.table("t_a")), "e_1")!;
     const itemB = entryItem(room.server.raw(ref.table("t_b")), "e_1")!;
-    (a.get("e_1") as Y.Map<unknown>).set("~from", { t: "t_b", c: false, i: [...itemB] });
-    (b.get("e_1") as Y.Map<unknown>).set("~from", { t: "t_a", c: false, i: [...itemA] });
-    a.set(leaveMarkKey("e_1", { tableId: "t_b", confidential: false }), { i: [...itemA], a: 1 });
-    b.set(leaveMarkKey("e_1", { tableId: "t_a", confidential: false }), { i: [...itemB], a: 1 });
+    (a.get("e_1") as Y.Map<unknown>).set("~from", { t: "t_b", c: false, i: [...itemB], m: [1, 1] });
+    (b.get("e_1") as Y.Map<unknown>).set("~from", { t: "t_a", c: false, i: [...itemA], m: [1, 2] });
+    a.set(leaveMarkKey("e_1", itemA, { tableId: "t_b", confidential: false }, [1, 2]), { i: [...itemA], a: 1 });
+    b.set(leaveMarkKey("e_1", itemB, { tableId: "t_a", confidential: false }, [1, 1]), { i: [...itemB], a: 1 });
     room.flush();
     expect(view(room.server).entries.filter((e) => e.id === "e_1")).toHaveLength(1);
     expect(fac.live.entries.filter((e) => e.id === "e_1")).toHaveLength(1);
@@ -1670,7 +1908,7 @@ function runStorm(seed: number, steps: number): void {
   }
   // Every note that was added and never deleted is there.
   for (const id of mover.keys()) if (!deleted.has(id)) expect(truth.entries.map((e) => e.id)).toContain(id);
-  expect(markers(room.server).filter((m) => m.includes("~f~") || m.includes("~m~"))).toEqual([]);
+  expect(unfinished(room.server)).toEqual([]);
   // And nothing is left to do.
   let updates = 0;
   for (const doc of room.server.docs.values()) doc.on("update", () => (updates += 1));

@@ -88,7 +88,7 @@ Participants scan the room code, enter their name (everyone in the workshop sees
 
 - **Challenge**: the Challenge card.
 - **Live**: their table's Spotlight, as it happens.
-- **Board**: the room's notes by lens. A note written as confidential never reaches a participant's phone. A note marked confidential later leaves their phones at once, or within about 12 seconds if someone is moving it to another table at the same moment.
+- **Board**: the room's notes by lens. A note written as confidential never reaches a participant's phone. A note marked confidential later leaves their phones at once, even if someone is moving it to another table at the same moment.
 - **Ask**: a question to find out, or an idea for the parking lot, sent to their table's scribe.
 
 A question arrives in the scribe's Log under **From participants**. The scribe chooses **Log it** to add it as a note, or **Dismiss**. When two people log the same question, it is one note. Participants never write on the board themselves.

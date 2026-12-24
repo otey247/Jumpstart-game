@@ -5,25 +5,26 @@
 // deletes a note says so with a mark (@gt/model, moves.ts). This is the server's part, in two passes over the
 // workshop's table and private documents:
 //
-// 1. Each copy takes what flows down to it from the copies it was moved out of, the copies a delete mark takes with
-//    it are deleted, and the documents a moved note now lives in are stored.
-// 2. Each old copy whose note is stored below it is deleted and leaves a tombstone, the late fields the first pass
+// 1. The copy that is the note takes what only its other copies hold, the copies a delete mark takes with it are
+//    deleted, and the documents the notes now live in are stored.
+// 2. Every other copy of a note that is stored is deleted and leaves a tombstone, the late fields the first pass
 //    dealt with are cleared, and each document's markers are kept within their bounds.
 //
 // Every step is one stored write to one document. A restart between two steps leaves a state every reader already
 // shows as one note, and the next pass over the workshop goes on from it. The second pass plans again inside each
 // write, with every document in hand, so nothing changes between its plan and its steps.
 //
-// Concurrent moves of one note by two people, or a device on an earlier build, leave a copy in two documents with
-// nothing that links them. Every device already shows one (materialize: the confidential copy first, then the
-// lowest table id); this removes the others, so a public copy of a note marked confidential does not stay readable,
-// and later edits are not split. Such a copy only counts as left over once it has stayed for a grace period, and
-// not while a device of the workshop is still sending what it changed offline: its moves arrive document by
-// document. A move that names the copy it came from waits for neither.
+// Several people may move one note at the same time: their copies are linked through the ones they moved, and this
+// makes them one note at once. A device on an earlier build, two people who each put a deleted note back, or a move
+// one half of which never arrived can leave copies that nothing links. Every device already shows one of them
+// (entryCopies, the first); this removes the others, so a public copy of a note marked confidential does not stay
+// readable, and later edits are not split. Such a copy only counts as left over once it has stayed for a grace
+// period, and not while a device of the workshop is still sending what it changed offline: its moves arrive document
+// by document.
 //
-// A leave mark nothing came of (the move's write to the other document was refused, or never arrived) hides the
-// note from everyone who cannot open that document. Once it has stayed for `staleMs` it is dropped, and the note
-// shows where it was again.
+// Whoever cannot open a document that a copy of a note left for sees nothing of the note, wherever its other copies
+// are: it may have been marked confidential. Once the note is known to be public, because that move gave way to
+// another one or nothing came of it within `staleMs`, the mark or tombstone that says so is marked over, or dropped.
 
 import * as Y from "yjs";
 import {
@@ -37,11 +38,15 @@ import {
   hasEntry,
   isId,
   isMarkerKey,
-  keptEntryCopy,
+  leavingFor,
   markersToDrop,
+  normalizeDeleteMark,
+  normalizeLeaveMark,
+  normalizeTombstone,
   parseMarkerKey,
   planCopySteps,
   planSourceSteps,
+  readLife,
   readMoveLink,
   removeEntry,
   sameItem,
@@ -144,14 +149,18 @@ export const DEDUPE_MAX_ROUNDS = 8;
 
 /** What a document holds that a pass may have to deal with. */
 interface DocFacts {
-  /** The notes it holds. */
-  ids: Set<string>;
-  /** The notes it holds a delete mark for. */
-  deleted: Set<string>;
+  confidential: boolean;
+  /** The notes it holds, with which life of the note each is. */
+  ids: Map<string, number>;
+  /** The notes it holds a delete mark for, with the highest life that was deleted. */
+  deleted: Map<string, number>;
   /** The notes it holds a late field for. */
   late: Set<string>;
-  /** The notes it holds a leave mark for. */
+  /** The notes that are leaving it. */
   leaving: Set<string>;
+  /** The notes a copy of which went from it to a confidential document: ones that still count, and ones that are over. */
+  hidden: Set<string>;
+  over: Set<string>;
   /** Whether it holds markers to drop. */
   drop: boolean;
 }
@@ -160,17 +169,39 @@ interface StoredFacts extends DocFacts {
   updatedAt: number;
 }
 
-function factsOf(doc: Y.Doc, now: number): DocFacts {
-  const facts: DocFacts = { ids: new Set(), deleted: new Set(), late: new Set(), leaving: new Set(), drop: false };
-  for (const key of doc.getMap(MAP.entries).keys()) {
+function factsOf(doc: Y.Doc, confidential: boolean, now: number): DocFacts {
+  const facts: DocFacts = {
+    ids: new Map(),
+    deleted: new Map(),
+    late: new Set(),
+    leaving: new Set(),
+    hidden: new Set(),
+    over: new Set(),
+    drop: false,
+    confidential,
+  };
+  const raise = (m: Map<string, number>, id: string, life: number): void =>
+    void m.set(id, Math.max(m.get(id) ?? 0, life));
+  for (const [key, raw] of doc.getMap(MAP.entries).entries()) {
     if (!isMarkerKey(key)) {
-      if (hasEntry(doc, key)) facts.ids.add(key);
+      if (hasEntry(doc, key)) facts.ids.set(key, readLife(doc, key));
       continue;
     }
     const parsed = parseMarkerKey(key);
-    if (parsed?.kind === "deleted") facts.deleted.add(parsed.id);
-    else if (parsed?.kind === "late") facts.late.add(parsed.id);
-    else if (parsed?.kind === "leaving") facts.leaving.add(parsed.id);
+    if (!parsed) continue;
+    const { id } = parsed;
+    if (parsed.kind === "late") {
+      facts.late.add(id);
+    } else if (parsed.kind === "deleted") {
+      raise(facts.deleted, id, normalizeDeleteMark(raw)?.life ?? 0);
+    } else if (parsed.kind === "leaving") {
+      if (sameItem(entryItem(doc, id), parsed.item)) facts.leaving.add(id);
+      else if (parsed.to.confidential) (normalizeLeaveMark(raw)?.over ? facts.over : facts.hidden).add(id);
+    } else {
+      for (const to of normalizeTombstone(raw)?.to ?? []) {
+        if (to.confidential) (to.over ? facts.over : facts.hidden).add(id);
+      }
+    }
   }
   facts.drop = markersToDrop(doc, MARKER_LIMITS.perDocument, now).length > 0;
   return facts;
@@ -184,13 +215,14 @@ const homeRef = (workshopId: string, home: EntryHome): DocRef => ({
 
 const sameHome = (a: EntryHome, b: EntryHome): boolean => a.tableId === b.tableId && a.confidential === b.confidential;
 
-/** A note that was moved into a table's documents, and the copy in another table's documents it was moved out of. */
+/** A note that was moved into a table's documents, a copy in another table's documents it was moved out of, and the move. */
 export interface MovedIn {
   id: string;
   from: EntryOrigin;
+  move: ItemRef;
 }
 
-/** The most notes of a removed table whose old copies are looked for: more than a table's documents hold. */
+/** The most old copies of a removed table's notes that are looked for: more than a table's documents hold. */
 const MAX_MOVED_IN = 5_000;
 
 /**
@@ -202,8 +234,10 @@ export function movedInto(doc: Y.Doc, tableId: string): MovedIn[] {
   for (const key of doc.getMap(MAP.entries).keys()) {
     if (out.length >= MAX_MOVED_IN) break;
     const link = isId(key) ? readMoveLink(doc, key) : null;
-    if (!link || link.tableId === tableId) continue;
-    out.push({ id: key, from: { tableId: link.tableId, confidential: link.confidential, item: link.item } });
+    if (!link) continue;
+    for (const { tableId: from, confidential, item } of [link, ...link.also]) {
+      if (from !== tableId) out.push({ id: key, from: { tableId: from, confidential, item }, move: link.move });
+    }
   }
   return out;
 }
@@ -358,9 +392,13 @@ export class DuplicateCleaner {
    * out of goes too, where the server had not taken it away yet, with a delete mark, so the note does not come back
    * in the table it was moved from once its leave mark has waited out its time. The next pass deletes whatever else
    * that mark takes with it.
+   *
+   * Only a copy whose own document says it left for the removed table goes: a link alone, which whoever could write
+   * that table could make up, deletes nothing. A copy that someone else moved to another table at the same time stays
+   * for that move to finish.
    */
   async tableRemoved(workshopId: string, moved: readonly MovedIn[]): Promise<void> {
-    for (const { id, from } of moved) {
+    for (const { id, from, move } of moved) {
       if (this.stopped) return;
       const ref = homeRef(workshopId, from);
       this.stored.delete(docName(ref));
@@ -368,7 +406,12 @@ export class DuplicateCleaner {
         await this.deps.write(
           ref,
           (doc) => {
-            if (sameItem(entryItem(doc, id), from.item)) deleteEntry(doc, id);
+            if (!sameItem(entryItem(doc, id), from.item)) return;
+            const leaving = leavingFor(doc, id, from.item);
+            const mark = leaving.find((l) => sameItem(l.move, move));
+            if (!mark) return;
+            if (leaving.length === 1) deleteEntry(doc, id);
+            else doc.getMap(MAP.entries).delete(mark.key);
           },
           { context: {} },
         );
@@ -484,14 +527,21 @@ export class DuplicateCleaner {
     ]);
     const now = Date.now();
     const facts = await this.facts(workshopId, homes, now);
+    const some = (of: (f: DocFacts) => { has(id: string): boolean }, id: string): boolean =>
+      facts.some((f) => of(f).has(id));
     // Most notes are in one document with nothing said about them: there is nothing to do, and nothing to load.
     const work: string[] = [];
     for (const id of ids) {
-      const copies = facts.filter((f) => f.ids.has(id)).length;
-      const late = facts.some((f) => f.late.has(id));
-      const deleted = facts.some((f) => f.deleted.has(id));
-      const leaving = facts.some((f) => f.leaving.has(id));
-      if (copies >= 2 || late || ((deleted || leaving) && copies >= 1)) work.push(id);
+      const copies = facts.filter((f) => f.ids.has(id));
+      const deleted = Math.max(-1, ...facts.map((f) => f.deleted.get(id) ?? -1));
+      const [only] = copies;
+      const finish =
+        only !== undefined &&
+        (only.ids.get(id)! <= deleted ||
+          only.leaving.has(id) ||
+          // What its other copies left for says it is confidential while it is not, or the other way around.
+          some((f) => (only.confidential ? f.over : f.hidden), id));
+      if (copies.length >= 2 || some((f) => f.late, id) || finish) work.push(id);
       else this.settled(check, id);
     }
     // Leave marks that have waited out their time go in this pass.
@@ -534,8 +584,8 @@ export class DuplicateCleaner {
           check.suspects.delete(id);
           continue;
         }
-        // Copies nothing links: concurrent moves, or a device on an earlier build. A device that is still sending
-        // what it changed while away may be about to say which is which.
+        // Copies nothing links. A device that is still sending what it changed while away may be about to say how
+        // they came to be.
         if (settling && now - (check.waitingSince ??= now) < this.settings.settleMs) {
           check.ids.add(id);
           continue;
@@ -652,7 +702,7 @@ export class DuplicateCleaner {
    * others. False when the shown copy changed meanwhile: look again.
    */
   private async removeDuplicates(view: WorkshopView, id: string, ends: readonly EntryHome[]): Promise<boolean> {
-    const kept = keptEntryCopy(ends)!;
+    const kept = ends[0]!;
     const keptName = view.nameOf(kept);
     // Someone may have moved the note to the place that loses and gone on editing it there, offline: those changes
     // go into the note first, in a stored write, so they do not go with the duplicate.
@@ -692,26 +742,36 @@ export class DuplicateCleaner {
   /** What each document holds: read from the loaded ones, else from stored rows. */
   private async facts(workshopId: string, homes: readonly EntryHome[], now: number): Promise<DocFacts[]> {
     const found: DocFacts[] = [];
-    const unloaded: string[] = [];
+    const unloaded = new Map<string, EntryHome>();
     for (const home of homes) {
       const name = docName(homeRef(workshopId, home));
       const live = this.deps.liveDoc(name);
-      if (live) found.push(factsOf(live, now));
-      else unloaded.push(name);
+      if (live) found.push(factsOf(live, home.confidential, now));
+      else unloaded.set(name, home);
     }
-    if (!unloaded.length) return found;
+    if (!unloaded.size) return found;
     const { rows } = await this.deps.db.query<{ name: string; updated_at: Date }>(
       "SELECT name, updated_at FROM documents WHERE workshop_id = $1 AND name = ANY($2)",
-      [workshopId, unloaded],
+      [workshopId, [...unloaded.keys()]],
     );
     for (const row of rows) {
-      const facts = await this.storedFacts(row.name, row.updated_at.getTime(), now);
+      const facts = await this.storedFacts(
+        row.name,
+        unloaded.get(row.name)!.confidential,
+        row.updated_at.getTime(),
+        now,
+      );
       if (facts) found.push(facts);
     }
     return found;
   }
 
-  private async storedFacts(name: string, updatedAt: number, now: number): Promise<DocFacts | null> {
+  private async storedFacts(
+    name: string,
+    confidential: boolean,
+    updatedAt: number,
+    now: number,
+  ): Promise<DocFacts | null> {
     const cached = this.stored.get(name);
     if (cached && cached.updatedAt === updatedAt) return cached;
     const { rows } = await this.deps.db.query<{ state: Buffer; updated_at: Date }>(
@@ -725,7 +785,7 @@ export class DuplicateCleaner {
       // A document over the cost budget is not read here (nor loaded anywhere): a pass that needs it finds out.
       if (CostTracker.fromState(row.state).cost > DOC_COST_BUDGET) return null;
       Y.applyUpdate(doc, row.state);
-      const facts: StoredFacts = { ...factsOf(doc, now), updatedAt: row.updated_at.getTime() };
+      const facts: StoredFacts = { ...factsOf(doc, confidential, now), updatedAt: row.updated_at.getTime() };
       this.stored.set(name, facts);
       return facts;
     } finally {

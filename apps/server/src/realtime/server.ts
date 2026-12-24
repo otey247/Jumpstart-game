@@ -38,7 +38,7 @@ import {
   REALTIME_CLOSE,
   sanitizeAwarenessState,
   tableDocRefs,
-  writeLateFields,
+  writeOrphan,
   writeTablesRegistry,
   type DocRef,
   type EntryHome,
@@ -1250,14 +1250,14 @@ export class RealtimeServer {
       }
     });
     // The server holds every edit it confirmed. When a device takes a copy of a note away that held one the device
-    // never saw (it moved the note back into this document while it was offline), the server says so itself, beside
-    // the copy's tombstone: the person who made the edit may never come back to say it. "afterTransaction" comes
+    // never saw, or Yjs drops one of two copies, or of two values of a field, that were written at the same time, the
+    // server says what went itself: the person who wrote it may never come back to say it. "afterTransaction" comes
     // before Yjs drops what the deleted copy held.
     document.on("afterTransaction", (transaction: Y.Transaction) => {
       try {
         if (isDedupeOrigin(transaction.origin) || transaction.origin === SEED_ORIGIN) return;
-        for (const orphan of orphanedEdits(document, transaction, home, { carried: true })) {
-          if (orphan.kind === "late") writeLateFields(document, orphan.id, orphan.item, orphan.fields, LATE_ORIGIN);
+        for (const orphan of orphanedEdits(document, transaction, home, { server: true })) {
+          writeOrphan(document, orphan, LATE_ORIGIN);
         }
       } catch (err) {
         this.deps.log.error({ err }, "Could not keep the edits of a moved note");
