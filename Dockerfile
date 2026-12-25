@@ -11,7 +11,7 @@
 #   prod-deps  the production dependency tree of @gt/server only, without install scripts or files nothing loads
 #   runtime    node, the server bundle, migrations, the web build, and production node_modules; no npm, non-root
 
-FROM node:22.24.0-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS base
+FROM node:22.24.0-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS base
 WORKDIR /app
 
 FROM base AS manifests
