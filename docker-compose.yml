@@ -18,7 +18,7 @@ name: ground-truth-live
 
 services:
   db:
-    image: postgres:16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+    image: postgres:16.16-bookworm@sha256:13549a9e842d6c688c77087e518976f54fa998fb961eeb642e9f86ff0af27caa
     environment:
       # Local only: the database port is not published outside the compose network.
       POSTGRES_USER: gt
